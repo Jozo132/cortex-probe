@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { hostname, release } from "node:os";
+import { arch, cpus, hostname, release } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -167,7 +167,15 @@ try {
     const lastPath = join(boardRecovery, "last-validation.json");
     const concurrent = ["master", "tunnel", "dap"].map(name => [name, report.usb.concurrent[name].value]);
     const { systemHz, peripheralHz, usbHz } = report.diagnostics.platform;
+    const benchmarkSources = {};
+    for (const path of ["host/cli/bench.js", "host/cli/capture-check.js", "host/src/index.js", "host/src/wire.js", "host/package-lock.json"]) {
+        benchmarkSources[path] = await digest(join(root, path));
+    }
+    const probeConfiguration = Object.fromEntries(Object.entries(report.configuration)
+        .filter(([name]) => name.startsWith("PROBE_") && name !== "PROBE_BUILD_ID")
+        .sort(([first], [second]) => first.localeCompare(second)));
     const configuration = { workloadVersion: 1, seconds, host: hostname(), kernel: release(), node: process.version,
+        arch: arch(), cpu: cpus()[0]?.model ?? null, benchmarkSources, probeConfiguration,
         vid, pid, systemHz, peripheralHz, usbHz, board: report.configuration.PICO_BOARD,
         platform: report.configuration.PICO_PLATFORM, sdkPath: report.configuration.PICO_SDK_PATH,
         buildType: report.configuration.CMAKE_BUILD_TYPE };
