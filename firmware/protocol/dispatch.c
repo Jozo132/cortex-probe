@@ -129,7 +129,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 reply->packet.size = request->size;
                 break;
             case CMD_INTERNAL_TEST: {
-                if (request->size != 1 || request->payload[0] > 66) {
+                if (request->size != 1 || request->payload[0] > 67) {
                     status = STATUS_INVALID;
                 } else if (session->stopped) {
                     status = STATUS_DENIED;

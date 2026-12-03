@@ -161,11 +161,12 @@ export class CortexProbe extends EventEmitter {
                 "Core 0/1 synchronization max RTT (us)",
                 ...Array.from({ length: 12 }, (_, instance) => `PWM slice ${instance}`),
                 "UART1 internal loopback", "SPI1 internal loopback", "I2C1 configuration", "Resource exhaustion and recovery",
-                ...Array.from({ length: 8 }, (_, instance) => `Timer ${Math.floor(instance / 4)} alarm ${instance % 4} IRQ lateness (us)` )];
+                ...Array.from({ length: 8 }, (_, instance) => `Timer ${Math.floor(instance / 4)} alarm ${instance % 4} IRQ lateness (us)`),
+                "Independent grouped PIO/DMA transfers"];
             const results = [];
             for (const [id, name] of tests.entries()) {
                 const data = await this.request(7, Buffer.of(id));
-                if (data.length !== 5 || data[0] > (id >= 59 ? 4 : 3)) throw new Error(`Invalid internal result: ${name}`);
+                if (data.length !== 5 || data[0] > (id >= 59 && id <= 66 ? 4 : 3)) throw new Error(`Invalid internal result: ${name}`);
                 results.push({ name, status: ["pass", "fail", "busy", "timeout", "protected"][data[0]], detail: data.readUInt32LE(1) });
             }
             return { electricalVerification: false, results };

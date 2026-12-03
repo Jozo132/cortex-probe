@@ -33,6 +33,8 @@ External signaling, when implemented, will use fixed 3.3 V logic. Never connect 
 
 ## Extending the instrument
 
+Each PIO/DMA engine lease has a unique logical owner. A lease can reserve one program with up to four state machines on the same PIO block and up to sixteen DMA channels, subject to availability. Independent leases can coexist. Failed requests roll back SDK reservations; release disables all state machines and DMA channels in the group before clearing its claims.
+
 Master release, STOP, recovery, watchdog expiry, Master disconnect and BOOTSEL share one teardown path. It returns external GPIOs to passive mode, stops the capture state machine and cleans up its DMA channel, discards buffered Tunnel data, and clears the timing schedule before resetting session ownership. USB data already submitted to the controller may still drain. A Master STOP command cannot jump ahead of queued requests or a stalled reply; the watchdog and configured board button do not depend on Master TX draining.
 
 Keep PIO/DMA and GPIO transport drivers separate from programming algorithms. Master and DAP must share one authorized debug-session owner. Prioritize SWD and UART once electrical guards are in place, then JTAG, SPI ISP and UPDI. HIL scheduling and acquisition should use one monotonic timebase, distinguish requested and measured timestamps, and report capture overflow, actual achieved sampling rate, and measurement uncertainty. The present monotonic polling loop is not a deterministic HIL scheduler.

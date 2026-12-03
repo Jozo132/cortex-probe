@@ -2,6 +2,7 @@
 
 #include "board/onboard.h"
 #include "protocol/wire.h"
+#include "resource/pio_dma.h"
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/i2c.h"
@@ -333,7 +334,59 @@ static uint8_t check_exhaustion(uint32_t *detail) {
     return INTERNAL_PASS;
 }
 
+static void arm_engine_transfer(const probe_pio_dma *lease, uint index, uint32_t *destination) {
+    uint sm = lease->sms[index], channel = lease->channels[index];
+    pio_sm_config config = pio_get_default_sm_config();
+    sm_config_set_wrap(&config, lease->offset, lease->offset + 3);
+    pio_sm_init(lease->pio, sm, lease->offset, &config);
+    dma_channel_config dma = dma_channel_get_default_config(channel);
+    channel_config_set_read_increment(&dma, false);
+    channel_config_set_dreq(&dma, pio_get_dreq(lease->pio, sm, false));
+    dma_channel_configure(channel, &dma, destination, &lease->pio->rxf[sm], 1, true);
+    pio_sm_set_enabled(lease->pio, sm, true);
+}
+
+static uint8_t check_engine_groups(probe_resources *resources, uint32_t *detail) {
+    const uint16_t code[] = {pio_encode_pull(false, true), pio_encode_mov(pio_isr, pio_osr),
+        pio_encode_push(false, true), pio_encode_jmp(3)};
+    const pio_program_t program = {.instructions = code, .length = 4, .origin = -1};
+    const probe_claim buffer = {RES_BUFFER, 1, true};
+    probe_pio_dma first = {0}, second = {0}, conflict = {0};
+    uint8_t result = INTERNAL_BUSY;
+    if (!probe_pio_dma_claim(resources, &first, INTERNAL_OWNER, &program, 2, 2, &buffer, 1)) return result;
+    if (probe_pio_dma_claim(resources, &conflict, 30, &program, 1, 1, &buffer, 1)) {
+        result = INTERNAL_FAIL;
+        goto cleanup;
+    }
+    if (!probe_pio_dma_claim(resources, &second, 31, &program, 1, 1, NULL, 0)) goto cleanup;
+    uint32_t samples[3] = {0};
+    arm_engine_transfer(&first, 0, &samples[0]);
+    arm_engine_transfer(&first, 1, &samples[1]);
+    arm_engine_transfer(&second, 0, &samples[2]);
+    pio_sm_put(first.pio, first.sms[0], 101);
+    pio_sm_put(first.pio, first.sms[1], 102);
+    uint64_t deadline = time_us_64() + 1000;
+    while ((dma_channel_is_busy(first.channels[0]) || dma_channel_is_busy(first.channels[1])) &&
+           time_us_64() < deadline) tight_loop_contents();
+    probe_pio_dma_release(resources, &first);
+    if (samples[0] != 101 || samples[1] != 102 || !dma_channel_is_busy(second.channels[0])) {
+        result = INTERNAL_FAIL;
+        goto cleanup;
+    }
+    pio_sm_put(second.pio, second.sms[0], 103);
+    deadline = time_us_64() + 1000;
+    while (dma_channel_is_busy(second.channels[0]) && time_us_64() < deadline) tight_loop_contents();
+    result = samples[2] == 103 ? INTERNAL_PASS : INTERNAL_FAIL;
+    if (result == INTERNAL_PASS) *detail = 3;
+cleanup:
+    probe_pio_dma_release(resources, &conflict);
+    probe_pio_dma_release(resources, &second);
+    probe_pio_dma_release(resources, &first);
+    return result;
+}
+
 uint8_t probe_internal_test(probe_resources *resources, uint8_t test, uint32_t *detail) {
+    if (test == 67) return check_engine_groups(resources, detail);
     if (test >= 59) return check_alarm(resources, test - 59, detail);
     if (test == 58) return check_exhaustion(detail);
     if (test >= 55) return check_peripheral(resources, (uint8_t)(test - 49), 1, detail);
