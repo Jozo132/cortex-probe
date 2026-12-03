@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+// @ts-check
+"use strict";
+
+import { randomBytes } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { CortexProbe, listProbes } from "../src/index.js";
+import { openSerial, waitForBootsel } from "../src/serial.js";
+
+const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
+Commands: list, info, capabilities, self-test, diagnostics, gpio D0..D15,
+          tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
+          stop, recover, bootsel --yes, program, debug, capture, hil`;
+
+/** @param {import('../src/index.js').Transport} tunnel */
+async function checkLoopback(tunnel) {
+    const expected = randomBytes(256);
+    const received = Buffer.alloc(expected.length);
+    let offset = 0;
+    await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => finish(new Error("Tunnel loopback timed out")), 2000);
+        /** @param {Error} [error] */
+        const finish = error => {
+            clearTimeout(timer);
+            if (error) reject(error);
+            else resolve(undefined);
+        };
+        tunnel.onDisconnect(error => finish(error ?? new Error("Tunnel disconnected")));
+        tunnel.onData(chunk => {
+            if (chunk.length > received.length - offset) return finish(new Error("Unexpected tunnel data"));
+            received.set(chunk, offset);
+            offset += chunk.length;
+            if (offset === received.length) finish(received.equals(expected) ? undefined : new Error("Tunnel data mismatch"));
+        });
+        tunnel.write(expected).catch(finish);
+    });
+    return { softwareLoopback: true, bytes: expected.length, electricalVerification: false };
+}
+
+async function main() {
+    const { positionals, values } = parseArgs({ allowPositionals: true, options: {
+        help: { type: "boolean", short: "h" }, port: { type: "string" }, serial: { type: "string" },
+        vid: { type: "string" }, pid: { type: "string" }, "tunnel-port": { type: "string" },
+        human: { type: "boolean" }, yes: { type: "boolean" }
+    } });
+    const [command, argument, ...extra] = positionals;
+    if (values.help || !command) return console.log(usage);
+    if (extra.length || (argument && !["gpio", "tunnel"].includes(command))) throw new Error(usage);
+    if (values.port && values.serial) throw new Error("Choose either --serial or --port");
+    if (command === "list") return console.log(JSON.stringify(await listProbes(values), null, 2));
+    if (["program", "debug", "capture", "hil"].includes(command)) throw new Error(`${command} is unavailable on the target-free prototype`);
+    if (!["info", "capabilities", "self-test", "diagnostics", "gpio", "tunnel", "timing", "hardware-self-test", "report", "stop", "recover", "bootsel"].includes(command)) {
+        throw new Error(usage);
+    }
+    if ((command === "gpio" && !/^D(?:[0-9]|1[0-5])$/.test(argument ?? "")) ||
+        (command === "tunnel" && argument !== "loopback")) throw new Error(usage);
+    let masterPath = values.port;
+    let tunnelPath = values["tunnel-port"];
+    let bootselSerial;
+    if (command === "bootsel") {
+        if (!values.yes) throw new Error("BOOTSEL releases probe resources and disconnects USB; pass --yes to confirm");
+        if (process.platform === "linux") {
+            const explicitPath = masterPath && await realpath(masterPath);
+            const matches = (await listProbes(values)).filter(device => device.master &&
+                (!explicitPath || device.master === explicitPath) &&
+                (!values.serial || values.serial.toLowerCase() === device.serial.toLowerCase()));
+            if (matches.length !== 1) throw new Error("Expected one identified Cortex-probe Master port for BOOTSEL");
+            masterPath = matches[0].master;
+            bootselSerial = matches[0].serial;
+        }
+    }
+    if (command === "tunnel" && !tunnelPath) {
+        const matches = (await listProbes(values)).filter(device => device.master && device.tunnel &&
+            (!masterPath || device.master === masterPath) &&
+            (!values.serial || values.serial.toLowerCase() === device.serial.toLowerCase()));
+        if (matches.length !== 1) throw new Error("Expected one Master/Tunnel pair; specify the serial or both ports");
+        masterPath = matches[0].master;
+        tunnelPath = matches[0].tunnel;
+    }
+    if (command === "tunnel" && (!tunnelPath || tunnelPath === masterPath || (values["tunnel-port"] && !masterPath))) {
+        throw new Error("Explicit loopback requires distinct --port and --tunnel-port paths");
+    }
+    const probe = await CortexProbe.connect({ ...values, path: masterPath });
+    try {
+        let result;
+        switch (command) {
+            case "info": result = await probe.system.info(); break;
+            case "capabilities": result = await probe.system.capabilities(); break;
+            case "diagnostics": result = await probe.system.diagnostics(); break;
+            case "hardware-self-test": {
+                const internal = await probe.diagnostics.selfTest();
+                if (internal.results.some(test => test.status !== "pass")) process.exitCode = 1;
+                result = internal;
+                break;
+            }
+            case "report": {
+                const identity = await probe.system.info();
+                const capabilities = await probe.system.capabilities();
+                const platform = await probe.diagnostics.platform();
+                const safety = await probe.system.diagnostics();
+                const pins = [];
+                for (let pin = 0; pin <= 28; pin++) pins.push(await probe.gpio.status(pin));
+                const internal = safety.stopped ? null : await probe.diagnostics.selfTest();
+                if (values.human) {
+                    console.log(`${identity.product} ${identity.firmware} (${identity.board})`);
+                    console.log(`Clocks: system ${platform.systemHz} Hz, peripheral ${platform.peripheralHz} Hz, USB ${platform.usbHz} Hz`);
+                    console.log(`SRAM: ${platform.initializedAndZeroedBytes} static bytes of ${platform.sramBytes} bytes`);
+                    console.log(`Resources: DMA mask 0x${platform.sdkDmaMask.toString(16)}, PIO state machine mask 0x${platform.sdkPioStateMachineMask.toString(16)}`);
+                    console.log(`Safety: ${safety.stopped ? "stopped" : "ready"}; ${safety.badFrames} bad frames, ${safety.expiries} lease expiries`);
+                    for (const pin of pins) {
+                        if (pin.outputEnabled || pin.driver || pin.observers) {
+                            console.log(`GP${pin.pin}: output ${pin.outputEnabled}, owner ${pin.driver}, observers 0x${pin.observers.toString(16)}`);
+                        }
+                    }
+                    if (internal) for (const test of internal.results) console.log(`${test.name}: ${test.status} (${test.detail})`);
+                    else console.log("Internal checks not run while stopped");
+                    return;
+                }
+                result = { identity, capabilities, platform, safety, pins, internal, electricalVerification: false };
+                break;
+            }
+            case "self-test": await probe.system.selfTest(); result = { onboardSelfTestRequested: true }; break;
+            case "stop": await probe.safety.stop(); result = { stopped: true }; break;
+            case "recover": await probe.safety.recover(); result = { mode: "replay", stopped: false }; break;
+            case "bootsel": {
+                await probe.system.enterBootsel({ confirm: true });
+                const verified = bootselSerial ? await waitForBootsel(bootselSerial) : null;
+                result = { acknowledged: true, romBootselVerified: verified, serial: bootselSerial };
+                if (verified === false) process.exitCode = 1;
+                break;
+            }
+            case "gpio":
+                await probe.safety.observe();
+                await probe.gpio.configure({ pin: argument, mode: "input" });
+                result = { pin: argument, mode: "input", lease: "released on exit" };
+                break;
+            case "timing": {
+                await probe.safety.observe();
+                await probe.timing.start([0, 100, 1000, 10000, 50000]);
+                await delay(100);
+                const timing = await probe.timing.read();
+                if (!timing.count || timing.count !== timing.complete) throw new Error("Timing diagnostic incomplete");
+                result = { internalOnly: true, ...timing };
+                break;
+            }
+            case "tunnel": {
+                const tunnel = await openSerial(/** @type {string} */ (tunnelPath));
+                try {
+                    await probe.safety.observe();
+                    await probe.tunnel.configure({ protocol: "software-loopback" });
+                    result = await checkLoopback(tunnel);
+                } finally {
+                    try { await probe.safety.release(); }
+                    finally { await tunnel.close(); }
+                }
+                break;
+            }
+        }
+        console.log(JSON.stringify(result, (_, value) => typeof value === "bigint" ? value.toString() : value, 2));
+    } finally {
+        await probe.close();
+    }
+}
+
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

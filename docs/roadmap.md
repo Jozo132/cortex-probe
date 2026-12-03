@@ -1,0 +1,33 @@
+# Roadmap and verification
+
+| Phase | Status |
+| --- | --- |
+| 0: project and cross-build | Implemented; Cortex-probe booted on the RP2350A A2 QFN60 with 4 MiB physical flash. The current build limits its flash configuration to 2 MiB. |
+| 1: USB, Master and onboard controls | Three USB functions enumerated and exercised concurrently on the RP2350A; button and LED polarities still need physical confirmation. |
+| 2: internal infrastructure | Implemented and unit-tested for resource accounting, Observe leases, dispatcher and fail-closed stop. Basic monotonic timebase, coalescing event queue, diagnostics and bounded buffers cross-built. Full dependency policy and priority-aware bulk scheduling planned. |
+| 3: internal self-test | USB echo, software loopback, idle foreground timing, watchdog/STOP, DTR reopen and passive GPIO register readback verified on the RP2350A. The expanded peripheral suite is installed but not yet run on the board. Multicore, DMA IRQ delivery and capture overflow checks remain planned. |
+| 4: external transports | Planned: SWD, UART, then JTAG, ISP and UPDI. Remaining programmer transports and host tool compatibility are future work. No external hardware verified. |
+| 5: HIL and analyzer | Planned: timestamp scheduler, PIO/DMA, triggered capture, rate/overflow reporting, synchronization and electrical loopback. Analog/power/isolation depend on hardware. |
+| 6: silicon validation | Offline replay implemented and unit-tested. Physical backend, tolerance comparisons and STM32F103C8T6 wiring/policy review pending. No silicon data collected. |
+
+## Target-free bench acceptance
+
+On 2026-12-03, the Wicro runtime challenge and RP2350 ROM tools identified revision A2, QFN60, 4 MiB flash, ROM serial `CF6088FCDF03D1A3`. The original flash was backed up locally before verified installation of UF2 SHA-256 `7056a66a2500a7ab0efcc1616bd82ed9dfa2340b2d0650d7c5d4805bf2c10a2d`. No target or test wires were attached.
+
+The 30-second Linux run verified 4,310 Master frames (147,015 payload B/s, 6.96 ms median RTT), 7,844 Tunnel exchanges (267,555 payload B/s, 3.80 ms median RTT) and 67,296 DAP replies. These are simultaneous closed-loop payload rates, not USB link capacity. No additional bad Master frames were reported. Watchdog expiry, command STOP, GPIO observer release and Master close/reopen passed. Idle timing lateness was 0-4 us over five samples. Physical unplug/replug, onboard polarity, long-press STOP and pad electrical behavior remain unverified. RP2350 A2 GPIO input leakage/errata must be considered when interpreting high-impedance behavior.
+
+To repeat the automated subset, run `npm --prefix host run bench -- --seconds 30` against the GPIO-status-capable image. After installing the newer image, run `cortex-probe hardware-self-test`, `cortex-probe report`, and `cortex-probe report --human` before using the results as hardware evidence.
+
+Master-to-ROM BOOTSEL was verified on the RP2350A on 2026-12-03. After installing UF2 SHA-256 `dc42db02cb7c1514896c667ddf2d238a207430bc393c4987c236f723ae67dc7a` with flash readback verification, `cortex-probe bootsel --yes --serial CF6088FCDF03D1A3` acknowledged the request and confirmed that the same serial appeared in ROM mode. `picotool info` confirmed ROM communication, then `picotool reboot` restored both CDC ports and a fresh Master `info` response without another flash write. The handoff did not require a button press.
+
+1. Positively identify the intended RP2350A Black Pill, confirm its flash and button/LED wiring, and make sure no target is attached. Install the configured UF2 via its ROM BOOTSEL procedure. Record board revision, configuration, firmware hash, host OS and test time.
+2. Read USB descriptors (for example `lsusb -v -d 1209:0001` on Linux). Verify two CDC ports and DAP bulk interface 4, endpoint types/directions from the architecture table, distinct strings and stable serial after unplug/replug. Verify role pairing with `cortex-probe list` and `info`/`capabilities`/`diagnostics` on Master.
+3. Keep Master open during `tunnel loopback`. Verify binary loopback only when enabled while independently querying DAP `Info` (`00 F0`, `00 FE`, `00 FF` on bulk OUT `05`, replies on IN `85`: `00 01 00`, `00 01 01`, `00 02 40 00`). Verify `02 01` refuses a connection with `02 00`. Exercise all three USB functions concurrently and during reconnect. This is software loopback, not a pin-level test.
+4. On Master, send fragmented echo frames up to 1024 payload bytes, multiple correlated requests, then frames with incorrect CRC and oversized input. Confirm losses are counted, delimiters recover parsing, and subsequent requests complete. Repeat while reading Tunnel and DAP.
+5. Once onboard polarities are confirmed, verify heartbeat, both LED self-test phases, debounced short-press notification, and long-press STOP. Verify STOP and lease expiry disable loopback and clear reservations, including with a stalled transfer. Verify reauthorization is denied until RECOVER; unplug or drop DTR to verify cleanup irrespective of STOP. Observe that no external fixture is required for these tests.
+6. With appropriate measurement equipment and no target, confirm the applicable external pins are high-impedance and pull-free in startup and release states; qualify the measurement for board pulls and power-up behavior. GP29 is intentionally excluded from application access. Record observed facts, not merely expected settings.
+7. Run `cortex-probe timing` while idle and under USB traffic, record the scheduled versus serviced timestamps, and record static footprint with `arm-none-eabi-size`. The timing diagnostic measures internal polling lateness, not GPIO timing or clock calibration.
+
+## Cortex-emu integration
+
+[Cortex-emu](https://github.com/Jozo132/cortex-emu) records STM32C011 hardware observations with probe image hashes, inputs and device metadata. Cortex-probe borrows the provenance model, not its measurement data or target assumptions. [host/src/replay.js](../host/src/replay.js) implements a standalone `run({ id })` backend for versioned fixtures. Preserve raw observations and stimulus, target and silicon revision, firmware hash, units, uncertainty and environment; compare derived views without rewriting the source observations. The replay schema distinguishes physical and synthetic inputs but does not authenticate provenance. A Cortex-emu adapter and comparison tooling must never generate physical expectations from emulator output. No target-dependent test may run until hardware is present and wiring has been reviewed.

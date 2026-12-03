@@ -1,0 +1,218 @@
+#include "pico/stdlib.h"
+#include "pico/bootrom.h"
+#include "pico/unique_id.h"
+#include "tusb.h"
+
+#include "board/onboard.h"
+#include "diagnostics/internal.h"
+#include "protocol/dispatch.h"
+#include "usb/dap.h"
+
+enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3 };
+static probe_state state = {.gpio_status = board_gpio_status,
+    .internal_test = probe_internal_test, .platform_report = probe_platform_report};
+static probe_rx rx;
+static uint8_t tx[PROBE_MAX_FRAME];
+static size_t tx_size, tx_offset;
+static uint8_t pending_events;
+static uint64_t event_times[EVENT_EXPIRY];
+static bool master_was_connected;
+static uint64_t bootsel_deadline;
+static bool bootsel_ack_sent;
+static char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
+
+static void discard_tunnel(void) {
+    tud_cdc_n_read_flush(TUNNEL);
+    tud_cdc_n_write_clear(TUNNEL);
+}
+
+static void signal_event(unsigned event, uint64_t now) {
+    pending_events |= (uint8_t)(1u << (event - 1));
+    event_times[event - 1] = now;
+}
+
+static void master_closed(void) {
+    probe_release_state(&state);
+    board_release_external();
+    discard_tunnel();
+    tud_cdc_n_read_flush(MASTER);
+    tud_cdc_n_write_clear(MASTER);
+    rx.used = 0;
+    rx.discard = false;
+    tx_offset = tx_size = 0;
+    pending_events = 0;
+    if (!bootsel_ack_sent) {
+        bootsel_deadline = 0;
+    }
+}
+
+void tud_umount_cb(void) {
+    master_closed();
+    master_was_connected = false;
+}
+
+void tud_cdc_line_state_cb(uint8_t interface, bool dtr, bool rts) {
+    (void)rts;
+    if (!dtr && interface == MASTER) {
+        master_closed();
+        master_was_connected = false;
+    } else if (!dtr && interface == TUNNEL) {
+        discard_tunnel();
+    }
+}
+
+void tud_cdc_tx_complete_cb(uint8_t interface) {
+    if (interface == MASTER && bootsel_deadline && time_us_64() < bootsel_deadline &&
+        tx_offset == tx_size && tud_cdc_n_write_available(MASTER) == CFG_TUD_CDC_TX_BUFSIZE) {
+        bootsel_ack_sent = true;
+    }
+}
+
+static void master_service(uint64_t now) {
+    const unsigned urgent = (1u << (EVENT_STOP - 1)) | (1u << (EVENT_EXPIRY - 1));
+    if (!bootsel_deadline && tx_offset == tx_size && !(pending_events & urgent)) {
+        for (unsigned budget = 0; budget < 64; ++budget) {
+            int raw = tud_cdc_n_read_char(MASTER);
+            if (raw < 0) {
+                break;
+            }
+            probe_packet request;
+            probe_rx_result received = probe_receive(&rx, (uint8_t)raw, &request);
+            if (received == PROBE_RX_INVALID) {
+                ++state.bad_frames;
+            } else if (received == PROBE_RX_PACKET) {
+                probe_reply reply;
+                bool loopback = state.session.loopback;
+                bool stopped = state.session.stopped;
+                probe_mode mode = state.session.mode;
+                probe_dispatch(&state, &request, &reply, now);
+                if (loopback != state.session.loopback) {
+                    discard_tunnel();
+                }
+                if ((mode != state.session.mode && state.session.mode == PROBE_REPLAY) ||
+                    (!stopped && state.session.stopped)) {
+                    board_release_external();
+                }
+                if (!stopped && state.session.stopped) {
+                    signal_event(EVENT_STOP, now);
+                }
+                if (reply.self_test) {
+                    board_self_test(now);
+                }
+                if (reply.enter_bootsel) {
+                    board_release_external();
+                    discard_tunnel();
+                    bootsel_deadline = time_us_64() + 2000000;
+                }
+                tx_size = probe_encode(&reply.packet, tx);
+                tx_offset = 0;
+                break;
+            }
+        }
+    }
+    if (!bootsel_deadline && tx_offset == tx_size && pending_events) {
+        static const unsigned priority[] = {EVENT_STOP, EVENT_EXPIRY, EVENT_SHORT};
+        for (size_t index = 0; index < sizeof(priority) / sizeof(priority[0]); ++index) {
+            unsigned kind = priority[index];
+            if (!(pending_events & (1u << (kind - 1)))) {
+                continue;
+            }
+            uint8_t data[9] = {(uint8_t)kind};
+            uint64_t time = event_times[kind - 1];
+            probe_put32(data + 1, (uint32_t)time);
+            probe_put32(data + 5, (uint32_t)(time >> 32));
+            probe_packet packet = {PROBE_VERSION, PROBE_EVENT, CMD_EVENT, 0, sizeof(data), data};
+            tx_size = probe_encode(&packet, tx);
+            tx_offset = 0;
+            pending_events &= (uint8_t)~(1u << (kind - 1));
+            break;
+        }
+    }
+    if (tx_offset < tx_size) {
+        tx_offset += tud_cdc_n_write(MASTER, tx + tx_offset, (uint32_t)(tx_size - tx_offset));
+        tud_cdc_n_write_flush(MASTER);
+    }
+}
+
+static void tunnel_service(void) {
+    if (!state.session.loopback || !tud_cdc_n_connected(TUNNEL)) {
+        tud_cdc_n_read_flush(TUNNEL);
+        return;
+    }
+    uint8_t bytes[64];
+    uint32_t space = tud_cdc_n_write_available(TUNNEL);
+    uint32_t count = tud_cdc_n_read(TUNNEL, bytes, space < sizeof(bytes) ? space : sizeof(bytes));
+    if (count) {
+        tud_cdc_n_write(TUNNEL, bytes, count);
+        tud_cdc_n_write_flush(TUNNEL);
+    }
+}
+
+static void dap_service(void) {
+    if (tud_vendor_write_available() >= PROBE_DAP_SIZE && tud_vendor_available()) {
+        uint8_t packet[PROBE_DAP_SIZE];
+        uint32_t size = tud_vendor_read(packet, sizeof(packet));
+        size_t reply = probe_dap_reply(packet, size, serial);
+        if (reply) {
+            tud_vendor_write(packet, (uint32_t)reply);
+            tud_vendor_write_flush();
+        }
+    }
+}
+
+int main(void) {
+    board_init();
+    pico_get_unique_board_id_string(serial, sizeof(serial));
+    if (!tusb_init()) {
+        for (;;) {
+            tight_loop_contents();
+        }
+    }
+    for (;;) {
+        tud_task();
+        if (bootsel_ack_sent) {
+            reset_usb_boot(0, 0);
+        }
+        uint64_t now = time_us_64();
+        if (bootsel_deadline && now >= bootsel_deadline) {
+            master_closed();
+        }
+        bool connected = tud_cdc_n_connected(MASTER);
+        if (master_was_connected && !connected) {
+            master_closed();
+        }
+        master_was_connected = connected;
+        if (probe_expire(&state.session, now)) {
+            ++state.expiries;
+            probe_timing_cancel(&state.timing);
+            board_release_external();
+            discard_tunnel();
+            if (connected) {
+                signal_event(EVENT_EXPIRY, now);
+            }
+        }
+        unsigned action = board_service(now, connected, state.session.stopped);
+        if (action == BOARD_LONG) {
+            probe_emergency(&state);
+            board_release_external();
+            discard_tunnel();
+            if (connected) {
+                signal_event(EVENT_STOP, now);
+            }
+        } else if (action == BOARD_SHORT && !state.session.stopped) {
+            ++state.button_presses;
+            board_self_test(now);
+            if (connected) {
+                signal_event(EVENT_SHORT, now);
+            }
+        }
+        probe_timing_service(&state.timing, time_us_64());
+        if (connected) {
+            master_service(time_us_64());
+        }
+        if (tud_mounted()) {
+            tunnel_service();
+            dap_service();
+        }
+    }
+}

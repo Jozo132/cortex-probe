@@ -1,0 +1,38 @@
+# Architecture and safety
+
+The instrument does not depend on Cortex-emu and does not assume target CPU architecture. Firmware integrates the board policy, resource manager, dispatcher and USB services in one foreground loop. TinyUSB owns USB interrupt delivery; application reservations are validated and committed in the same foreground context. Run time budgets cap Master input and Tunnel processing per pass and prioritize control over Tunnel and DAP. No external pin mux changes, target reset, programming, or target-powered operation are enabled.
+
+## USB allocation
+
+Three USB functions occupy five USB interface descriptors because each CDC function uses a control and a data interface with an IAD. The device is USB Full-Speed, has one configuration, uses a Pico SDK board-derived unique serial, and gives each function a descriptive string.
+
+| Function | Interface numbers | Interrupt IN | Bulk OUT | Bulk IN |
+| --- | --- | --- | --- | --- |
+| Master CDC ACM | 0, 1 | `81` | `02` | `82` |
+| Tunnel CDC ACM | 2, 3 | `83` | `04` | `84` |
+| CMSIS-DAP v2 | 4 | none | `05` | `85` |
+
+Bulk max packet 64 bytes; CDC notification max packet 8 bytes. DAP replies to `DAP_Info` (identity, capabilities, packet count and packet size). It advertises zero SWD/JTAG capabilities, refuses `DAP_Connect`, and has no raw or target command path. This is not yet a usable debugger and compatibility with OpenOCD, pyOCD, GDB servers, Cortex-Debug or Windows WinUSB binding is not claimed. Neither Tunnel line coding nor handshake signals affect board pins; Tunnel discards input outside an authorized loopback. A USB transaction already submitted to the controller cannot necessarily be withdrawn when loopback is stopped.
+
+## Prototype pin policy
+
+| GPIO | Intended use | Prototype policy |
+| --- | --- | --- |
+| GP0-GP15 | Contiguous D0-D15 | Passive inputs, no pulls; only these accept passive leases |
+| GP16-GP19 | DIO/TMS, CLK/TCK, OUT/TDI, IN/TDO/SWO | Passive inputs; no debug driver |
+| GP20-GP22 | Internal I2C SDA/SCL, TARGET_RESET | Reserved, passive inputs |
+| GP23-GP25 | Button, LED 1, LED 2 | Reserved; passive unless explicitly configured for onboard use |
+| GP26-GP28 | AIN0, AIN1, VTREF | Reserved, passive inputs; no sensing enabled |
+| GP29 | Board-dependent | Untouched by application firmware; do not connect |
+
+The application configures passive pins as SIO inputs with pulls disabled; this does not assert their voltage or rule out leakage, external board circuitry or behavior before firmware starts. Prototype external analog outputs, voltage sensing, power switching and isolation are unavailable. A production profile can replace GP23/GP24/GP25 with TARGET_BOOT/TRIGGER_IN/TRIGGER_OUT and use GP29 for a hardware drive-enable path. Before enabling those functions, refine the board policy and implement explicit temporary D0-D15 auxiliary reassignment through the resource manager.
+
+The resource manager supports atomic batches, exclusive reservations for GPIO drivers and other resources, and overlapping passive GPIO observers. Resource indices for PIO state machines and instruction words are flattened by PIO block. Bounds for internal slots do not mean SDK-owned IRQs, timers, or DMA are available. Board-specific protected dependencies and SDK-level ownership integration are required before driving hardware. Stop, watchdog expiry, DTR loss and unplug release the active lease; stop remains latched across CDC reconnects until explicit recovery or firmware reset. Observe authorization is permission from the local Master session, not cryptographic authentication. Cooperative and Isolated are denied in this build. Replay is a separate offline host backend.
+
+External signaling, when implemented, will use fixed 3.3 V logic. Never connect signal-driving outputs to an unpowered or incompatible target. 5 V, high-voltage programming, CAN and RS485 require suitable external circuitry. Software cannot guarantee electrical isolation, including during reset, loss of power or firmware failure. Verify board wiring, voltage and external isolation before any future target operation.
+
+## Extending the instrument
+
+Keep PIO/DMA and GPIO transport drivers separate from programming algorithms. Master and DAP must share one authorized debug-session owner. Prioritize SWD and UART once electrical guards are in place, then JTAG, SPI ISP and UPDI. HIL scheduling and acquisition should use one monotonic timebase, distinguish requested and measured timestamps, and report capture overflow, actual achieved sampling rate, and measurement uncertainty. The present monotonic polling loop is not a deterministic HIL scheduler.
+
+Use C99 in portable firmware and C11 at the RP2350 SDK boundary; use modern Node ESM with `// @ts-check` and `"use strict"`. Prefer standard protocols and repeatable tests. Project code is MIT. Dependencies retain their upstream terms; Pico SDK and TinyUSB use BSD-3-Clause and MIT respectively. CMSIS-DAP identification is implemented against public protocol definitions without incorporating Arm or Raspberry Pi Debug Probe source. Review third-party license and notice requirements (including transitive dependencies) before redistributing firmware or incorporating new sources.

@@ -1,0 +1,167 @@
+// @ts-check
+"use strict";
+
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { getDeviceList, InEndpoint, OutEndpoint } from "usb";
+import { CortexProbe, listProbes } from "../src/index.js";
+import { openSerial } from "../src/serial.js";
+
+/** @param {import('../src/index.js').Transport} transport */
+function tunnelEcho(transport) {
+    /** @type {{expected: Buffer, result: Buffer, offset: number, done: (error?: Error) => void} | undefined} */
+    let active;
+    transport.onDisconnect(error => active?.done(error ?? new Error("Tunnel disconnected")));
+    transport.onData(chunk => {
+        if (!active) return;
+        if (active.offset + chunk.length > active.result.length) return active.done(new Error("Tunnel excess bytes"));
+        active.result.set(chunk, active.offset);
+        active.offset += chunk.length;
+        if (active.offset === active.result.length) {
+            active.done(active.result.equals(active.expected) ? undefined : new Error("Tunnel integrity check failed"));
+        }
+    });
+    /** @param {Buffer} expected @param {number} [timeout] */
+    return (expected, timeout = 2000) => new Promise((resolve, reject) => {
+        assert.ok(!active);
+        const timer = setTimeout(() => done(new Error("Tunnel echo timeout")), timeout);
+        /** @param {Error} [error] */
+        const done = error => {
+            if (active?.done !== done) return;
+            active = undefined;
+            clearTimeout(timer);
+            if (error) reject(error);
+            else resolve(undefined);
+        };
+        active = { expected, result: Buffer.alloc(expected.length), offset: 0, done };
+        transport.write(expected).catch(done);
+    });
+}
+
+/** @param {number} duration @param {number} payloadSize @param {() => Promise<unknown>} roundTrip */
+async function measure(duration, payloadSize, roundTrip) {
+    const start = performance.now();
+    const deadline = start + duration;
+    const latency = [];
+    do {
+        const sent = performance.now();
+        await roundTrip();
+        latency.push(performance.now() - sent);
+    } while (performance.now() < deadline);
+    const elapsedMs = performance.now() - start;
+    latency.sort((left, right) => left - right);
+    return { packets: latency.length, elapsedMs, verifiedPayloadBytes: latency.length * payloadSize,
+        payloadBytesPerSecond: latency.length * payloadSize * 1000 / elapsedMs,
+        roundTripMs: { min: latency[0], p50: latency[Math.floor(latency.length * 0.5)],
+            p95: latency[Math.floor(latency.length * 0.95)], max: latency.at(-1) } };
+}
+
+async function main() {
+    const { values } = parseArgs({ options: { serial: { type: "string" }, seconds: { type: "string", default: "10" } } });
+    const seconds = Number(values.seconds);
+    if (!Number.isFinite(seconds) || seconds < 1 || seconds > 300) throw new Error("--seconds must be 1-300");
+    const matches = (await listProbes()).filter(device => device.master && device.tunnel &&
+        (!values.serial || values.serial.toLowerCase() === device.serial.toLowerCase()));
+    if (matches.length !== 1) throw new Error("Expected one connected Cortex-probe; use --serial to select it");
+    const { serial, master, tunnel } = matches[0];
+    const candidates = getDeviceList().filter(({ deviceDescriptor }) =>
+        deviceDescriptor.idVendor === 0x1209 && deviceDescriptor.idProduct === 1);
+    const matchesBySerial = [];
+    for (const device of candidates) {
+        device.open();
+        try {
+            const identity = await new Promise((resolve, reject) => device.getStringDescriptor(
+                device.deviceDescriptor.iSerialNumber, (error, value) => error ? reject(error) : resolve(value)));
+            if (String(identity).toLowerCase() === serial.toLowerCase()) matchesBySerial.push(device);
+        } finally { device.close(); }
+    }
+    if (matchesBySerial.length !== 1) throw new Error("Could not uniquely select the DAP USB device");
+    const dap = matchesBySerial[0];
+    let probe = await CortexProbe.connect({ path: master });
+    try {
+        const channel = await openSerial(/** @type {string} */ (tunnel));
+        try {
+            const echoTunnel = tunnelEcho(channel);
+            dap.open();
+            try {
+                const dapInterface = dap.interface(4);
+                dapInterface.claim();
+                const out = dapInterface.endpoint(0x05);
+                const input = dapInterface.endpoint(0x85);
+                assert.ok(out instanceof OutEndpoint && input instanceof InEndpoint);
+                out.timeout = input.timeout = 2000;
+                /** @param {number[]} command @param {number[]} expected */
+                const dapCommand = async (command, expected) => {
+                    await new Promise((resolve, reject) => out.transfer(Buffer.from(command),
+                        error => error ? reject(error) : resolve(undefined)));
+                    const received = await new Promise((resolve, reject) => input.transfer(64,
+                        (error, data) => error ? reject(error) : resolve(data)));
+                    assert.deepEqual(received, Buffer.from(expected));
+                };
+                await dapCommand([0, 0xff], [0, 2, 64, 0]);
+                await dapCommand([2, 1], [2, 0]);
+                const before = await probe.system.diagnostics();
+                assert.equal(before.stopped, false, "Recover explicitly before benchmarking a stopped probe");
+                const pins = await Promise.all(Array.from({ length: 15 }, (_, index) => probe.gpio.status(index)));
+                for (let pin = 15; pin < 29; pin++) pins.push(await probe.gpio.status(pin));
+                for (const pin of pins.filter(({ pin }) => pin < 23 || pin > 25)) {
+                    assert.equal(pin.function, 5);
+                    assert.equal(pin.outputEnabled || pin.pullUp || pin.pullDown, false);
+                    assert.equal(pin.inputEnabled, true);
+                }
+                await probe.safety.observe(1500);
+                await probe.gpio.configure({ pin: "D0", mode: "input" });
+                assert.equal((await probe.gpio.status(0)).observers, 1);
+                await probe.tunnel.configure({ protocol: "software-loopback" });
+                const masterPayload = randomBytes(1024);
+                const tunnelPayload = randomBytes(1024);
+                const results = await Promise.allSettled([
+                    measure(seconds * 1000, masterPayload.length, async () => {
+                        assert.deepEqual(await probe.system.echo(masterPayload), masterPayload);
+                    }),
+                    measure(seconds * 1000, tunnelPayload.length, () => echoTunnel(tunnelPayload)),
+                    measure(seconds * 1000, 2, () => dapCommand([0, 0xf0], [0, 1, 0])),
+                    (async () => {
+                        const deadline = performance.now() + seconds * 1000;
+                        while (performance.now() < deadline) {
+                            await probe.safety.keepalive();
+                            await delay(400);
+                        }
+                    })()
+                ]);
+                for (const result of results) if (result.status === "rejected") throw result.reason;
+                const [masterResult, tunnelResult, dapResult] = results;
+                assert.equal((await probe.system.diagnostics()).badFrames, before.badFrames);
+                await probe.safety.observe(250);
+                await delay(350);
+                assert.equal((await probe.system.diagnostics()).expiries, before.expiries + 1);
+                assert.equal((await probe.gpio.status(0)).observers, 0);
+                await assert.rejects(echoTunnel(tunnelPayload, 200), /timeout/);
+                await probe.safety.observe();
+                await probe.gpio.configure({ pin: "D0", mode: "input" });
+                await probe.tunnel.configure({ protocol: "software-loopback" });
+                await probe.safety.stop();
+                assert.equal((await probe.system.diagnostics()).stopped, true);
+                assert.equal((await probe.gpio.status(0)).observers, 0);
+                await assert.rejects(probe.safety.observe(), /status 4/);
+                await assert.rejects(echoTunnel(tunnelPayload, 200), /timeout/);
+                await probe.safety.recover();
+                await probe.safety.observe();
+                await probe.gpio.configure({ pin: "D0", mode: "input" });
+                await probe.tunnel.configure({ protocol: "software-loopback" });
+                await probe.close();
+                probe = await CortexProbe.connect({ path: master });
+                assert.equal((await probe.system.diagnostics()).loopback, false);
+                assert.equal((await probe.gpio.status(0)).observers, 0);
+                console.log(JSON.stringify({ serial, seconds, concurrent: { master: masterResult, tunnel: tunnelResult, dap: dapResult },
+                    watchdog: "passed", commandStop: "passed", masterCloseReopen: "passed", electricalVerification: false,
+                    pins }, null, 2));
+            } finally { dap.close(); }
+        } finally { await channel.close(); }
+    } finally { await probe.close(); }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

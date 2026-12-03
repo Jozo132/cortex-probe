@@ -1,0 +1,55 @@
+# Cortex-probe
+
+Cortex-probe is an open-source RP2350A instrument for embedded development and reproducible silicon characterization. The current target-free prototype implements a Master USB protocol, software Tunnel loopback, and a CMSIS-DAP v2 identification endpoint. It contains no target-driving or programming implementation.
+
+## Build and install
+
+Use CMake 3.20+, Ninja, an Arm bare-metal GCC with Newlib and the C++ runtime, and the official Pico SDK with its TinyUSB submodule initialized. The initial local build used Pico SDK 2.2.0, TinyUSB 0.18.0, CMake 3.28.3 and Arm GCC 13.2.1. The SDK can build/fetch `picotool` for generation of UF2 output; supply a matching SDK-supported installation for offline builds.
+
+```sh
+git -C /path/to/pico-sdk submodule update --init lib/tinyusb
+cmake -S . -B build -G Ninja -DPICO_SDK_PATH=/path/to/pico-sdk
+cmake --build build
+```
+
+The Black Pill profile uses the RP2350A Arm build with a conservative 2 MiB flash configuration. Confirm the flash part and board startup wiring before flashing. GPIO23/24/25 are reserved, but all three controls are disabled by default until the active levels are known. Once confirmed, set `PROBE_BUTTON_ACTIVE`, `PROBE_LED1_ACTIVE`, and `PROBE_LED2_ACTIVE` to `0` (active-low) or `1` (active-high) at CMake configure time. `-1` disables each control independently. The button uses the pull opposite its configured active level; verify that this is appropriate for the board.
+
+Disconnect all target wiring. Identify the probe board physically, enter its ROM BOOTSEL mode using its documented procedure, and install `build/cortex_probe.uf2` on that board's newly enumerated ROM drive. Do not assume GPIO23 is a BOOTSEL button. Do not overwrite another board or an existing firmware installation without authorization and any needed backup. The default USB ID `1209:0001` is the [pid.codes development test pair](https://pid.codes/1209/0001/), not a Cortex-probe production assignment. Override `PROBE_USB_VID` and `PROBE_USB_PID` with an authorized assigned pair before distributing hardware or firmware.
+
+Once a build with the `romBootsel` capability is installed, subsequent updates can enter ROM over Master without pressing a button:
+
+```sh
+node host/cli/cortex-probe.js bootsel --yes --serial YOUR_PROBE_SERIAL
+picotool load -v build/cortex_probe.uf2 --ser YOUR_PROBE_SERIAL
+picotool reboot --ser YOUR_PROBE_SERIAL
+```
+
+Use a USB-enabled `picotool`, or install the UF2 on the matching ROM drive. The Master command releases leases, stops Tunnel loopback, and disconnects the application USB functions. It does not write flash or touch the target. Linux verifies that ROM BOOTSEL enumerates with the same serial; on other systems the CLI requires `--port` and can only report the Master acknowledgement. Keep the physical BOOTSEL procedure as a recovery path for older or nonbooting firmware.
+
+## Host toolkit
+
+Use Node.js 20+. On Linux, discovery matches the USB product, VID/PID, serial and interface number, not `/dev/ttyACM*` order. Use `--vid` and `--pid` for a configured alternate pair, `--serial` to select one board, or `--port` for an explicit Master path. On other platforms use explicit paths; automatic discovery is not implemented there.
+
+```sh
+npm --prefix host ci
+node host/cli/cortex-probe.js list
+node host/cli/cortex-probe.js info
+node host/cli/cortex-probe.js capabilities
+node host/cli/cortex-probe.js tunnel loopback
+npm --prefix host run bench -- --seconds 30
+```
+
+The live bench command requires Linux access to both TTYs and the USB device node. It checks all three interfaces concurrently, keeps external drivers disabled, and reports verified payload bytes and round-trip latency. It briefly latches and recovers STOP; do not run it during another probe session. The newer diagnostic build also provides `hardware-self-test` and `report` (`--human` for a summary).
+
+Applications can import `CortexProbe` from [host/src/index.js](host/src/index.js) or install the local package. Use `safety.observe()` before passive GPIO reservations or software loopback, `safety.keepalive()` to extend that lease, and `close()` in `finally`. A short CLI invocation cannot leave a lease active after closing the Master port.
+
+## Tests and status
+
+```sh
+cmake -S tests -B build-tests -G Ninja
+cmake --build build-tests
+ctest --test-dir build-tests --output-on-failure
+npm --prefix host test
+```
+
+See the [protocol specification](docs/protocol.md), [architecture and electrical limits](docs/architecture.md), and [roadmap and bench checklist](docs/roadmap.md). Cross-building and host tests do not establish physical validation. Software safety policies do not replace electrical isolation.

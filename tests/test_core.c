@@ -1,0 +1,147 @@
+#include "protocol/wire.h"
+#include "protocol/dispatch.h"
+#include "safety/session.h"
+#include "usb/dap.h"
+
+#include <assert.h>
+#include <string.h>
+
+static probe_rx_result receive_frame(probe_rx *rx, const uint8_t *frame, size_t size,
+                                     probe_packet *packet) {
+    for (size_t index = 0; index + 1 < size; ++index) {
+        assert(probe_receive(rx, frame[index], packet) == PROBE_RX_MORE);
+    }
+    return probe_receive(rx, frame[size - 1], packet);
+}
+
+static void check_resources(void) {
+    probe_session session = {0};
+    const probe_claim driver[] = {{RES_GPIO, 2, true}, {RES_DEBUG, 0, true}};
+    const probe_claim observer[] = {{RES_GPIO, 2, false}};
+    const probe_claim conflict[] = {{RES_GPIO, 3, true}, {RES_DEBUG, 0, true}};
+    const probe_claim invalid[] = {{RES_DMA, 16, true}};
+    assert(!probe_authorize(&session, PROBE_ISOLATED, 250, 0));
+    assert(probe_authorize(&session, PROBE_OBSERVE, 250, 100));
+    assert(probe_claim_resources(&session.resources, 1, driver, 2));
+    assert(probe_claim_resources(&session.resources, 2, observer, 1));
+    assert(!probe_claim_resources(&session.resources, 2, conflict, 2));
+    assert(!probe_claim_resources(&session.resources, 2, invalid, 1));
+    assert(session.resources.driver[3] == 0);
+    assert(!probe_expire(&session, 250099));
+    assert(probe_expire(&session, 250100));
+    assert(probe_claim_resources(&session.resources, 2, conflict, 2));
+    probe_stop(&session);
+    assert(!probe_authorize(&session, PROBE_OBSERVE, 250, 0));
+    assert(session.resources.driver[3] == 0);
+}
+
+static uint16_t dispatch(probe_state *state, uint16_t command, const uint8_t *data, uint32_t size) {
+    probe_packet request = {PROBE_VERSION, 0, command, UINT32_C(1234), size, data};
+    probe_reply reply;
+    probe_dispatch(state, &request, &reply, 1000);
+    assert(reply.packet.id == request.id && reply.packet.command == command);
+    return reply.packet.flags & PROBE_ERROR ? probe_get16(reply.packet.payload) : 0;
+}
+
+static uint8_t mock_internal(probe_resources *resources, uint8_t test, uint32_t *detail) {
+    (void)resources;
+    *detail = UINT32_C(123) + test;
+    return 0;
+}
+
+static void check_dispatch(void) {
+    probe_state state = {.internal_test = mock_internal};
+    const uint8_t enable[] = {1}, protected_pin[] = {23}, good_pin[] = {15};
+    const uint8_t lease[] = {PROBE_OBSERVE, 250, 0, 0, 0};
+    const uint8_t offsets[] = {0, 0, 0, 0, 3, 0, 0, 0};
+    assert(dispatch(&state, CMD_LOOPBACK, enable, 1) == STATUS_DENIED);
+    probe_packet internal_request = {PROBE_VERSION, 0, CMD_INTERNAL_TEST, 15, 1, enable};
+    probe_reply internal_reply;
+    probe_dispatch(&state, &internal_request, &internal_reply, 1000);
+    assert(internal_reply.packet.size == 5 && probe_get32(internal_reply.packet.payload + 1) == 124);
+    assert(dispatch(&state, CMD_TIMING_START, offsets, sizeof(offsets)) == STATUS_DENIED);
+    assert(!dispatch(&state, CMD_AUTHORIZE, lease, sizeof(lease)));
+    assert(!dispatch(&state, CMD_TIMING_START, offsets, sizeof(offsets)));
+    assert(dispatch(&state, CMD_TIMING_START, offsets, sizeof(offsets)) == STATUS_CONFLICT);
+    probe_timing_service(&state.timing, 1999);
+    assert(state.timing.completed == 0);
+    probe_timing_service(&state.timing, 2001);
+    assert(state.timing.completed == 1 && state.timing.samples[0].serviced == 2001);
+    probe_timing_service(&state.timing, 2006);
+    assert(state.timing.completed == 2 && state.timing.samples[1].scheduled == 2003);
+    assert(!dispatch(&state, CMD_LOOPBACK, enable, 1) && state.session.loopback);
+    assert(dispatch(&state, CMD_GPIO_INPUT, protected_pin, 1) == STATUS_INVALID);
+    assert(!dispatch(&state, CMD_GPIO_INPUT, good_pin, 1));
+    assert(!dispatch(&state, CMD_STOP, NULL, 0));
+    assert(!state.session.loopback && state.session.stopped && state.stops == 1 && !state.timing.count);
+    assert(dispatch(&state, CMD_INTERNAL_TEST, enable, 1) == STATUS_DENIED);
+    assert(dispatch(&state, CMD_AUTHORIZE, lease, sizeof(lease)) == STATUS_DENIED);
+    assert(!dispatch(&state, CMD_RECOVER, NULL, 0));
+    assert(state.session.mode == PROBE_REPLAY && !state.session.stopped);
+    assert(dispatch(&state, 0x0300, NULL, 0) == STATUS_UNSUPPORTED);
+}
+
+static void check_dap(void) {
+    uint8_t data[PROBE_DAP_SIZE] = {0, 0xf0};
+    assert(probe_dap_reply(data, 2, "TEST") == 3 && data[1] == 1 && data[2] == 0);
+    data[0] = 0;
+    data[1] = 0xff;
+    assert(probe_dap_reply(data, 2, "TEST") == 4 && probe_get16(data + 2) == PROBE_DAP_SIZE);
+    data[0] = 0x02;
+    data[1] = 1;
+    assert(probe_dap_reply(data, 2, "TEST") == 2 && data[1] == 0);
+    data[0] = 0x05;
+    assert(probe_dap_reply(data, 7, "TEST") == 1 && data[0] == 0xff);
+}
+
+static void check_bootsel(void) {
+    probe_state state = {0};
+    const uint8_t lease[] = {PROBE_OBSERVE, 250, 0, 0, 0};
+    const uint8_t enable[] = {1}, pin[] = {0}, offsets[] = {0, 0, 0, 0};
+    assert(!dispatch(&state, CMD_AUTHORIZE, lease, sizeof(lease)));
+    assert(!dispatch(&state, CMD_GPIO_INPUT, pin, sizeof(pin)));
+    assert(!dispatch(&state, CMD_LOOPBACK, enable, sizeof(enable)));
+    assert(!dispatch(&state, CMD_TIMING_START, offsets, sizeof(offsets)));
+
+    probe_packet request = {PROBE_VERSION, 0, CMD_BOOTSEL, 17, 7, (const uint8_t *)"BOOTSEl"};
+    probe_reply reply;
+    probe_dispatch(&state, &request, &reply, 1000);
+    assert(!reply.enter_bootsel && probe_get16(reply.packet.payload) == STATUS_INVALID);
+    assert(state.session.loopback && state.timing.count == 1 && state.session.resources.observers[0] == 1);
+
+    request.payload = (const uint8_t *)"BOOTSEL";
+    probe_dispatch(&state, &request, &reply, 1001);
+    assert(reply.enter_bootsel && reply.packet.flags == PROBE_RESPONSE && !reply.packet.size);
+    assert(reply.packet.id == request.id && reply.packet.command == CMD_BOOTSEL);
+    assert(state.session.mode == PROBE_REPLAY && !state.session.loopback && !state.timing.count);
+    assert(!state.session.resources.observers[0]);
+}
+
+int main(void) {
+    check_resources();
+    check_dispatch();
+    check_dap();
+    check_bootsel();
+    assert(probe_crc32((const uint8_t *)"123456789", 9) == UINT32_C(0xcbf43926));
+    uint8_t payload[PROBE_MAX_PAYLOAD], frame[PROBE_MAX_FRAME];
+    memset(payload, 0x7f, sizeof(payload));
+    payload[0] = 0;
+    payload[770] = 0;
+    probe_packet input = {1, 0, 0x0102, 0x12345678, sizeof(payload), payload};
+    probe_packet output;
+    probe_rx rx = {0};
+    size_t size = probe_encode(&input, frame);
+    assert(size <= sizeof(frame));
+    assert(receive_frame(&rx, frame, size, &output) == PROBE_RX_PACKET);
+    assert(output.id == input.id && output.command == input.command);
+    assert(output.size == sizeof(payload) && !memcmp(output.payload, payload, sizeof(payload)));
+    frame[2] ^= 0x80;
+    assert(receive_frame(&rx, frame, size, &output) == PROBE_RX_INVALID);
+    frame[2] ^= 0x80;
+    for (size_t index = 0; index < 3 * sizeof(frame); ++index) {
+        assert(probe_receive(&rx, 1, &output) == PROBE_RX_MORE);
+    }
+    assert(probe_receive(&rx, 0, &output) == PROBE_RX_INVALID);
+    assert(receive_frame(&rx, frame, size, &output) == PROBE_RX_PACKET);
+    return 0;
+}

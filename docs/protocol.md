@@ -1,0 +1,43 @@
+# Master protocol, version 1
+
+CDC ACM port A is binary only. Assert DTR and send `COBS(raw) || 00`. The raw layout is `version:u8 flags:u8 command:u16 request_id:u32 payload_size:u32 payload CRC:u32`; multibyte values use little-endian serialization. Maximum payload is 1024 bytes, maximum raw packet 1040 bytes, and the receiver allows up to 1045 encoded bytes plus delimiter. CRC-32/ISO-HDLC covers header and payload only (`poly=04C11DB7`, reflected polynomial `EDB88320`, `init=FFFFFFFF`, reflected input/output, `xorout=FFFFFFFF`, check `CBF43926` for ASCII `123456789`). CRC detects accidental corruption, not authenticity.
+
+Requests use flags `0x00` and a nonzero ID. Responses echo command and ID with flags `0x01`; errors use `0x03` and a little-endian `u16` status: `1` invalid, `2` incompatible version, `3` unsupported, `4` denied, `5` conflict. Events use flags `0x04`, ID zero, and command `0x00F0`. Reserved flags must not be used. Empty delimiters are ignored. Invalid COBS, oversized frames, bad length and bad CRC are discarded through the delimiter and counted, without a response. Do not reuse IDs while requests may still be outstanding. The SDK permits 16 pending requests plus a slot for stop; firmware executes valid requests in arrival order with a single bounded outgoing frame. USB CDC backpressure applies when a response cannot drain. Read continuously while sending; STOP travels in the same FIFO and cannot bypass a stalled host or bytes already queued. The button and watchdog do not depend on Master TX draining.
+
+The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other requests. New commands and optional JSON fields can be added without changing existing layouts; incompatible envelopes require a new version. Hosts must tolerate unknown optional capability fields and events. Unsupported commands must not be retried automatically. Host timeouts and cancellation stop waiting, not an already transmitted operation; disconnect, release, or stop is required to revoke a lease. Chunked bulk sessions and operation-level cancellation are reserved, not implemented. `ECHO` can check transfers in bounded chunks with per-frame CRC, but is not a bulk-transfer session.
+
+| ID | Name | Request | Successful reply |
+| --- | --- | --- | --- |
+| `0001` | INFO | empty | UTF-8 JSON identity |
+| `0002` | CAPABILITIES | empty | UTF-8 JSON capabilities and control configuration |
+| `0003` | SELF_TEST | empty | empty; starts an asynchronous onboard LED pattern if enabled |
+| `0004` | DIAGNOSTICS | empty | `bad_frames:u32 requests:u32 stops:u32 expiries:u32 mode:u8 loopback:u8 stopped:u8` |
+| `0005` | ECHO | arbitrary bytes | exact request payload |
+| `0006` | NEGOTIATE | `min_version:u8 max_version:u8` | `version:u8 max_payload:u16` |
+| `0007` | INTERNAL_TEST | test ID `u8` | `result:u8 detail:u32`; rejected while stopped |
+| `0008` | PLATFORM_REPORT | empty | seven `u32`: sys Hz, peripheral Hz, USB Hz, SRAM capacity bytes, initialized/zeroed section span bytes, SDK DMA claim mask, SDK PIO SM claim mask |
+| `00F0` | EVENT | device only | `kind:u8 timestamp_us:u64` (1 short press, 2 stop, 3 expiry) |
+| `0100` | GPIO_INPUT | index `u8` in 0-15 | empty; reserves passive ownership, does not sample the pin |
+| `0101` | GPIO_STATUS | GPIO `u8` in 0-28 | `function:u8 flags:u8 driver:u8 observers:u32` |
+| `0500` | TIMING_START | 1-16 increasing `offset_us:u32` values in 0-1000000 | empty; schedules internal ticks with a 1000 us lead |
+| `0501` | TIMING_READ | empty | `total:u8 completed:u8` followed by `completed` pairs of `scheduled_us:u64 serviced_us:u64` |
+| `0502` | TIMING_CANCEL | empty | empty; discards the internal schedule and results |
+| `0700` | LOOPBACK | enabled `u8`, 0 or 1 | empty; affects only Tunnel CDC traffic |
+| `0800` | AUTHORIZE | `mode:u8 watchdog_ms:u32` | empty; only Observe and 250-30000 ms accepted |
+| `0801` | KEEPALIVE | empty | empty; renews active Observe deadline |
+| `0802` | RELEASE | empty | empty; clears leases without clearing stop |
+| `0803` | STOP | empty | empty; latches emergency stop and releases leases |
+| `0804` | RECOVER | empty | empty; clears stop and returns to inactive state |
+| `0A00` | ENTER_ROM_BOOTSEL | exact ASCII `BOOTSEL` (7 bytes, no terminator) | empty; acknowledges an impending USB disconnect |
+
+Modes: `0` inactive/Replay, `1` Observe, `2` Cooperative, `3` Isolated. Only explicit keepalive or Observe reauthorization renews the lease. Events are best-effort, with one latest timestamp per kind; they may be coalesced or dropped on disconnect. The timestamps use the probe's boot-relative monotonic microsecond counter, not a calibrated measurement of a physical edge. `DIAGNOSTICS` includes its own invocation in `requests`.
+
+Timing commands require Observe. Timing results measure foreground polling lateness on the same monotonic counter, not electrical or independently calibrated accuracy. Multiple overdue ticks can share one serviced timestamp. No external operation executes, and release, expiry, disconnect or STOP discards the schedule and observations.
+
+GPIO status flags in bit order: sampled level, output enable to pad, pull-up, pull-down, input enabled, pad isolation, and pad output disable. GP29 is inaccessible. Register readback is not a measurement of pad impedance or external voltage.
+
+Internal test result codes are `0` pass, `1` fail, `2` resource busy and `3` timeout. Test IDs in order: `0` GPIO register state, `1` SRAM scratch integrity, `2` PIO execution and RX FIFO, `3` DMA chaining and raw DMA flags, `4` hardware alarm IRQ, `5` PWM registers and counting, `6` UART internal loopback, `7` SPI internal loopback, `8` I2C controller configuration. Details vary: count or first failing pin, scratch size or bad index, PIO word, transferred bytes, alarm IRQ lateness in us, final PWM counter, or configured serial clock in Hz, respectively. No test changes GPIO muxes to a peripheral function. Raw DMA flag testing is not a DMA IRQ handler test; the I2C check does not generate bus traffic.
+
+Command blocks: `00xx` system, `01xx` GPIO, `02xx` analog, `03xx` programming, `04xx` debug, `05xx` HIL, `06xx` analyzer, `07xx` Tunnel, `08xx` safety/resources, `09xx` power, `0Axx` firmware update. Unimplemented commands are rejected.
+
+`ENTER_ROM_BOOTSEL` is an explicit local Master operation, including while stopped. The firmware releases leases, discards internal timing and Tunnel data, and returns external pins to the passive policy. It pauses Master dispatch until the acknowledgement finishes transmitting. If the acknowledgement does not complete within two seconds, or Master disconnects before transmission completes, the firmware cancels the handoff but does not restore released leases. After acknowledgement, look for RP2350 ROM USB (`2e8a:000f`), not another Master response. The application does not implement its own flash writer or accept image data through this command.

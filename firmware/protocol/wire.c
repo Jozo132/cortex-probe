@@ -1,0 +1,117 @@
+#include "wire.h"
+
+#include <string.h>
+
+uint16_t probe_get16(const uint8_t *data) {
+    return (uint16_t)(data[0] | (uint16_t)data[1] << 8);
+}
+
+uint32_t probe_get32(const uint8_t *data) {
+    return probe_get16(data) | (uint32_t)probe_get16(data + 2) << 16;
+}
+
+void probe_put16(uint8_t *data, uint16_t value) {
+    data[0] = (uint8_t)value;
+    data[1] = (uint8_t)(value >> 8);
+}
+
+void probe_put32(uint8_t *data, uint32_t value) {
+    probe_put16(data, (uint16_t)value);
+    probe_put16(data + 2, (uint16_t)(value >> 16));
+}
+
+uint32_t probe_crc32(const uint8_t *data, size_t size) {
+    uint32_t crc = UINT32_MAX;
+    while (size--) {
+        crc ^= *data++;
+        for (unsigned bit = 0; bit < 8; ++bit) {
+            crc = (crc >> 1) ^ ((crc & 1) ? UINT32_C(0xedb88320) : 0);
+        }
+    }
+    return ~crc;
+}
+
+size_t probe_encode(const probe_packet *packet, uint8_t frame[PROBE_MAX_FRAME]) {
+    if (packet->size > PROBE_MAX_PAYLOAD || (packet->size && !packet->payload)) {
+        return 0;
+    }
+    uint8_t raw[PROBE_MAX_RAW];
+    raw[0] = packet->version;
+    raw[1] = packet->flags;
+    probe_put16(raw + 2, packet->command);
+    probe_put32(raw + 4, packet->id);
+    probe_put32(raw + 8, packet->size);
+    if (packet->size) {
+        memcpy(raw + 12, packet->payload, packet->size);
+    }
+    size_t body = 12 + packet->size;
+    probe_put32(raw + body, probe_crc32(raw, body));
+    size_t marker = 0, used = 1;
+    uint8_t code = 1;
+    for (size_t index = 0; index < body + 4; ++index) {
+        if (raw[index]) {
+            frame[used++] = raw[index];
+            ++code;
+        }
+        if (!raw[index] || code == 255) {
+            frame[marker] = code;
+            marker = used++;
+            code = 1;
+        }
+    }
+    frame[marker] = code;
+    frame[used++] = 0;
+    return used;
+}
+
+static size_t decode(probe_rx *rx, size_t length) {
+    size_t offset = 0, used = 0;
+    while (offset < length) {
+        uint8_t code = rx->bytes[offset++];
+        size_t count = (size_t)code - 1;
+        if (!code || count > length - offset || count > sizeof(rx->raw) - used) {
+            return 0;
+        }
+        memcpy(rx->raw + used, rx->bytes + offset, count);
+        offset += count;
+        used += count;
+        if (code != 255 && offset < length) {
+            if (used == sizeof(rx->raw)) {
+                return 0;
+            }
+            rx->raw[used++] = 0;
+        }
+    }
+    return used;
+}
+
+probe_rx_result probe_receive(probe_rx *rx, uint8_t byte, probe_packet *packet) {
+    if (byte) {
+        if (!rx->discard) {
+            if (rx->used == sizeof(rx->bytes)) {
+                rx->discard = true;
+            } else {
+                rx->bytes[rx->used++] = byte;
+            }
+        }
+        return PROBE_RX_MORE;
+    }
+    size_t encoded = rx->used;
+    rx->used = 0;
+    if (rx->discard) {
+        rx->discard = false;
+        return PROBE_RX_INVALID;
+    }
+    if (!encoded) {
+        return PROBE_RX_MORE;
+    }
+    size_t size = decode(rx, encoded);
+    const uint8_t *raw = rx->raw;
+    if (size < 16 || probe_get32(raw + 8) != size - 16 ||
+        probe_get32(raw + size - 4) != probe_crc32(raw, size - 4)) {
+        return PROBE_RX_INVALID;
+    }
+    *packet = (probe_packet){raw[0], raw[1], probe_get16(raw + 2),
+                            probe_get32(raw + 4), (uint32_t)(size - 16), raw + 12};
+    return PROBE_RX_PACKET;
+}

@@ -1,0 +1,236 @@
+// @ts-check
+"use strict";
+
+import { EventEmitter } from "node:events";
+import { Decoder, encode } from "./wire.js";
+import { listProbes, openSerial } from "./serial.js";
+
+export { listProbes };
+
+/** @typedef {{write(data: Uint8Array): Promise<void>, onData(fn: (data: Uint8Array) => void): void,
+ * onDisconnect(fn: (error?: Error) => void): void, close(): Promise<void>}} Transport */
+/** @typedef {{resolve: (data: Buffer) => void, reject: (error: Error) => void, command: number}} Pending */
+
+export class ProbeError extends Error {
+    /** @param {number} status @param {number} command */
+    constructor(status, command) {
+        super(`Probe rejected command 0x${command.toString(16)} (status ${status})`);
+        this.status = status;
+        this.command = command;
+    }
+}
+
+export class CortexProbe extends EventEmitter {
+    #lastId = 0;
+    #closed = false;
+    #decoder = new Decoder();
+    /** @type {Map<number, Pending>} */
+    #pending = new Map();
+
+    /** @param {Transport} transport */
+    constructor(transport) {
+        super();
+        this.transport = transport;
+        transport.onData(data => this.#decoder.feed(data, packet => {
+            if (this.#closed || packet.version !== 1) return;
+            if (packet.flags === 4 && packet.command === 0x00f0 && packet.id === 0 && packet.payload.length === 9) {
+                this.emit("event", { kind: packet.payload[0], timestampUs: packet.payload.readBigUInt64LE(1) });
+                return;
+            }
+            const request = this.#pending.get(packet.id);
+            if (!request || request.command !== packet.command) return;
+            if (packet.flags === 1) request.resolve(packet.payload);
+            if (packet.flags === 3 && packet.payload.length === 2) {
+                request.reject(new ProbeError(packet.payload.readUInt16LE(), packet.command));
+            }
+        }, () => this.emit("malformed")));
+        transport.onDisconnect(error => this.#terminate(error ?? new Error("Probe disconnected")));
+    }
+
+    /** @param {{path?: string, serial?: string, transport?: Transport, vid?: string, pid?: string}} [options] */
+    static async connect(options = {}) {
+        let transport = options.transport;
+        if (!transport) {
+            let path = options.path;
+            if (!path) {
+                const devices = (await listProbes(options)).filter(device => device.master &&
+                    (!options.serial || options.serial.toLowerCase() === device.serial.toLowerCase()));
+                if (devices.length !== 1) throw new Error("Expected one Master port; use --serial or --port");
+                path = devices[0].master;
+            }
+            transport = await openSerial(path);
+        }
+        const probe = new CortexProbe(transport);
+        try {
+            const reply = await probe.request(6, Buffer.from([1, 1]));
+            if (reply.length !== 3 || reply[0] !== 1 || reply.readUInt16LE(1) !== 1024) {
+                throw new Error("Unsupported Master protocol negotiation reply");
+            }
+            return probe;
+        } catch (error) {
+            await probe.close().catch(() => {});
+            throw error;
+        }
+    }
+
+    /** @param {Error} error */
+    #terminate(error) {
+        if (this.#closed) return;
+        this.#closed = true;
+        for (const pending of this.#pending.values()) pending.reject(error);
+        this.emit("disconnect", error);
+    }
+
+    async close() {
+        this.#terminate(new Error("Probe closed"));
+        await this.transport.close();
+    }
+
+    /** @param {number} command @param {Buffer} [payload] @param {{timeoutMs?: number, signal?: AbortSignal}} [options]
+     * @returns {Promise<Buffer>} */
+    async request(command, payload = Buffer.alloc(0), { timeoutMs = 2000, signal } = {}) {
+        if (this.#closed) throw new Error("Probe closed");
+        signal?.throwIfAborted();
+        if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 0x7fffffff) {
+            throw new RangeError("Invalid request timeout");
+        }
+        if (this.#pending.size >= (command === 0x0803 ? 17 : 16)) throw new Error("Master request window is full");
+        do this.#lastId = (this.#lastId + 1) >>> 0;
+        while (!this.#lastId || this.#pending.has(this.#lastId));
+        const id = this.#lastId;
+        const frame = encode({ version: 1, flags: 0, command, id, payload });
+        return new Promise((resolve, reject) => {
+            const cleanup = () => {
+                clearTimeout(timer);
+                signal?.removeEventListener("abort", abort);
+                this.#pending.delete(id);
+            };
+            /** @param {Error} error */
+            const fail = error => { cleanup(); reject(error); };
+            const abort = () => fail(signal?.reason ?? new Error("Request aborted"));
+            const timer = setTimeout(() => fail(new Error(`Master request ${id} timed out`)), timeoutMs);
+            this.#pending.set(id, { command, reject: fail, resolve: data => { cleanup(); resolve(data); } });
+            signal?.addEventListener("abort", abort, { once: true });
+            Promise.resolve().then(() => {
+                if (this.#pending.has(id)) return this.transport.write(frame);
+            }).catch(fail);
+        });
+    }
+
+    system = {
+        info: async () => JSON.parse((await this.request(1)).toString("utf8")),
+        capabilities: async () => JSON.parse((await this.request(2)).toString("utf8")),
+        /** @param {{ confirm: true }} options */
+        enterBootsel: async options => {
+            if (options?.confirm !== true) throw new Error("Explicit BOOTSEL confirmation is required");
+            const reply = await this.request(0x0a00, Buffer.from("BOOTSEL", "ascii"), { timeoutMs: 3000 });
+            if (reply.length !== 0) throw new Error("Invalid BOOTSEL acknowledgement");
+        },
+        selfTest: async () => { await this.request(3); },
+        diagnostics: async () => {
+            const data = await this.request(4);
+            if (data.length !== 19) throw new Error("Invalid diagnostics reply");
+            return { badFrames: data.readUInt32LE(0), requests: data.readUInt32LE(4),
+                stops: data.readUInt32LE(8), expiries: data.readUInt32LE(12), mode: data[16],
+                loopback: Boolean(data[17]), stopped: Boolean(data[18]) };
+        },
+        echo: /** @param {Buffer} payload */ payload => this.request(5, payload)
+    };
+
+    diagnostics = {
+        platform: async () => {
+            const data = await this.request(8);
+            if (data.length !== 28) throw new Error("Invalid platform report");
+            return { systemHz: data.readUInt32LE(0), peripheralHz: data.readUInt32LE(4), usbHz: data.readUInt32LE(8),
+                sramBytes: data.readUInt32LE(12), initializedAndZeroedBytes: data.readUInt32LE(16),
+                sdkDmaMask: data.readUInt32LE(20), sdkPioStateMachineMask: data.readUInt32LE(24) };
+        },
+        selfTest: async () => {
+            const tests = ["GPIO register state", "SRAM patterns", "PIO execution", "DMA chain and raw IRQ flags",
+                "Hardware alarm IRQ", "PWM controller", "UART internal loopback", "SPI internal loopback", "I2C configuration"];
+            const results = [];
+            for (const [id, name] of tests.entries()) {
+                const data = await this.request(7, Buffer.of(id));
+                if (data.length !== 5 || data[0] > 3) throw new Error(`Invalid internal result: ${name}`);
+                results.push({ name, status: ["pass", "fail", "busy", "timeout"][data[0]], detail: data.readUInt32LE(1) });
+            }
+            return { electricalVerification: false, results };
+        }
+    };
+
+    safety = {
+        observe: async (watchdogMs = 5000) => {
+            if (!Number.isInteger(watchdogMs) || watchdogMs < 250 || watchdogMs > 30000) {
+                throw new RangeError("Observe watchdog must be 250-30000 ms");
+            }
+            const data = Buffer.alloc(5);
+            data[0] = 1;
+            data.writeUInt32LE(watchdogMs, 1);
+            await this.request(0x0800, data);
+        },
+        keepalive: async () => { await this.request(0x0801); },
+        release: async () => { await this.request(0x0802); },
+        stop: async () => { await this.request(0x0803); },
+        recover: async () => { await this.request(0x0804); }
+    };
+
+    gpio = {
+        /** @param {number} pin */
+        status: async pin => {
+            if (!Number.isInteger(pin) || pin < 0 || pin > 28) throw new RangeError("Expected GP0-GP28");
+            const data = await this.request(0x0101, Buffer.of(pin));
+            if (data.length !== 7) throw new Error("Invalid GPIO status reply");
+            return { pin, function: data[0], level: Boolean(data[1] & 1), outputEnabled: Boolean(data[1] & 2),
+                pullUp: Boolean(data[1] & 4), pullDown: Boolean(data[1] & 8), inputEnabled: Boolean(data[1] & 16),
+                padIsolated: Boolean(data[1] & 32), padOutputDisabled: Boolean(data[1] & 64),
+                driver: data[2], observers: data.readUInt32LE(3) };
+        },
+        /** @param {{pin: string, mode: string}} config */
+        configure: async ({ pin, mode }) => {
+            if (mode !== "input" || !/^D(?:[0-9]|1[0-5])$/.test(pin)) throw new Error("Only passive D0-D15 input is supported");
+            await this.request(0x0100, Buffer.from([Number(pin.slice(1))]));
+        }
+    };
+
+    tunnel = {
+        /** @param {{protocol: string, enabled?: boolean}} config */
+        configure: async ({ protocol, enabled = true }) => {
+            if (protocol !== "software-loopback" || typeof enabled !== "boolean") throw new Error("Only software loopback is supported");
+            await this.request(0x0700, Buffer.from([Number(enabled)]));
+        }
+    };
+
+    timing = {
+        /** @param {number[]} offsetsUs */
+        start: async offsetsUs => {
+            if (!Array.isArray(offsetsUs) || offsetsUs.length < 1 || offsetsUs.length > 16) {
+                throw new RangeError("Expected 1-16 internal timing offsets");
+            }
+            const payload = Buffer.alloc(4 * offsetsUs.length);
+            let previous = -1;
+            for (const [index, offset] of offsetsUs.entries()) {
+                if (!Number.isInteger(offset) || offset <= previous || offset > 1000000) {
+                    throw new RangeError("Timing offsets must increase in the range 0-1000000 us");
+                }
+                payload.writeUInt32LE(offset, 4 * index);
+                previous = offset;
+            }
+            await this.request(0x0500, payload);
+        },
+        read: async () => {
+            const data = await this.request(0x0501);
+            const [count, complete] = data;
+            if (data.length < 2 || count > 16 || complete > count || data.length !== 2 + 16 * complete) {
+                throw new Error("Invalid internal timing reply");
+            }
+            const samples = Array.from({ length: complete }, (_, index) => {
+                const scheduledUs = data.readBigUInt64LE(2 + 16 * index);
+                const servicedUs = data.readBigUInt64LE(10 + 16 * index);
+                if (servicedUs < scheduledUs) throw new Error("Invalid internal timing sample");
+                return { scheduledUs, servicedUs, latenessUs: servicedUs - scheduledUs };
+            });
+            return { count, complete, samples };
+        },
+        cancel: async () => { await this.request(0x0502); }
+    };
+}

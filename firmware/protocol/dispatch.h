@@ -1,0 +1,38 @@
+#ifndef PROBE_DISPATCH_H
+#define PROBE_DISPATCH_H
+
+#include "protocol/wire.h"
+#include "safety/session.h"
+#include "scheduler/timing.h"
+
+enum {
+    CMD_INFO = 1, CMD_CAPABILITIES, CMD_SELF_TEST, CMD_DIAGNOSTICS, CMD_ECHO, CMD_NEGOTIATE,
+    CMD_INTERNAL_TEST, CMD_PLATFORM_REPORT,
+    CMD_GPIO_INPUT = 0x0100, CMD_GPIO_STATUS, CMD_TIMING_START = 0x0500, CMD_TIMING_READ, CMD_TIMING_CANCEL,
+    CMD_LOOPBACK = 0x0700, CMD_AUTHORIZE = 0x0800,
+    CMD_KEEPALIVE, CMD_RELEASE, CMD_STOP, CMD_RECOVER, CMD_BOOTSEL = 0x0a00, CMD_EVENT = 0x00f0
+};
+enum { STATUS_INVALID = 1, STATUS_VERSION, STATUS_UNSUPPORTED, STATUS_DENIED, STATUS_CONFLICT };
+
+typedef struct {
+    probe_session session;
+    probe_timing timing;
+    uint32_t bad_frames, requests, stops, expiries, button_presses;
+    bool (*gpio_status)(uint8_t pin, uint8_t *status);
+    uint8_t (*internal_test)(probe_resources *resources, uint8_t test, uint32_t *detail);
+    size_t (*platform_report)(uint8_t *data);
+} probe_state;
+
+typedef struct {
+    probe_packet packet;
+    uint8_t data[2 + 16 * PROBE_TIMING_LIMIT];
+    bool self_test;
+    bool enter_bootsel;
+} probe_reply;
+
+void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply *reply,
+                    uint64_t now);
+void probe_emergency(probe_state *state);
+void probe_release_state(probe_state *state);
+
+#endif

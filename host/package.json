@@ -1,0 +1,12 @@
+{
+  "name": "cortex-probe",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "exports": { ".": "./src/index.js", "./replay": "./src/replay.js" },
+  "bin": { "cortex-probe": "./cli/cortex-probe.js" },
+  "scripts": { "test": "node --test", "bench": "node cli/bench.js" },
+  "dependencies": { "serialport": "^13.0.0", "usb": "^2.17.0" }
+}

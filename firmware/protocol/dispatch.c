@@ -1,0 +1,247 @@
+#include "dispatch.h"
+
+#include <string.h>
+
+static const char info[] = "{\"product\":\"cortex-probe\",\"firmware\":\"0.1.0\",\"board\":\"rp2350a-blackpill\",\"protocol\":1}";
+#if defined(PROBE_BLACKPILL) && PROBE_BUTTON_ACTIVE >= 0
+#define BUTTON_CONFIGURED "true"
+#else
+#define BUTTON_CONFIGURED "false"
+#endif
+#if defined(PROBE_BLACKPILL) && PROBE_LED1_ACTIVE >= 0
+#define LED1_CONFIGURED "true"
+#else
+#define LED1_CONFIGURED "false"
+#endif
+#if defined(PROBE_BLACKPILL) && PROBE_LED2_ACTIVE >= 0
+#define LED2_CONFIGURED "true"
+#else
+#define LED2_CONFIGURED "false"
+#endif
+static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"onboardSelfTest\":true,"
+    "\"buttonConfigured\":" BUTTON_CONFIGURED ",\"led1Configured\":" LED1_CONFIGURED
+    ",\"led2Configured\":" LED2_CONFIGURED ","
+    "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":false,"
+    "\"swd\":false,\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
+    "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":false,\"internalTiming\":true,"
+    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true}";
+
+static void put_time(uint8_t *data, uint64_t time) {
+    probe_put32(data, (uint32_t)time);
+    probe_put32(data + 4, (uint32_t)(time >> 32));
+}
+
+void probe_release_state(probe_state *state) {
+    probe_release(&state->session);
+    probe_timing_cancel(&state->timing);
+}
+
+void probe_emergency(probe_state *state) {
+    if (!state->session.stopped) {
+        ++state->stops;
+    }
+    probe_stop(&state->session);
+    probe_timing_cancel(&state->timing);
+}
+
+void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply *reply,
+                    uint64_t now) {
+    probe_session *session = &state->session;
+    reply->packet = (probe_packet){PROBE_VERSION, PROBE_RESPONSE, request->command, request->id, 0, NULL};
+    reply->self_test = false;
+    reply->enter_bootsel = false;
+    uint16_t status = 0;
+    if (request->flags || !request->id) {
+        status = STATUS_INVALID;
+    } else if (request->version != PROBE_VERSION) {
+        status = STATUS_VERSION;
+    } else {
+        ++state->requests;
+        switch (request->command) {
+            case CMD_BOOTSEL:
+                if (request->size != 7 || memcmp(request->payload, "BOOTSEL", 7)) {
+                    status = STATUS_INVALID;
+                } else {
+                    probe_release_state(state);
+                    reply->enter_bootsel = true;
+                }
+                break;
+            case CMD_INFO:
+            case CMD_CAPABILITIES:
+                if (request->size) {
+                    status = STATUS_INVALID;
+                } else if (request->command == CMD_INFO) {
+                    reply->packet.payload = (const uint8_t *)info;
+                    reply->packet.size = sizeof(info) - 1;
+                } else {
+                    reply->packet.payload = (const uint8_t *)capabilities;
+                    reply->packet.size = sizeof(capabilities) - 1;
+                }
+                break;
+            case CMD_NEGOTIATE:
+                if (request->size != 2 || request->payload[0] > request->payload[1]) {
+                    status = STATUS_INVALID;
+                } else if (request->payload[0] > PROBE_VERSION || request->payload[1] < PROBE_VERSION) {
+                    status = STATUS_VERSION;
+                } else {
+                    reply->data[0] = PROBE_VERSION;
+                    probe_put16(reply->data + 1, PROBE_MAX_PAYLOAD);
+                    reply->packet.size = 3;
+                }
+                break;
+            case CMD_SELF_TEST:
+                if (request->size) {
+                    status = STATUS_INVALID;
+                } else if (session->stopped) {
+                    status = STATUS_DENIED;
+                } else {
+                    reply->self_test = true;
+                }
+                break;
+            case CMD_DIAGNOSTICS:
+                if (request->size) {
+                    status = STATUS_INVALID;
+                    break;
+                }
+                probe_put32(reply->data, state->bad_frames);
+                probe_put32(reply->data + 4, state->requests);
+                probe_put32(reply->data + 8, state->stops);
+                probe_put32(reply->data + 12, state->expiries);
+                reply->data[16] = session->mode;
+                reply->data[17] = session->loopback;
+                reply->data[18] = session->stopped;
+                reply->packet.size = 19;
+                break;
+            case CMD_ECHO:
+                reply->packet.payload = request->payload;
+                reply->packet.size = request->size;
+                break;
+            case CMD_INTERNAL_TEST: {
+                if (request->size != 1 || request->payload[0] > 8) {
+                    status = STATUS_INVALID;
+                } else if (session->stopped) {
+                    status = STATUS_DENIED;
+                } else if (!state->internal_test) {
+                    status = STATUS_UNSUPPORTED;
+                } else {
+                    uint32_t detail = 0;
+                    reply->data[0] = state->internal_test(&session->resources, request->payload[0], &detail);
+                    probe_put32(reply->data + 1, detail);
+                    reply->packet.size = 5;
+                }
+                break;
+            }
+            case CMD_PLATFORM_REPORT:
+                if (request->size) {
+                    status = STATUS_INVALID;
+                } else if (!state->platform_report) {
+                    status = STATUS_UNSUPPORTED;
+                } else {
+                    reply->packet.size = state->platform_report(reply->data);
+                }
+                break;
+            case CMD_GPIO_STATUS:
+                if (request->size != 1 || request->payload[0] > 28) {
+                    status = STATUS_INVALID;
+                } else if (!state->gpio_status || !state->gpio_status(request->payload[0], reply->data)) {
+                    status = STATUS_UNSUPPORTED;
+                } else {
+                    uint8_t pin = request->payload[0];
+                    reply->data[2] = session->resources.driver[pin];
+                    probe_put32(reply->data + 3, session->resources.observers[pin]);
+                    reply->packet.size = 7;
+                }
+                break;
+            case CMD_AUTHORIZE:
+                if (request->size != 5 || request->payload[0] > PROBE_ISOLATED) {
+                    status = STATUS_INVALID;
+                } else if (!probe_authorize(session, (probe_mode)request->payload[0],
+                                            probe_get32(request->payload + 1), now)) {
+                    status = STATUS_DENIED;
+                }
+                break;
+            case CMD_GPIO_INPUT:
+            case CMD_LOOPBACK:
+                if (request->size != 1 || request->payload[0] > (request->command == CMD_LOOPBACK ? 1 : 15)) {
+                    status = STATUS_INVALID;
+                } else if (session->mode != PROBE_OBSERVE) {
+                    status = STATUS_DENIED;
+                } else if (request->command == CMD_LOOPBACK) {
+                    session->loopback = request->payload[0] != 0;
+                } else {
+                    const probe_claim claim = {RES_GPIO, request->payload[0], false};
+                    if (!probe_claim_resources(&session->resources, 1, &claim, 1)) {
+                        status = STATUS_CONFLICT;
+                    }
+                }
+                break;
+            case CMD_TIMING_START: {
+                size_t count = request->size / 4;
+                if (!count || count > PROBE_TIMING_LIMIT || request->size % 4) {
+                    status = STATUS_INVALID;
+                } else if (session->mode != PROBE_OBSERVE) {
+                    status = STATUS_DENIED;
+                } else if (state->timing.completed < state->timing.count) {
+                    status = STATUS_CONFLICT;
+                } else {
+                    uint32_t offsets[PROBE_TIMING_LIMIT];
+                    for (size_t index = 0; index < count; ++index) {
+                        offsets[index] = probe_get32(request->payload + 4 * index);
+                    }
+                    if (!probe_timing_start(&state->timing, offsets, count, now)) {
+                        status = STATUS_INVALID;
+                    }
+                }
+                break;
+            }
+            case CMD_TIMING_READ:
+            case CMD_TIMING_CANCEL:
+                if (request->size) {
+                    status = STATUS_INVALID;
+                } else if (session->mode != PROBE_OBSERVE) {
+                    status = STATUS_DENIED;
+                } else if (request->command == CMD_TIMING_CANCEL) {
+                    probe_timing_cancel(&state->timing);
+                } else {
+                    reply->data[0] = (uint8_t)state->timing.count;
+                    reply->data[1] = (uint8_t)state->timing.completed;
+                    for (size_t index = 0; index < state->timing.completed; ++index) {
+                        put_time(reply->data + 2 + 16 * index, state->timing.samples[index].scheduled);
+                        put_time(reply->data + 10 + 16 * index, state->timing.samples[index].serviced);
+                    }
+                    reply->packet.size = (uint32_t)(2 + 16 * state->timing.completed);
+                }
+                break;
+            case CMD_KEEPALIVE:
+            case CMD_RELEASE:
+            case CMD_STOP:
+            case CMD_RECOVER:
+                if (request->size) {
+                    status = STATUS_INVALID;
+                } else if (request->command == CMD_STOP) {
+                    probe_emergency(state);
+                } else if (request->command == CMD_RELEASE) {
+                    probe_release_state(state);
+                } else if (request->command == CMD_RECOVER) {
+                    probe_release_state(state);
+                    session->stopped = false;
+                } else if (session->mode != PROBE_OBSERVE) {
+                    status = STATUS_DENIED;
+                } else {
+                    probe_renew(session, now);
+                }
+                break;
+            default:
+                status = STATUS_UNSUPPORTED;
+                break;
+        }
+    }
+    if (status) {
+        reply->packet.flags |= PROBE_ERROR;
+        probe_put16(reply->data, status);
+        reply->packet.size = 2;
+    }
+    if (!reply->packet.payload && reply->packet.size) {
+        reply->packet.payload = reply->data;
+    }
+}

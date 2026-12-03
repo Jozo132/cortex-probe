@@ -1,0 +1,94 @@
+#include "onboard.h"
+
+#include "pico/stdlib.h"
+#include "hardware/structs/padsbank0.h"
+
+static uint64_t test_until, changed_at, pressed_at;
+static bool sample, stable, long_sent;
+
+bool board_gpio_status(uint8_t pin, uint8_t *status) {
+    if (pin > 28) {
+        return false;
+    }
+    uint32_t pad = pads_bank0_hw->io[pin];
+    uint32_t io = io_bank0_hw->io[pin].status;
+    status[0] = (uint8_t)gpio_get_function(pin);
+    status[1] = (uint8_t)((gpio_get(pin) ? 1u : 0u) |
+        ((io & IO_BANK0_GPIO0_STATUS_OETOPAD_BITS) ? 2u : 0u) |
+        ((pad & PADS_BANK0_GPIO0_PUE_BITS) ? 4u : 0u) |
+        ((pad & PADS_BANK0_GPIO0_PDE_BITS) ? 8u : 0u) |
+        ((pad & PADS_BANK0_GPIO0_IE_BITS) ? 16u : 0u) |
+        ((pad & PADS_BANK0_GPIO0_ISO_BITS) ? 32u : 0u) |
+        ((pad & PADS_BANK0_GPIO0_OD_BITS) ? 64u : 0u));
+    return true;
+}
+
+static void passive(unsigned pin) {
+    gpio_init(pin);
+    gpio_disable_pulls(pin);
+}
+
+void board_release_external(void) {
+    for (unsigned pin = 0; pin <= 28; ++pin) {
+        if (pin != PROBE_BUTTON_PIN && pin != PROBE_LED1_PIN && pin != PROBE_LED2_PIN) {
+            passive(pin);
+        }
+    }
+}
+
+static void init_led(unsigned pin, int active) {
+    passive(pin);
+    if (active >= 0) {
+        gpio_put(pin, !active);
+        gpio_set_dir(pin, GPIO_OUT);
+    }
+}
+
+static void set_led(unsigned pin, int active, bool enabled) {
+    if (active >= 0) {
+        gpio_put(pin, enabled ? active : !active);
+    }
+}
+
+void board_init(void) {
+    board_release_external();
+    passive(PROBE_BUTTON_PIN);
+    if (PROBE_BUTTON_ACTIVE >= 0) {
+        gpio_set_pulls(PROBE_BUTTON_PIN, PROBE_BUTTON_ACTIVE == 0, PROBE_BUTTON_ACTIVE == 1);
+    }
+    init_led(PROBE_LED1_PIN, PROBE_LED1_ACTIVE);
+    init_led(PROBE_LED2_PIN, PROBE_LED2_ACTIVE);
+}
+
+void board_self_test(uint64_t now) {
+    test_until = now + 800000;
+}
+
+unsigned board_service(uint64_t now, bool connected, bool stopped) {
+    bool testing = now < test_until;
+    set_led(PROBE_LED1_PIN, PROBE_LED1_ACTIVE, testing ? now % 200000 < 100000 :
+            now % (connected ? 1000000 : 2000000) < 80000);
+    set_led(PROBE_LED2_PIN, PROBE_LED2_ACTIVE, stopped || (testing && now % 200000 >= 100000));
+    if (PROBE_BUTTON_ACTIVE < 0) {
+        return BOARD_NONE;
+    }
+    bool raw = gpio_get(PROBE_BUTTON_PIN) == (PROBE_BUTTON_ACTIVE != 0);
+    if (raw != sample) {
+        sample = raw;
+        changed_at = now;
+    }
+    if (stable != sample && now - changed_at >= 25000) {
+        stable = sample;
+        if (stable) {
+            pressed_at = now;
+            long_sent = false;
+        } else if (!long_sent) {
+            return now - pressed_at >= 1000000 ? BOARD_LONG : BOARD_SHORT;
+        }
+    }
+    if (stable && !long_sent && now - pressed_at >= 1000000) {
+        long_sent = true;
+        return BOARD_LONG;
+    }
+    return BOARD_NONE;
+}

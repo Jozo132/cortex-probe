@@ -1,0 +1,9 @@
+#ifndef PROBE_INTERNAL_TEST_H
+#define PROBE_INTERNAL_TEST_H
+
+#include "resource/manager.h"
+
+uint8_t probe_internal_test(probe_resources *resources, uint8_t test, uint32_t *detail);
+size_t probe_platform_report(uint8_t *data);
+
+#endif

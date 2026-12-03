@@ -1,0 +1,39 @@
+cmake_minimum_required(VERSION 3.20)
+
+set(PICO_BOARD cortex_probe_blackpill CACHE STRING "Pico SDK board")
+list(APPEND PICO_BOARD_HEADER_DIRS "${CMAKE_CURRENT_LIST_DIR}/boards")
+if(NOT PICO_SDK_PATH AND DEFINED ENV{PICO_SDK_PATH})
+    set(PICO_SDK_PATH "$ENV{PICO_SDK_PATH}")
+endif()
+if(NOT EXISTS "${PICO_SDK_PATH}/external/pico_sdk_import.cmake")
+    message(FATAL_ERROR "Set PICO_SDK_PATH to a Pico SDK checkout with TinyUSB initialized")
+endif()
+include("${PICO_SDK_PATH}/external/pico_sdk_import.cmake")
+project(cortex_probe VERSION 0.1.0 LANGUAGES C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+pico_sdk_init()
+
+set(PROBE_USB_VID 0x1209 CACHE STRING "USB VID (default: pid.codes development test pair)")
+set(PROBE_USB_PID 0x0001 CACHE STRING "USB PID (default: pid.codes development test pair)")
+foreach(control BUTTON LED1 LED2)
+    set(PROBE_${control}_ACTIVE -1 CACHE STRING "${control} active level: -1 disabled, 0 low, 1 high")
+    if(NOT PROBE_${control}_ACTIVE MATCHES "^(-1|0|1)$")
+        message(FATAL_ERROR "Invalid active level for ${control}")
+    endif()
+endforeach()
+
+add_executable(cortex_probe firmware/main.c firmware/board/onboard.c
+               firmware/usb/descriptors.c firmware/usb/dap.c firmware/protocol/wire.c
+               firmware/protocol/dispatch.c firmware/resource/manager.c firmware/safety/session.c
+               firmware/scheduler/timing.c firmware/diagnostics/internal.c)
+target_include_directories(cortex_probe PRIVATE firmware firmware/usb)
+target_compile_definitions(cortex_probe PRIVATE PROBE_USB_VID=${PROBE_USB_VID}
+    PROBE_USB_PID=${PROBE_USB_PID} PROBE_BLACKPILL=1 PROBE_BUTTON_ACTIVE=${PROBE_BUTTON_ACTIVE}
+    PROBE_LED1_ACTIVE=${PROBE_LED1_ACTIVE} PROBE_LED2_ACTIVE=${PROBE_LED2_ACTIVE})
+target_link_libraries(cortex_probe PRIVATE pico_stdlib pico_bootrom pico_unique_id tinyusb_device
+    hardware_dma hardware_pio hardware_pwm hardware_spi hardware_i2c)
+target_compile_options(cortex_probe PRIVATE -Wall -Wextra)
+pico_enable_stdio_usb(cortex_probe 0)
+pico_enable_stdio_uart(cortex_probe 0)
+pico_add_extra_outputs(cortex_probe)
