@@ -1,0 +1,48 @@
+// @ts-check
+"use strict";
+
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+
+/** @param {import('../src/index.js').CortexProbe} probe */
+export async function captureResult(probe) {
+    for (let attempt = 0; attempt < 200; attempt++) {
+        const status = await probe.capture.status();
+        if (status.state !== "running") return status;
+        await delay(10);
+    }
+    throw new Error("Capture did not finish in time");
+}
+
+/** @param {import('../src/index.js').CortexProbe} probe */
+export async function checkPackedCapture(probe) {
+    const { capacityWords } = await probe.capture.limits();
+    const results = [];
+    for (const width of [1, 2, 4, 8, 16]) {
+        for (const hz of [100000, 1000000, 20000000]) {
+            const count = 4097, perWord = 32 / width, words = Math.ceil(count / perWord), mask = (1 << width) - 1;
+            await probe.safety.keepalive();
+            await probe.capture.start({ hz, count, width, mode: 5 });
+            const status = await captureResult(probe);
+            assert.equal(status.state, "done");
+            assert.equal(status.count, count);
+            assert.equal((await probe.capture.limits()).width, width);
+            for (let offset = 0; offset < words; offset += 64) {
+                const block = await probe.capture.readPacked(offset, Math.min(64, words - offset));
+                for (let wordOffset = 0; wordOffset < block.length / 4; ++wordOffset) {
+                    const word = block.readUInt32LE(4 * wordOffset);
+                    for (let slot = 0; slot < perWord; ++slot) {
+                        const sample = (offset + wordOffset) * perWord + slot;
+                        const expected = sample < count ? (words * perWord - 1 - sample) & mask : 0;
+                        assert.equal((word >>> (slot * width)) & mask, expected,
+                            `Packed capture mismatch: width ${width}, rate ${hz}, sample ${sample}`);
+                    }
+                }
+            }
+            assert.deepEqual(await probe.capture.read(count - 3, 3), Array.from({ length: 3 }, (_, index) =>
+                (words * perWord - count + 2 - index) & mask));
+            results.push({ width, requestedHz: hz, configuredHz: status.sampleHz, count, bytes: 4 * words });
+        }
+    }
+    return { capacityWords, results, internalOnly: true, electricalVerification: false };
+}

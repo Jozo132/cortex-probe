@@ -126,6 +126,7 @@ try {
     report.timing = JSON.parse(run(process.execPath, [cli, "timing", ...selectors], true));
     report.acquisition = JSON.parse(run(process.execPath, [cli, "capture", "self-test", "--vcd",
         join(output, "internal-capture.vcd"), ...selectors], true));
+    report.packedAcquisition = JSON.parse(run(process.execPath, [cli, "capture", "packed-self-test", ...selectors], true));
     report.usb = JSON.parse(run(process.execPath, ["host/cli/bench.js", "--seconds", String(seconds), ...selectors], true));
     assert.ok(report.diagnostics.internal?.results.length &&
         report.diagnostics.internal.results.every((/** @type {{status: string}} */ test) => ["pass", "protected"].includes(test.status)),

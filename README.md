@@ -54,6 +54,7 @@ node host/cli/cortex-probe.js info
 node host/cli/cortex-probe.js capabilities
 node host/cli/cortex-probe.js tunnel loopback
 node host/cli/cortex-probe.js capture self-test
+node host/cli/cortex-probe.js capture packed-self-test
 node host/cli/cortex-probe.js capture --vcd probe-capture.vcd
 npm --prefix host run bench -- --seconds 30
 ```
@@ -61,6 +62,8 @@ npm --prefix host run bench -- --seconds 30
 The live bench command requires Linux access to both TTYs and the USB device node. It checks all three interfaces concurrently, keeps external drivers disabled, and reports verified payload bytes and round-trip latency. It briefly latches and recovers STOP; do not run it during another probe session. The newer diagnostic build also provides `hardware-self-test` and `report` (`--human` for a summary).
 
 VCD export writes a new file and starts at the first stored sample, with timestamps derived from the programmed sample period. It does not record a calibrated trigger timestamp. `capture self-test --vcd PATH` exports a synthetic countdown, not GPIO observations. The automated development command retains that file as `internal-capture.vcd` alongside its report.
+
+Set `PROBE_CAPTURE_WORDS` at CMake configure time to allocate 4,096 to 32,768 32-bit words for finite capture (default 4,096, or 16 KiB). The host SDK exposes packed 1/2/4/8/16-channel capture via `capture.start({ width, hz, count })`, `capture.limits()`, and chunked `capture.readPacked()`.
 
 Applications can import `CortexProbe` from [host/src/index.js](host/src/index.js) or install the local package. Use `safety.observe()` before passive GPIO reservations or software loopback, `safety.keepalive()` to extend that lease, and `close()` in `finally`. A short CLI invocation cannot leave a lease active after closing the Master port.
 

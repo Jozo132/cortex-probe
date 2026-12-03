@@ -10,21 +10,12 @@ import { parseArgs } from "node:util";
 import { CortexProbe, listProbes } from "../src/index.js";
 import { openSerial, waitForBootsel } from "../src/serial.js";
 import { captureVcd } from "../src/vcd.js";
+import { captureResult, checkPackedCapture } from "./capture-check.js";
 
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
 Commands: list, info, capabilities, self-test, diagnostics, gpio D0..D15,
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
-          stop, recover, bootsel --yes, capture [self-test] [--vcd PATH], program, debug, hil`;
-
-/** @param {CortexProbe} probe */
-async function captureResult(probe) {
-    for (let attempt = 0; attempt < 200; attempt++) {
-        const status = await probe.capture.status();
-        if (status.state !== "running") return status;
-        await delay(10);
-    }
-    throw new Error("Capture did not finish in time");
-}
+          stop, recover, bootsel --yes, capture [self-test | packed-self-test] [--vcd PATH], program, debug, hil`;
 
 /** @param {import('../src/index.js').Transport} tunnel */
 async function checkLoopback(tunnel) {
@@ -61,11 +52,11 @@ async function main() {
     if (values.help || !command) return console.log(usage);
     if (extra.length || (argument && !["gpio", "tunnel", "capture"].includes(command))) throw new Error(usage);
     if (values.port && values.serial) throw new Error("Choose either --serial or --port");
-    if (values.vcd !== undefined && (command !== "capture" || !values.vcd)) throw new Error(usage);
+    if (values.vcd !== undefined && (command !== "capture" || !values.vcd || argument === "packed-self-test")) throw new Error(usage);
     if (command === "list") return console.log(JSON.stringify(await listProbes(values), null, 2));
     if (["program", "debug", "hil"].includes(command)) throw new Error(`${command} is unavailable on the target-free prototype`);
     if (!["info", "capabilities", "self-test", "diagnostics", "gpio", "tunnel", "timing", "hardware-self-test", "report", "stop", "recover", "bootsel", "capture"].includes(command) ||
-        (command === "capture" && argument && argument !== "self-test")) {
+        (command === "capture" && argument && !["self-test", "packed-self-test"].includes(argument))) {
         throw new Error(usage);
     }
     if ((command === "gpio" && !/^D(?:[0-9]|1[0-5])$/.test(argument ?? "")) ||
@@ -162,6 +153,10 @@ async function main() {
             case "capture": {
                 const internal = argument === "self-test";
                 await probe.safety.observe();
+                if (argument === "packed-self-test") {
+                    result = await checkPackedCapture(probe);
+                    break;
+                }
                 let overflowTest = false;
                 if (internal) {
                     await probe.capture.start({ hz: 1000000, count: 32, mode: 4 });

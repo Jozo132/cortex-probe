@@ -163,6 +163,33 @@ async function main() {
                         core1ServiceUs: workerUs, core1Percent: 100 * workerUs / workerWindowUs } });
                 }
                 const [masterResult, tunnelResult, dapResult] = results;
+                let packedWithUsb = null;
+                if (capabilities.packedCapture) {
+                    const { checkPackedCapture } = await import("./capture-check.js");
+                    let finished = false;
+                    /** @param {() => Promise<void>} exchange */
+                    const traffic = async exchange => {
+                        let operations = 0;
+                        while (!finished) {
+                            await exchange();
+                            ++operations;
+                        }
+                        return operations;
+                    };
+                    const [matrix, masterLoad, tunnelLoad, dapLoad] = await Promise.allSettled([
+                        checkPackedCapture(probe).finally(() => { finished = true; }),
+                        traffic(async () => assert.deepEqual(await probe.system.echo(masterPayload), masterPayload)),
+                        traffic(() => echoTunnel(tunnelPayload)),
+                        traffic(() => dapCommand([0, 0xf0], [0, 1, 0]))
+                    ]);
+                    if (matrix.status === "rejected") throw matrix.reason;
+                    if (masterLoad.status === "rejected") throw masterLoad.reason;
+                    if (tunnelLoad.status === "rejected") throw tunnelLoad.reason;
+                    if (dapLoad.status === "rejected") throw dapLoad.reason;
+                    assert.ok(masterLoad.value && tunnelLoad.value && dapLoad.value);
+                    packedWithUsb = { ...matrix.value, overlappingExchanges: {
+                        master: masterLoad.value, tunnel: tunnelLoad.value, dap: dapLoad.value } };
+                }
                 const profiles = [];
                 const profileMs = Math.min(seconds * 1000, 1000);
                 for (const size of [8, 64, 256, 1024]) {
@@ -255,7 +282,7 @@ async function main() {
                 console.log(JSON.stringify({ serial, seconds, concurrent: { master: masterResult, tunnel: tunnelResult, dap: dapResult },
                     independentProfiles: profiles, diagnosticRttDuringQueuedCaptureReadsMs: captureControl,
                     watchdog: "passed", commandStop: "passed", masterCloseReopen: "passed", electricalVerification: false,
-                    captureTeardown, cpuActivity, pins }, null, 2));
+                    captureTeardown, cpuActivity, packedWithUsb, pins }, null, 2));
             } finally { dap.close(); }
         } finally { await channel.close(); }
     } finally { await probe.close(); }

@@ -23,10 +23,12 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `0500` | TIMING_START | 1-16 increasing `offset_us:u32` values in 0-1000000 | empty; schedules internal ticks with a 1000 us lead |
 | `0501` | TIMING_READ | empty | `total:u8 completed:u8` followed by `completed` pairs of `scheduled_us:u64 serviced_us:u64` |
 | `0502` | TIMING_CANCEL | empty | empty; discards the internal schedule and results |
-| `0600` | CAPTURE_START | `hz:u32 total:u16 mask:u16 mode:u8 pin:u8` | empty; arms one finite acquisition |
+| `0600` | CAPTURE_START | `hz:u32 total:u16 mask:u16 mode:u8 pin:u8 [width:u8]` | empty; arms one finite acquisition |
 | `0601` | CAPTURE_STATUS | empty | `state:u8 total:u16 sys_hz:u32 divider_256:u32 armed_us:u64` |
 | `0602` | CAPTURE_READ | `offset:u16 count:u16` | `count` masked `u16` samples |
 | `0603` | CAPTURE_CANCEL | empty | empty; disarms and discards results |
+| `0604` | CAPTURE_PACKED_READ | `word_offset:u16 word_count:u16` | little-endian packed `u32` words |
+| `0605` | CAPTURE_LIMITS | empty | `capacity_words:u16 current_width:u8` (zero width for legacy or idle) |
 | `0700` | LOOPBACK | enabled `u8`, 0 or 1 | empty; affects only Tunnel CDC traffic |
 | `0800` | AUTHORIZE | `mode:u8 watchdog_ms:u32` | empty; only Observe and 250-30000 ms accepted |
 | `0801` | KEEPALIVE | empty | empty; renews active Observe deadline |
@@ -48,6 +50,8 @@ Internal test result codes are `0` pass, `1` fail, `2` resource busy, `3` timeou
 Internal test `67` verifies grouped PIO/DMA allocations, conflict rollback, and independent teardown. On success its detail is the number of verified transfers (three).
 
 Capture requires Observe, accepts 10 kHz to 20 MHz, 1-4096 samples and a nonzero mask; bit zero maps to D0. Modes: `0` immediate, `1` rising edge, `2` falling edge, `3` internal constant 21, `4` internal forced FIFO stall (at least five samples), `5` internal countdown from `total - 1` to zero. Only edge modes accept a pin from 0 to 15; use zero otherwise. State values are `0` idle, `1` running, `2` done, `3` overflow, `4` timed out. The deadline is 1.5 s from software arming, not from the trigger edge. The nominal sample rate is `sys_hz * 256 / (2 * divider_256)`; `armed_us` is not a hardware trigger timestamp. Read at most 128 samples per request, only in the done state. Cancel, lease release, expiry, disconnect or STOP discards the acquisition and its data.
+
+When `packedCapture` is advertised, append `width` to select 1, 2, 4, 8 or 16 contiguous channels starting at D0. Use the full mask for that width. The limit is the smaller of 65,535 and `capacity_words * (32 / width)` samples. Mode 4 is legacy only. An edge trigger can use a D0-D15 channel outside the captured width. Packed acquisition fills the final DMA word with extra samples; `0604` zeros the unused high bits. Samples are ordered from least to most significant bits in each word. Read up to 64 words per request, or use `0602` to read unpacked samples. The packed deadline adds the nominal padded capture duration to the legacy deadline. Packed mode 5 starts its countdown at the padded sample count minus one and returns only the requested prefix.
 
 Command blocks: `00xx` system, `01xx` GPIO, `02xx` analog, `03xx` programming, `04xx` debug, `05xx` HIL, `06xx` analyzer, `07xx` Tunnel, `08xx` safety/resources, `09xx` power, `0Axx` firmware update. Unimplemented commands are rejected.
 

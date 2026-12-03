@@ -10,11 +10,11 @@ enum { CAP_IDLE, CAP_RUNNING, CAP_DONE, CAP_OVERFLOW, CAP_TIMEOUT, CAP_OWNER = 3
        CAP_SAMPLES = 4096, CAP_MAX_READ = 128 };
 
 static struct {
-    uint32_t samples[CAP_SAMPLES];
+    uint32_t samples[PROBE_CAPTURE_WORDS];
     uint64_t armed, deadline;
     uint32_t clock, divisor;
     uint16_t total, mask;
-    uint8_t state;
+    uint8_t state, width;
     bool stall_test;
     probe_pio_dma lease;
     uint16_t code[9];
@@ -30,6 +30,7 @@ void probe_capture_cancel(probe_resources *resources) {
     if (capture.state == CAP_RUNNING) release(resources);
     capture.state = CAP_IDLE;
     capture.total = 0;
+    capture.width = 0;
     capture.clock = capture.divisor = 0;
     capture.armed = 0;
 }
@@ -48,12 +49,17 @@ void probe_capture_service(probe_resources *resources) {
 }
 
 static uint16_t start(probe_resources *resources, const probe_packet *request) {
-    if (request->size != 10) return STATUS_INVALID;
+    if (request->size != 10 && request->size != 11) return STATUS_INVALID;
     uint32_t hz = probe_get32(request->payload);
     uint16_t total = probe_get16(request->payload + 4);
     uint16_t mask = probe_get16(request->payload + 6);
     uint8_t mode = request->payload[8], pin = request->payload[9];
-    if (hz < 10000 || hz > 20000000 || !total || total > CAP_SAMPLES || !mask || mode > 5 ||
+    uint8_t width = request->size == 11 ? request->payload[10] : 0;
+    if (request->size == 11 && width != 1 && width != 2 && width != 4 && width != 8 && width != 16) return STATUS_INVALID;
+    uint samples_per_word = width ? 32u / width : 1;
+    uint words = (total + samples_per_word - 1) / samples_per_word;
+    if (hz < 10000 || hz > 20000000 || !total || words > PROBE_CAPTURE_WORDS || !mask || mode > 5 ||
+        (width ? (mode == 4 || mask != ((UINT32_C(1) << width) - 1)) : total > CAP_SAMPLES) ||
         (mode == 4 && total < 5) ||
         ((mode == 1 || mode == 2) ? pin > 15 : pin != 0)) return STATUS_INVALID;
     if (capture.state == CAP_RUNNING) return STATUS_CONFLICT;
@@ -69,7 +75,7 @@ static uint16_t start(probe_resources *resources, const probe_packet *request) {
         capture.code[length++] = pio_encode_wait_gpio(mode == 1, pin);
     }
     uint loop = length;
-    capture.code[length++] = pio_encode_in(mode == 5 ? pio_y : mode >= 3 ? pio_x : pio_pins, 16);
+    capture.code[length++] = pio_encode_in(mode == 5 ? pio_y : mode >= 3 ? pio_x : pio_pins, width ? width : 16);
     capture.code[length++] = pio_encode_jmp_y_dec(loop);
     capture.code[length] = pio_encode_jmp(length);
     length++;
@@ -77,31 +83,35 @@ static uint16_t start(probe_resources *resources, const probe_packet *request) {
     probe_claim claims[17] = {{RES_BUFFER, 0, true}};
     size_t used = 1;
     if (mode < 3) {
-        for (uint8_t input = 0; input < 16; ++input) claims[used++] = (probe_claim){RES_GPIO, input, false};
+        uint8_t inputs = width ? width : 16;
+        for (uint8_t input = 0; input < inputs; ++input) claims[used++] = (probe_claim){RES_GPIO, input, false};
+        if ((mode == 1 || mode == 2) && pin >= inputs) claims[used++] = (probe_claim){RES_GPIO, pin, false};
     }
     if (!probe_pio_dma_claim(resources, &capture.lease, CAP_OWNER, &capture.program, 1, 1, claims, used)) return STATUS_CONFLICT;
     const probe_pio_dma *lease = &capture.lease;
     uint sm = lease->sms[0], channel = lease->channels[0];
     capture.total = total;
+    capture.width = width;
     capture.mask = mask;
     capture.clock = clock;
     capture.divisor = divisor;
     capture.stall_test = mode == 4;
     pio_sm_config config = pio_get_default_sm_config();
     sm_config_set_in_pins(&config, 0);
-    sm_config_set_in_shift(&config, false, true, 16);
+    sm_config_set_in_shift(&config, width != 0, true, width ? 32 : 16);
     sm_config_set_wrap(&config, lease->offset, lease->offset + length - 1);
     sm_config_set_clkdiv_int_frac8(&config, divisor / 256, (uint8_t)divisor);
     pio_sm_init(lease->pio, sm, lease->offset, &config);
     lease->pio->fdebug = UINT32_C(1) << (PIO_FDEBUG_RXSTALL_LSB + sm);
-    pio_sm_put(lease->pio, sm, total - 1u);
+    uint padded = words * samples_per_word;
+    pio_sm_put(lease->pio, sm, padded - 1u);
     dma_channel_config dma = dma_channel_get_default_config(channel);
     channel_config_set_read_increment(&dma, false);
     channel_config_set_write_increment(&dma, true);
     channel_config_set_dreq(&dma, pio_get_dreq(lease->pio, sm, false));
-    dma_channel_configure(channel, &dma, capture.samples, &lease->pio->rxf[sm], total, !capture.stall_test);
+    dma_channel_configure(channel, &dma, capture.samples, &lease->pio->rxf[sm], words, !capture.stall_test);
     capture.armed = time_us_64();
-    capture.deadline = capture.armed + 1500000;
+    capture.deadline = capture.armed + 1500000 + (width ? (uint64_t)padded * 1000000 / hz : 0);
     capture.state = CAP_RUNNING;
     pio_sm_set_enabled(lease->pio, sm, true);
     return 0;
@@ -110,13 +120,33 @@ static uint16_t start(probe_resources *resources, const probe_packet *request) {
 uint16_t probe_capture_command(probe_resources *resources, const probe_packet *request,
                                uint8_t *reply, uint32_t *reply_size) {
     if (request->command == CMD_CAPTURE_START) return start(resources, request);
-    if (request->command == CMD_CAPTURE_READ) {
+    if (request->command == CMD_CAPTURE_LIMITS) {
+        if (request->size) return STATUS_INVALID;
+        probe_put16(reply, PROBE_CAPTURE_WORDS);
+        reply[2] = capture.width;
+        *reply_size = 3;
+    } else if (request->command == CMD_CAPTURE_PACKED_READ) {
+        if (request->size != 4) return STATUS_INVALID;
+        if (capture.state != CAP_DONE || !capture.width) return STATUS_CONFLICT;
+        uint offset = probe_get16(request->payload), count = probe_get16(request->payload + 2);
+        uint bits = (uint)capture.total * capture.width, words = (bits + 31) / 32;
+        if (!count || count > 64 || offset >= words || count > words - offset) return STATUS_INVALID;
+        for (uint index = 0; index < count; ++index) {
+            uint32_t word = capture.samples[offset + index];
+            if (offset + index == words - 1 && bits % 32) word &= (UINT32_C(1) << (bits % 32)) - 1;
+            probe_put32(reply + 4 * index, word);
+        }
+        *reply_size = count * 4;
+    } else if (request->command == CMD_CAPTURE_READ) {
         if (request->size != 4) return STATUS_INVALID;
         uint16_t offset = probe_get16(request->payload), count = probe_get16(request->payload + 2);
         if (capture.state != CAP_DONE) return STATUS_CONFLICT;
         if (!count || count > CAP_MAX_READ || offset > capture.total || count > capture.total - offset) return STATUS_INVALID;
         for (uint16_t index = 0; index < count; ++index) {
-            probe_put16(reply + index * 2, (uint16_t)capture.samples[offset + index] & capture.mask);
+            uint sample = offset + index;
+            uint shift = capture.width ? (sample * capture.width) % 32 : 0;
+            uint word = capture.width ? (sample * capture.width) / 32 : sample;
+            probe_put16(reply + index * 2, (uint16_t)(capture.samples[word] >> shift) & capture.mask);
         }
         *reply_size = count * 2u;
     } else if (request->size) {

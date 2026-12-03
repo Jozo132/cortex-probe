@@ -216,20 +216,38 @@ export class CortexProbe extends EventEmitter {
     };
 
     capture = {
-        /** @param {{hz: number, count: number, mask?: number, mode?: number, pin?: number}} config */
-        start: async ({ hz, count, mask = 65535, mode = 0, pin = 0 }) => {
+        /** @param {{hz: number, count: number, mask?: number, mode?: number, pin?: number, width?: number}} config */
+        start: async ({ hz, count, width, mask = width === undefined ? 65535 : (1 << width) - 1, mode = 0, pin = 0 }) => {
             if (![hz, count, mask, mode, pin].every(Number.isInteger) || hz < 10000 || hz > 20000000 ||
-                count < 1 || count > 4096 || mask < 1 || mask > 65535 || mode < 0 || mode > 5 ||
+            count < 1 || count > (width === undefined ? 4096 : 65535) || mask < 1 || mask > 65535 || mode < 0 || mode > 5 ||
+            (width !== undefined && (![1, 2, 4, 8, 16].includes(width) || mask !== (1 << width) - 1 || mode === 4)) ||
                 (mode === 4 && count < 5) || ((mode === 1 || mode === 2) ? pin < 0 || pin > 15 : pin !== 0)) {
                 throw new RangeError("Invalid passive capture configuration");
             }
-            const data = Buffer.alloc(10);
+            const data = Buffer.alloc(width === undefined ? 10 : 11);
             data.writeUInt32LE(hz);
             data.writeUInt16LE(count, 4);
             data.writeUInt16LE(mask, 6);
             data[8] = mode;
             data[9] = pin;
+            if (width !== undefined) data[10] = width;
             await this.request(0x0600, data);
+        },
+        limits: async () => {
+            const data = await this.request(0x0605);
+            if (data.length !== 3 || ![0, 1, 2, 4, 8, 16].includes(data[2])) throw new Error("Invalid capture limits");
+            return { capacityWords: data.readUInt16LE(), width: data[2] };
+        },
+        /** @param {number} offset @param {number} count */
+        readPacked: async (offset, count) => {
+            if (!Number.isInteger(offset) || offset < 0 || offset > 32767 ||
+                !Number.isInteger(count) || count < 1 || count > 64) throw new RangeError("Invalid packed capture range");
+            const data = Buffer.alloc(4);
+            data.writeUInt16LE(offset);
+            data.writeUInt16LE(count, 2);
+            const reply = await this.request(0x0604, data);
+            if (reply.length !== 4 * count) throw new Error("Invalid packed capture reply");
+            return reply;
         },
         status: async () => {
             const data = await this.request(0x0601);
@@ -241,7 +259,7 @@ export class CortexProbe extends EventEmitter {
         },
         /** @param {number} offset @param {number} count */
         read: async (offset, count) => {
-            if (!Number.isInteger(offset) || offset < 0 || offset > 4095 ||
+            if (!Number.isInteger(offset) || offset < 0 || offset > 65534 ||
                 !Number.isInteger(count) || count < 1 || count > 128) throw new RangeError("Invalid capture range");
             const data = Buffer.alloc(4);
             data.writeUInt16LE(offset);

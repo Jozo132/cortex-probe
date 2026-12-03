@@ -17,6 +17,10 @@ pico_sdk_init()
 set(PROBE_USB_VID 0x1209 CACHE STRING "USB VID (default: pid.codes development test pair)")
 set(PROBE_USB_PID 0x0001 CACHE STRING "USB PID (default: pid.codes development test pair)")
 set(PROBE_BUILD_ID local CACHE STRING "Build identity returned by Master INFO")
+set(PROBE_CAPTURE_WORDS 4096 CACHE STRING "Finite capture buffer size in 32-bit words")
+if(NOT PROBE_CAPTURE_WORDS MATCHES "^[1-9][0-9]*$" OR PROBE_CAPTURE_WORDS LESS 4096 OR PROBE_CAPTURE_WORDS GREATER 32768)
+    message(FATAL_ERROR "PROBE_CAPTURE_WORDS must be 4096-32768")
+endif()
 if(NOT PROBE_BUILD_ID MATCHES "^[a-zA-Z0-9._-]+$" OR PROBE_BUILD_ID MATCHES "^.{65}")
     message(FATAL_ERROR "Invalid PROBE_BUILD_ID")
 endif()
@@ -35,7 +39,8 @@ add_executable(cortex_probe firmware/main.c firmware/board/onboard.c
 target_include_directories(cortex_probe PRIVATE firmware firmware/usb)
 target_compile_definitions(cortex_probe PRIVATE PROBE_USB_VID=${PROBE_USB_VID}
     PROBE_USB_PID=${PROBE_USB_PID} PROBE_BUILD_ID="${PROBE_BUILD_ID}" PROBE_BLACKPILL=1 PROBE_BUTTON_ACTIVE=${PROBE_BUTTON_ACTIVE}
-    PROBE_LED1_ACTIVE=${PROBE_LED1_ACTIVE} PROBE_LED2_ACTIVE=${PROBE_LED2_ACTIVE})
+    PROBE_LED1_ACTIVE=${PROBE_LED1_ACTIVE} PROBE_LED2_ACTIVE=${PROBE_LED2_ACTIVE}
+    PROBE_CAPTURE_WORDS=${PROBE_CAPTURE_WORDS})
 target_link_libraries(cortex_probe PRIVATE pico_stdlib pico_bootrom pico_unique_id tinyusb_device
     pico_multicore hardware_dma hardware_pio hardware_pwm hardware_spi hardware_i2c)
 target_compile_options(cortex_probe PRIVATE -Wall -Wextra)
