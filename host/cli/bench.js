@@ -256,7 +256,9 @@ async function main() {
                 await probe.gpio.configure({ pin: "D0", mode: "input" });
                 await probe.tunnel.configure({ protocol: "software-loopback" });
                 await armCapture();
+                const stopStarted = performance.now();
                 await probe.safety.stop();
+                const stopRoundTripMs = performance.now() - stopStarted;
                 await verifyCaptureReleased("stop");
                 assert.equal((await probe.system.diagnostics()).stopped, true);
                 assert.equal((await probe.gpio.status(0)).observers, 0);
@@ -275,14 +277,18 @@ async function main() {
                 if (idleResources) {
                     await probe.safety.observe();
                     assert.equal((await probe.capture.status()).state, "idle");
-                    await armCapture();
-                    await probe.capture.cancel();
-                    await verifyCaptureReleased("cancel-after-reacquire");
+                    for (let iteration = 0; iteration < 32; ++iteration) {
+                        if (iteration % 8 === 0) await probe.safety.keepalive();
+                        await armCapture();
+                        await probe.capture.cancel();
+                        await verifyCaptureReleased(`cancel-cycle-${iteration + 1}`);
+                    }
                 }
                 console.log(JSON.stringify({ serial, seconds, concurrent: { master: masterResult, tunnel: tunnelResult, dap: dapResult },
                     independentProfiles: profiles, diagnosticRttDuringQueuedCaptureReadsMs: captureControl,
                     watchdog: "passed", commandStop: "passed", masterCloseReopen: "passed", electricalVerification: false,
-                    captureTeardown, cpuActivity, packedWithUsb, pins }, null, 2));
+                    captureTeardown, cancelCycles: idleResources ? 32 : 0, stopRoundTripMs,
+                    cpuActivity, packedWithUsb, pins }, null, 2));
             } finally { dap.close(); }
         } finally { await channel.close(); }
     } finally { await probe.close(); }
