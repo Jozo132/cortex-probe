@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { hostname, release } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -21,7 +22,7 @@ const picotool = values.picotool ?? process.env.PICOTOOL ?? join(root, "build/pi
 const buildId = randomBytes(12).toString("hex");
 const output = join(root, "build/validation", buildId);
 const recovery = join(root, "build/recovery");
-const image = join(root, "build/cortex_probe.uf2");
+const image = join(output, "firmware.uf2");
 const cli = join(root, "host/cli/cortex-probe.js");
 
 /** @param {string} command @param {string[]} args @param {boolean} [capture] */
@@ -73,6 +74,7 @@ try {
     const vid = Number(report.configuration.PROBE_USB_VID).toString(16).padStart(4, "0");
     const pid = Number(report.configuration.PROBE_USB_PID).toString(16).padStart(4, "0");
     const usb = { vid, pid };
+    await copyFile(join(root, "build/cortex_probe.uf2"), image);
     report.imageSha256 = await digest(image);
 
     stage = "software-tests";
@@ -130,12 +132,23 @@ try {
 
     stage = "retain-known-good";
     const lastPath = join(boardRecovery, "last-validation.json");
-    const last = await previous(lastPath);
-    report.performance = { comparable: last?.usb?.seconds === seconds, changes: {} };
+    const concurrent = ["master", "tunnel", "dap"].map(name => [name, report.usb.concurrent[name].value]);
+    const { systemHz, peripheralHz, usbHz } = report.diagnostics.platform;
+    const configuration = { workloadVersion: 1, seconds, host: hostname(), kernel: release(), node: process.version,
+        vid, pid, systemHz, peripheralHz, usbHz, board: report.configuration.PICO_BOARD,
+        platform: report.configuration.PICO_PLATFORM, sdkPath: report.configuration.PICO_SDK_PATH,
+        buildType: report.configuration.CMAKE_BUILD_TYPE };
+    const key = createHash("sha256").update(JSON.stringify(configuration)).digest("hex");
+    const baselines = join(boardRecovery, "baselines");
+    await mkdir(baselines, { recursive: true });
+    const baselinePath = join(baselines, `${key}.json`);
+    const baseline = await previous(baselinePath);
+    const rates = Object.fromEntries(concurrent.map(([name, value]) => [name, value.payloadBytesPerSecond]));
+    report.performance = { key, configuration, comparable: Boolean(baseline),
+        baselineBuildId: baseline?.buildId ?? null, changes: {} };
     if (report.performance.comparable) {
-        for (const name of ["master", "tunnel", "dap"]) {
-            const old = last.usb.concurrent[name].value.payloadBytesPerSecond;
-            const current = report.usb.concurrent[name].value.payloadBytesPerSecond;
+        for (const [name, current] of Object.entries(rates)) {
+            const old = baseline.rates[name];
             const percent = 100 * (current / old - 1);
             report.performance.changes[name] = { percent, regression: percent < -10 };
         }
@@ -148,6 +161,10 @@ try {
     report.recoveryImage = retained;
     report.verification.internalHardware = true;
     report.status = "passed";
+    report.finishedAt = new Date().toISOString();
+    const pendingBaseline = join(baselines, `${buildId}.tmp`);
+    await writeFile(pendingBaseline, JSON.stringify({ buildId, configuration, rates }, null, 2));
+    await rename(pendingBaseline, baselinePath);
     await writeFile(lastPath, JSON.stringify(report, null, 2));
 } catch (error) {
     report.failedStage = stage;
@@ -155,7 +172,7 @@ try {
     console.error(`${stage}: ${report.error}`);
     process.exitCode = 1;
 } finally {
-    report.finishedAt = new Date().toISOString();
+    report.finishedAt ??= new Date().toISOString();
     const path = join(output, "report.json");
     await writeFile(path, `${JSON.stringify(report, null, 2)}\n`);
     console.log(`Validation report: ${path}`);
