@@ -18,5 +18,7 @@ probe_swd_result probe_swd_controller_transfer(probe_swd_controller *controller,
                                                bool ap, bool read, uint8_t address, uint32_t *value, unsigned attempts);
 probe_swd_result probe_swd_controller_read_ap(probe_swd_controller *controller, probe_swd_owner owner,
                                               uint8_t address, uint32_t *value, unsigned attempts);
+probe_swd_result probe_swd_controller_read_ap_register(probe_swd_controller *controller, probe_swd_owner owner,
+                                                       uint8_t ap, uint8_t address, uint32_t *value, unsigned attempts);
 
 #endif

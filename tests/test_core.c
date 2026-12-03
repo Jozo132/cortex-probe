@@ -174,6 +174,61 @@ static void check_swd_ownership(void) {
     assert(mock.releases == 4);
 }
 
+static void check_swd_ap_register(void) {
+    swd_mock mock = {0};
+    const probe_swd_backend backend = {&mock, swd_write, swd_read, swd_turn, swd_release};
+    probe_swd_controller controller = {&backend, PROBE_SWD_OWNER_NONE};
+    uint32_t value = UINT32_C(0xa55ac33c), expected = value;
+    assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 7, 0xfc, &value, 1) == PROBE_SWD_DENIED);
+    assert(probe_swd_claim(&controller, PROBE_SWD_OWNER_MASTER));
+    assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 7, 0xfd, &value, 1) == PROBE_SWD_INVALID);
+    assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 7, 0xfc, &value, 0) == PROBE_SWD_INVALID);
+    assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 7, 0xfc, NULL, 1) == PROBE_SWD_INVALID);
+    assert(mock.output_count == 0 && mock.releases == 0 && value == expected);
+
+    mock.input[0] = true; mock.input[3] = true; mock.input[39] = true; mock.input_count = 75;
+    bool parity = false;
+    for (unsigned index = 0; index < 32; ++index) {
+        mock.input[42 + index] = ((expected >> index) & 1u) != 0;
+        parity ^= mock.input[42 + index];
+    }
+    mock.input[74] = parity;
+    value = 0;
+    assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 7, 0xfc, &value, 1) == PROBE_SWD_OK);
+    assert(value == expected && mock.releases == 3 && mock.turn_count == 6);
+    const bool select_request[] = {true, false, false, false, true, true, false, true};
+    const bool ap_request[] = {true, true, true, true, true, false, false, true};
+    const bool rdbuff_request[] = {true, false, true, true, true, true, false, true};
+    assert(!memcmp(mock.output, select_request, sizeof(select_request)));
+    const uint32_t select = UINT32_C(0x070000f0);
+    for (unsigned index = 0; index < 32; ++index) assert(mock.output[8 + index] == (((select >> index) & 1u) != 0));
+    assert(mock.output[40] && mock.output[41]);
+    assert(!memcmp(mock.output + 42, ap_request, sizeof(ap_request)));
+    assert(!memcmp(mock.output + 51, rdbuff_request, sizeof(rdbuff_request)));
+
+    memset(&mock, 0, sizeof(mock));
+    mock.input[2] = true; mock.input_count = 3;
+    value = expected;
+    assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 0, 0xfc, &value, 1) == PROBE_SWD_FAULT);
+    assert(value == expected && mock.releases == 1 && mock.output_count == 9);
+
+    memset(&mock, 0, sizeof(mock));
+    mock.input[0] = true; mock.input[5] = true; mock.input_count = 6;
+    assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 0, 0xfc, &value, 1) == PROBE_SWD_FAULT);
+    assert(value == expected && mock.releases == 2 && mock.output_count == 51);
+
+    memset(&mock, 0, sizeof(mock));
+    mock.input[0] = true; mock.input[3] = true; mock.input[41] = true; mock.input_count = 42;
+    assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 0, 0xfc, &value, 1) == PROBE_SWD_FAULT);
+    assert(value == expected && mock.releases == 3 && mock.output_count == 60);
+
+    memset(&mock, 0, sizeof(mock));
+    mock.input[1] = true; mock.input[3] = true; mock.input[6] = true; mock.input[42] = true; mock.input_count = 78;
+    value = expected;
+    assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 0, 0xfc, &value, 2) == PROBE_SWD_OK);
+    assert(value == 0 && mock.releases == 4 && mock.input_index == 78);
+}
+
 static void check_resources(void) {
     probe_session session = {0};
     const probe_claim driver[] = {{RES_GPIO, 2, true}, {RES_DEBUG, 0, true}};
@@ -323,6 +378,7 @@ static void check_bootsel(void) {
 int main(void) {
     check_swd();
     check_swd_ownership();
+    check_swd_ap_register();
     check_resources();
     check_dispatch();
     check_teardown();
