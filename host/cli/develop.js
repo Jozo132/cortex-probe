@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { CortexProbe, listProbes } from "../src/index.js";
+import { waitForBootsel } from "../src/serial.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({ options: { serial: { type: "string" }, picotool: { type: "string" },
@@ -131,6 +132,36 @@ try {
     assert.ok(report.diagnostics.internal?.results.length &&
         report.diagnostics.internal.results.every((/** @type {{status: string}} */ test) => ["pass", "protected"].includes(test.status)),
     "One or more on-chip checks failed or did not run");
+
+    stage = "active-capture-bootsel";
+    const activeProbe = await CortexProbe.connect({ serial, ...usb });
+    let before;
+    try {
+        before = await activeProbe.diagnostics.platform();
+        await activeProbe.safety.observe(10000);
+        await activeProbe.capture.start({ hz: 10000, count: 65535, width: 1, mode: 3 });
+        assert.equal((await activeProbe.capture.status()).state, "running");
+        const active = await activeProbe.diagnostics.platform();
+        assert.notEqual(active.sdkPioStateMachineMask, before.sdkPioStateMachineMask);
+        assert.notEqual(active.sdkDmaMask, before.sdkDmaMask);
+        await activeProbe.system.enterBootsel({ confirm: true });
+    } finally { await activeProbe.close(); }
+    assert.equal(await waitForBootsel(serial), true, "Probe did not enter ROM during active capture");
+    run(picotool, ["reboot", ...rom]);
+    await reconnect(serial, usb);
+    const recovered = await CortexProbe.connect({ serial, ...usb });
+    try {
+        assert.equal((await recovered.system.info()).buildId, buildId);
+        const after = await recovered.diagnostics.platform();
+        assert.equal(after.sdkPioStateMachineMask, before.sdkPioStateMachineMask);
+        assert.equal(after.sdkDmaMask, before.sdkDmaMask);
+        await recovered.safety.observe();
+        assert.equal((await recovered.capture.status()).state, "idle");
+        report.activeCaptureBootsel = { stateBefore: "running", romSerialMatched: true,
+            stateAfter: "idle", sdkPioMaskBefore: before.sdkPioStateMachineMask,
+            sdkDmaMaskBefore: before.sdkDmaMask, sdkPioMaskAfter: after.sdkPioStateMachineMask,
+            sdkDmaMaskAfter: after.sdkDmaMask, postBootResourceCheck: true };
+    } finally { await recovered.close(); }
 
     stage = "retain-known-good";
     const lastPath = join(boardRecovery, "last-validation.json");
