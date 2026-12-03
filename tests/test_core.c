@@ -27,11 +27,11 @@ static void check_resources(void) {
     assert(!probe_claim_resources(&session.resources, 2, conflict, 2));
     assert(!probe_claim_resources(&session.resources, 2, invalid, 1));
     assert(session.resources.driver[3] == 0);
-    assert(!probe_expire(&session, 250099));
-    assert(probe_expire(&session, 250100));
+    assert(!probe_deadline_reached(&session, 250099));
+    assert(probe_deadline_reached(&session, 250100));
+    probe_release(&session);
     assert(probe_claim_resources(&session.resources, 2, conflict, 2));
-    probe_stop(&session);
-    assert(!probe_authorize(&session, PROBE_OBSERVE, 250, 0));
+    probe_release(&session);
     assert(session.resources.driver[3] == 0);
 }
 
@@ -47,6 +47,37 @@ static uint8_t mock_internal(probe_resources *resources, uint8_t test, uint32_t 
     (void)resources;
     *detail = UINT32_C(123) + test;
     return 0;
+}
+
+static unsigned quiesce_calls;
+
+static void mock_quiesce(probe_resources *resources) {
+    assert(resources->observers[15] == 1);
+    ++quiesce_calls;
+}
+
+static void check_teardown(void) {
+    const uint16_t commands[] = {CMD_RELEASE, CMD_STOP, CMD_BOOTSEL, CMD_RECOVER};
+    const uint8_t pin = 15;
+    for (size_t index = 0; index < 6; ++index) {
+        probe_state state = {.quiesce = mock_quiesce};
+        quiesce_calls = 0;
+        assert(probe_authorize(&state.session, PROBE_OBSERVE, 250, 0));
+        assert(!dispatch(&state, CMD_GPIO_INPUT, &pin, 1));
+        assert(!probe_expire_state(&state, 249999) && !quiesce_calls);
+        if (index == 4) {
+            assert(probe_expire_state(&state, 250000));
+            assert(!probe_expire_state(&state, 250001) && state.expiries == 1);
+        } else if (index == 5) {
+            probe_release_state(&state);
+        } else if (commands[index] == CMD_BOOTSEL) {
+            assert(!dispatch(&state, CMD_BOOTSEL, (const uint8_t *)"BOOTSEL", 7));
+        } else {
+            assert(!dispatch(&state, commands[index], NULL, 0));
+        }
+        assert(quiesce_calls == 1 && !state.session.resources.observers[pin]);
+        assert(state.session.mode == PROBE_REPLAY && state.session.stopped == (index == 1));
+    }
 }
 
 static void check_dispatch(void) {
@@ -120,6 +151,7 @@ static void check_bootsel(void) {
 int main(void) {
     check_resources();
     check_dispatch();
+    check_teardown();
     check_dap();
     check_bootsel();
     assert(probe_crc32((const uint8_t *)"123456789", 9) == UINT32_C(0xcbf43926));

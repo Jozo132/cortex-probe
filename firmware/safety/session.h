@@ -16,7 +16,6 @@ typedef struct {
 bool probe_authorize(probe_session *session, probe_mode mode, uint32_t watchdog_ms, uint64_t now);
 void probe_renew(probe_session *session, uint64_t now);
 void probe_release(probe_session *session);
-void probe_stop(probe_session *session);
-bool probe_expire(probe_session *session, uint64_t now);
+bool probe_deadline_reached(const probe_session *session, uint64_t now);
 
 #endif

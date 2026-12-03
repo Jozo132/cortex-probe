@@ -23,7 +23,7 @@ typedef struct {
     uint8_t (*internal_test)(probe_resources *resources, uint8_t test, uint32_t *detail);
     size_t (*platform_report)(uint8_t *data);
     uint16_t (*capture_command)(probe_resources *, const probe_packet *, uint8_t *, uint32_t *);
-    void (*capture_cancel)(probe_resources *);
+    void (*quiesce)(probe_resources *);
 } probe_state;
 
 typedef struct {
@@ -37,5 +37,6 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     uint64_t now);
 void probe_emergency(probe_state *state);
 void probe_release_state(probe_state *state);
+bool probe_expire_state(probe_state *state, uint64_t now);
 
 #endif

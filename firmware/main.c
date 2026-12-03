@@ -10,9 +10,10 @@
 #include "usb/dap.h"
 
 enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3 };
+static void quiesce(probe_resources *resources);
 static probe_state state = {.gpio_status = board_gpio_status,
     .internal_test = probe_internal_test, .platform_report = probe_platform_report,
-    .capture_command = probe_capture_command, .capture_cancel = probe_capture_cancel};
+    .capture_command = probe_capture_command, .quiesce = quiesce};
 static probe_rx rx;
 static uint8_t tx[PROBE_MAX_FRAME];
 static size_t tx_size, tx_offset;
@@ -30,6 +31,12 @@ static void discard_tunnel(void) {
     tud_cdc_n_write_clear(TUNNEL);
 }
 
+static void quiesce(probe_resources *resources) {
+    board_release_external();
+    probe_capture_cancel(resources);
+    discard_tunnel();
+}
+
 static void signal_event(unsigned event, uint64_t now) {
     pending_events |= (uint8_t)(1u << (event - 1));
     event_times[event - 1] = now;
@@ -37,8 +44,6 @@ static void signal_event(unsigned event, uint64_t now) {
 
 static void master_closed(void) {
     probe_release_state(&state);
-    board_release_external();
-    discard_tunnel();
     tud_cdc_n_read_flush(MASTER);
     tud_cdc_n_write_clear(MASTER);
     rx.used = 0;
@@ -89,14 +94,9 @@ static void master_service(uint64_t now) {
                 probe_reply reply;
                 bool loopback = state.session.loopback;
                 bool stopped = state.session.stopped;
-                probe_mode mode = state.session.mode;
                 probe_dispatch(&state, &request, &reply, now);
-                if (loopback != state.session.loopback) {
+                if (request.command == CMD_LOOPBACK && loopback != state.session.loopback) {
                     discard_tunnel();
-                }
-                if ((mode != state.session.mode && state.session.mode == PROBE_REPLAY) ||
-                    (!stopped && state.session.stopped)) {
-                    board_release_external();
                 }
                 if (!stopped && state.session.stopped) {
                     signal_event(EVENT_STOP, now);
@@ -105,8 +105,6 @@ static void master_service(uint64_t now) {
                     board_self_test(now);
                 }
                 if (reply.enter_bootsel) {
-                    board_release_external();
-                    discard_tunnel();
                     bootsel_deadline = time_us_64() + 2000000;
                 }
                 tx_size = probe_encode(&reply.packet, tx);
@@ -188,12 +186,7 @@ int main(void) {
             master_closed();
         }
         master_was_connected = connected;
-        if (probe_expire(&state.session, now)) {
-            ++state.expiries;
-            probe_capture_cancel(&state.session.resources);
-            probe_timing_cancel(&state.timing);
-            board_release_external();
-            discard_tunnel();
+        if (probe_expire_state(&state, now)) {
             if (connected) {
                 signal_event(EVENT_EXPIRY, now);
             }
@@ -201,8 +194,6 @@ int main(void) {
         unsigned action = board_service(now, connected, state.session.stopped);
         if (action == BOARD_LONG) {
             probe_emergency(&state);
-            board_release_external();
-            discard_tunnel();
             if (connected) {
                 signal_event(EVENT_STOP, now);
             }

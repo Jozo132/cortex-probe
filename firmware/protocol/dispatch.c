@@ -36,9 +36,16 @@ static void put_time(uint8_t *data, uint64_t time) {
 }
 
 void probe_release_state(probe_state *state) {
-    if (state->capture_cancel) state->capture_cancel(&state->session.resources);
-    probe_release(&state->session);
+    if (state->quiesce) state->quiesce(&state->session.resources);
     probe_timing_cancel(&state->timing);
+    probe_release(&state->session);
+}
+
+bool probe_expire_state(probe_state *state, uint64_t now) {
+    if (!probe_deadline_reached(&state->session, now)) return false;
+    probe_release_state(state);
+    ++state->expiries;
+    return true;
 }
 
 void probe_emergency(probe_state *state) {
@@ -46,8 +53,7 @@ void probe_emergency(probe_state *state) {
         ++state->stops;
     }
     probe_release_state(state);
-    probe_stop(&state->session);
-    probe_timing_cancel(&state->timing);
+    state->session.stopped = true;
 }
 
 void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply *reply,

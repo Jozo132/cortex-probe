@@ -170,15 +170,44 @@ async function main() {
                     await probe.capture.cancel();
                 }
                 assert.equal((await probe.system.diagnostics()).badFrames, before.badFrames);
+                const captureTeardown = [];
+                const idleResources = capabilities.capture ? await probe.diagnostics.platform() : null;
+                const armCapture = async () => {
+                    if (!idleResources) return;
+                    await probe.capture.start({ hz: 10000, count: 4096, mode: 3 });
+                    assert.equal((await probe.capture.status()).state, "running");
+                    const active = await probe.diagnostics.platform();
+                    assert.notEqual(active.sdkPioStateMachineMask, idleResources.sdkPioStateMachineMask);
+                    assert.notEqual(active.sdkDmaMask, idleResources.sdkDmaMask);
+                };
+                /** @param {string} reason */
+                const verifyCaptureReleased = async reason => {
+                    if (!idleResources) return;
+                    const current = await probe.diagnostics.platform();
+                    assert.equal(current.sdkPioStateMachineMask, idleResources.sdkPioStateMachineMask, reason);
+                    assert.equal(current.sdkDmaMask, idleResources.sdkDmaMask, reason);
+                    captureTeardown.push(reason);
+                };
+                await probe.safety.observe();
+                await armCapture();
+                await probe.safety.release();
+                await verifyCaptureReleased("release");
+                await probe.safety.observe();
+                await probe.gpio.configure({ pin: "D0", mode: "input" });
+                await probe.tunnel.configure({ protocol: "software-loopback" });
                 await probe.safety.observe(250);
+                await armCapture();
                 await delay(350);
                 assert.equal((await probe.system.diagnostics()).expiries, before.expiries + 1);
                 assert.equal((await probe.gpio.status(0)).observers, 0);
+                await verifyCaptureReleased("watchdog");
                 await assert.rejects(echoTunnel(tunnelPayload, 200), /timeout/);
                 await probe.safety.observe();
                 await probe.gpio.configure({ pin: "D0", mode: "input" });
                 await probe.tunnel.configure({ protocol: "software-loopback" });
+                await armCapture();
                 await probe.safety.stop();
+                await verifyCaptureReleased("stop");
                 assert.equal((await probe.system.diagnostics()).stopped, true);
                 assert.equal((await probe.gpio.status(0)).observers, 0);
                 await assert.rejects(probe.safety.observe(), /status 4/);
@@ -187,14 +216,23 @@ async function main() {
                 await probe.safety.observe();
                 await probe.gpio.configure({ pin: "D0", mode: "input" });
                 await probe.tunnel.configure({ protocol: "software-loopback" });
+                await armCapture();
                 await probe.close();
                 probe = await CortexProbe.connect({ path: master });
                 assert.equal((await probe.system.diagnostics()).loopback, false);
                 assert.equal((await probe.gpio.status(0)).observers, 0);
+                await verifyCaptureReleased("master-close");
+                if (idleResources) {
+                    await probe.safety.observe();
+                    assert.equal((await probe.capture.status()).state, "idle");
+                    await armCapture();
+                    await probe.capture.cancel();
+                    await verifyCaptureReleased("cancel-after-reacquire");
+                }
                 console.log(JSON.stringify({ serial, seconds, concurrent: { master: masterResult, tunnel: tunnelResult, dap: dapResult },
                     independentProfiles: profiles, diagnosticRttDuringQueuedCaptureReadsMs: captureControl,
                     watchdog: "passed", commandStop: "passed", masterCloseReopen: "passed", electricalVerification: false,
-                    pins }, null, 2));
+                    captureTeardown, pins }, null, 2));
             } finally { dap.close(); }
         } finally { await channel.close(); }
     } finally { await probe.close(); }

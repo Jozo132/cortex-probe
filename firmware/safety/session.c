@@ -25,15 +25,6 @@ void probe_release(probe_session *session) {
     session->deadline_us = 0;
 }
 
-void probe_stop(probe_session *session) {
-    probe_release(session);
-    session->stopped = true;
-}
-
-bool probe_expire(probe_session *session, uint64_t now) {
-    if (session->mode != PROBE_REPLAY && now >= session->deadline_us) {
-        probe_release(session);
-        return true;
-    }
-    return false;
+bool probe_deadline_reached(const probe_session *session, uint64_t now) {
+    return session->mode != PROBE_REPLAY && now >= session->deadline_us;
 }

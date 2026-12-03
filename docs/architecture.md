@@ -33,6 +33,8 @@ External signaling, when implemented, will use fixed 3.3 V logic. Never connect 
 
 ## Extending the instrument
 
+Master release, STOP, recovery, watchdog expiry, Master disconnect and BOOTSEL share one teardown path. It returns external GPIOs to passive mode, stops the capture state machine and cleans up its DMA channel, discards buffered Tunnel data, and clears the timing schedule before resetting session ownership. USB data already submitted to the controller may still drain. A Master STOP command cannot jump ahead of queued requests or a stalled reply; the watchdog and configured board button do not depend on Master TX draining.
+
 Keep PIO/DMA and GPIO transport drivers separate from programming algorithms. Master and DAP must share one authorized debug-session owner. Prioritize SWD and UART once electrical guards are in place, then JTAG, SPI ISP and UPDI. HIL scheduling and acquisition should use one monotonic timebase, distinguish requested and measured timestamps, and report capture overflow, actual achieved sampling rate, and measurement uncertainty. The present monotonic polling loop is not a deterministic HIL scheduler.
 
 Use C99 in portable firmware and C11 at the RP2350 SDK boundary; use modern Node ESM with `// @ts-check` and `"use strict"`. Prefer standard protocols and repeatable tests. Project code is MIT. Dependencies retain their upstream terms; Pico SDK and TinyUSB use BSD-3-Clause and MIT respectively. CMSIS-DAP identification is implemented against public protocol definitions without incorporating Arm or Raspberry Pi Debug Probe source. Review third-party license and notice requirements (including transitive dependencies) before redistributing firmware or incorporating new sources.
