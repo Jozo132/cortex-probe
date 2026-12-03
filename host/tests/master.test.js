@@ -6,6 +6,7 @@ import { once } from "node:events";
 import test from "node:test";
 import { CortexProbe, ProbeError } from "../src/index.js";
 import { ReplayBackend } from "../src/replay.js";
+import { captureVcd } from "../src/vcd.js";
 import { crc32, Decoder, encode } from "../src/wire.js";
 
 /** @typedef {import('../src/wire.js').Packet} Packet */
@@ -38,6 +39,15 @@ function link() {
         }
     };
 }
+
+test("VCD uses configured sample timing and emits only selected channel changes", () => {
+    const vcd = captureVcd([0, 4, 5, 1, 0], { clockHz: 150000000, divisor256: 1000, mask: 1 });
+    assert.match(vcd, /\$timescale 1ps \$end/);
+    assert.match(vcd, /\$var wire 1 ! D0 \$end/);
+    assert.doesNotMatch(vcd, /D2|#52083\n|#156250\n/);
+    assert.match(vcd, /#0\n\$dumpvars\n0!\n\$end\n#104167\n1!\n#208333\n0!\n$/);
+    assert.throws(() => captureVcd([], { clockHz: 150000000, divisor256: 1000 }), RangeError);
+});
 
 test("CRC vector, fragmented maximum payload, corruption and oversized frame recovery", () => {
     assert.equal(crc32(Buffer.from("123456789")), 0xcbf43926);

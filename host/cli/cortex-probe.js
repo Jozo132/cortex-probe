@@ -4,16 +4,17 @@
 
 import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
-import { realpath } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { CortexProbe, listProbes } from "../src/index.js";
 import { openSerial, waitForBootsel } from "../src/serial.js";
+import { captureVcd } from "../src/vcd.js";
 
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
 Commands: list, info, capabilities, self-test, diagnostics, gpio D0..D15,
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
-          stop, recover, bootsel --yes, capture [self-test], program, debug, hil`;
+          stop, recover, bootsel --yes, capture [self-test] [--vcd PATH], program, debug, hil`;
 
 /** @param {CortexProbe} probe */
 async function captureResult(probe) {
@@ -54,12 +55,13 @@ async function main() {
     const { positionals, values } = parseArgs({ allowPositionals: true, options: {
         help: { type: "boolean", short: "h" }, port: { type: "string" }, serial: { type: "string" },
         vid: { type: "string" }, pid: { type: "string" }, "tunnel-port": { type: "string" },
-        human: { type: "boolean" }, yes: { type: "boolean" }
+        human: { type: "boolean" }, yes: { type: "boolean" }, vcd: { type: "string" }
     } });
     const [command, argument, ...extra] = positionals;
     if (values.help || !command) return console.log(usage);
     if (extra.length || (argument && !["gpio", "tunnel", "capture"].includes(command))) throw new Error(usage);
     if (values.port && values.serial) throw new Error("Choose either --serial or --port");
+    if (values.vcd !== undefined && (command !== "capture" || !values.vcd)) throw new Error(usage);
     if (command === "list") return console.log(JSON.stringify(await listProbes(values), null, 2));
     if (["program", "debug", "hil"].includes(command)) throw new Error(`${command} is unavailable on the target-free prototype`);
     if (!["info", "capabilities", "self-test", "diagnostics", "gpio", "tunnel", "timing", "hardware-self-test", "report", "stop", "recover", "bootsel", "capture"].includes(command) ||
@@ -178,8 +180,10 @@ async function main() {
                         assert.equal(value, count - 1 - index, `Internal capture mismatch at sample ${index}`);
                     }
                 }
+                if (values.vcd) await writeFile(values.vcd, captureVcd(samples, status), { flag: "wx" });
                 result = { ...status, internal, overflowTest, samples: internal ? samples.length : samples,
-                    ...(internal ? { pattern: "countdown" } : {}), electricalVerification: false };
+                    ...(internal ? { pattern: "countdown" } : {}), ...(values.vcd ? { vcd: values.vcd } : {}),
+                    electricalVerification: false };
                 break;
             }
             case "tunnel": {
