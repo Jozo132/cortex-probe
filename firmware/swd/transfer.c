@@ -58,6 +58,16 @@ done:
     return result;
 }
 
+probe_swd_result probe_swd_transfer_retry(const probe_swd_backend *backend, bool ap, bool read,
+                                          uint8_t address, uint32_t *value, unsigned attempts) {
+    if (!attempts || attempts > 32) return PROBE_SWD_INVALID;
+    probe_swd_result status;
+    do {
+        status = probe_swd_transfer(backend, ap, read, address, value);
+    } while (status == PROBE_SWD_WAIT && --attempts);
+    return status;
+}
+
 probe_swd_result probe_swd_read_ap(const probe_swd_backend *backend, uint8_t address, uint32_t *value) {
     if (!value) return PROBE_SWD_INVALID;
     uint32_t posted, result;
@@ -66,4 +76,23 @@ probe_swd_result probe_swd_read_ap(const probe_swd_backend *backend, uint8_t add
     status = probe_swd_transfer(backend, false, true, 12, &result);
     if (status == PROBE_SWD_OK) *value = result;
     return status;
+}
+
+probe_swd_result probe_swd_select(const probe_swd_backend *backend) {
+    if (!backend || !backend->write_bit || !backend->release) return PROBE_SWD_INVALID;
+    probe_swd_result result = PROBE_SWD_IO;
+    for (unsigned index = 0; index < 50; ++index) {
+        if (!backend->write_bit(backend->context, true)) goto done;
+    }
+    for (unsigned index = 0; index < 16; ++index) {
+        if (!backend->write_bit(backend->context, ((UINT16_C(0xe79e) >> index) & 1u) != 0)) goto done;
+    }
+    for (unsigned index = 0; index < 50; ++index) {
+        if (!backend->write_bit(backend->context, true)) goto done;
+    }
+    if (!backend->write_bit(backend->context, false) || !backend->write_bit(backend->context, false)) goto done;
+    result = PROBE_SWD_OK;
+done:
+    backend->release(backend->context);
+    return result;
 }

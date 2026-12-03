@@ -19,6 +19,9 @@ typedef enum {
 
 probe_swd_result probe_swd_transfer(const probe_swd_backend *backend, bool ap, bool read,
                                     uint8_t address, uint32_t *value);
+probe_swd_result probe_swd_transfer_retry(const probe_swd_backend *backend, bool ap, bool read,
+                                          uint8_t address, uint32_t *value, unsigned attempts);
 probe_swd_result probe_swd_read_ap(const probe_swd_backend *backend, uint8_t address, uint32_t *value);
+probe_swd_result probe_swd_select(const probe_swd_backend *backend);
 
 #endif
