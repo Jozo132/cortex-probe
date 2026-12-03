@@ -8,7 +8,7 @@ import { CortexProbe, ProbeError } from "../src/index.js";
 import { ReplayBackend } from "../src/replay.js";
 import { captureVcd } from "../src/vcd.js";
 import { validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
-import { classifyProbe, executeInstall, validateUf2 } from "../src/install.js";
+import { classifyProbe, classifyResponsiveProbe, executeInstall, validateUf2 } from "../src/install.js";
 import { readFileSync } from "node:fs";
 import { crc32, Decoder, encode } from "../src/wire.js";
 
@@ -55,6 +55,13 @@ test("installer classifies one exact serial without confusing ROM and applicatio
     assert.throws(() => classifyProbe([rom, app], ports, serial, application), /Ambiguous/);
     assert.throws(() => classifyProbe([], [], "", application), /serial/);
     assert.equal(classifyProbe([{ ...rom, serial: "0000000000000000" }], [], serial, application), "disconnected");
+});
+
+test("installer marks a nonresponding or misidentified Master as unresponsive", async () => {
+    assert.equal(await classifyResponsiveProbe("application", async () => ({ product: "cortex-probe" })), "application");
+    assert.equal(await classifyResponsiveProbe("application", async () => ({ product: "other" })), "unresponsive");
+    assert.equal(await classifyResponsiveProbe("application", async () => { throw new Error("timeout"); }), "unresponsive");
+    assert.equal(await classifyResponsiveProbe("rom", async () => { throw new Error("must not be called"); }), "rom");
 });
 
 test("installer requires backup and verified application before promotion", async () => {

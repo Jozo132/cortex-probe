@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getDeviceList, InEndpoint, OutEndpoint } from "usb";
 import { CortexProbe, listProbes } from "../src/index.js";
-import { classifyProbe, executeInstall, validateUf2 } from "../src/install.js";
+import { classifyProbe, classifyResponsiveProbe, executeInstall, validateUf2 } from "../src/install.js";
 import { listUsbDevices, waitForBootsel } from "../src/serial.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -57,7 +57,14 @@ function run(command, args, capture = false) {
 }
 /** @param {string} path */
 async function digest(path) { return createHash("sha256").update(await readFile(path)).digest("hex"); }
-async function detect() { return classifyProbe(await listUsbDevices(), await listProbes(usb), serial, usb); }
+async function detect() {
+    const state = classifyProbe(await listUsbDevices(), await listProbes(usb), serial, usb);
+    return classifyResponsiveProbe(state, async () => {
+        const probe = await CortexProbe.connect({ serial, ...usb });
+        try { return await probe.system.info(); }
+        finally { await probe.close(); }
+    });
+}
 async function reconnect() {
     const deadline = performance.now() + 15000;
     do {

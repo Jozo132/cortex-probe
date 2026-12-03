@@ -16,6 +16,13 @@ export function classifyProbe(devices, ports, serial, application) {
     return interfaces.length === 1 && interfaces[0].master && interfaces[0].tunnel ? "application" : "unresponsive";
 }
 
+/** @param {string} state @param {() => Promise<{product?: string}>} identify */
+export async function classifyResponsiveProbe(state, identify) {
+    if (state !== "application") return state;
+    try { return (await identify()).product === "cortex-probe" ? "application" : "unresponsive"; }
+    catch { return "unresponsive"; }
+}
+
 /** @param {Buffer} image @param {number} flashBytes */
 export function validateUf2(image, flashBytes) {
     if (!image.length || image.length % 512 !== 0 || !Number.isSafeInteger(flashBytes) || flashBytes < 2097152) {
