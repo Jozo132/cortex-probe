@@ -44,5 +44,23 @@ export async function checkPackedCapture(probe) {
             results.push({ width, requestedHz: hz, configuredHz: status.sampleHz, count, bytes: 4 * words });
         }
     }
-    return { capacityWords, results, internalOnly: true, electricalVerification: false };
+    let rle = null;
+    if ((await probe.system.capabilities()).captureRle) {
+        const countdown = await probe.capture.readRle(4033);
+        assert.equal(countdown.nextOffset, 4097);
+        assert.deepEqual(countdown.runs, Array.from({ length: 64 }, (_, index) => ({ length: 1, value: 64 - index })));
+        const count = 4100;
+        await probe.capture.start({ hz: 1000000, count, width: 8, mode: 3 });
+        assert.equal((await captureResult(probe)).state, "done");
+        let chunks = 0;
+        for (let offset = 0; offset < count; ++chunks) {
+            const block = await probe.capture.readRle(offset);
+            const length = Math.min(1024, count - offset);
+            assert.deepEqual(block.runs, [{ length, value: 21 }]);
+            assert.equal(block.nextOffset, offset + length);
+            offset = block.nextOffset;
+        }
+        rle = { constantSamples: count, constantChunks: chunks, countdownRuns: countdown.runs.length };
+    }
+    return { capacityWords, results, rle, internalOnly: true, electricalVerification: false };
 }

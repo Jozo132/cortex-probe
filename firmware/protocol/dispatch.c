@@ -28,7 +28,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":false,"
     "\"swd\":false,\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
-    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true}";
+    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true}";
 
 static void put_time(uint8_t *data, uint64_t time) {
     probe_put32(data, (uint32_t)time);
@@ -216,6 +216,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_CAPTURE_CANCEL:
             case CMD_CAPTURE_PACKED_READ:
             case CMD_CAPTURE_LIMITS:
+            case CMD_CAPTURE_RLE_READ:
                 if (!state->capture_command) {
                     status = STATUS_UNSUPPORTED;
                 } else if (session->mode != PROBE_OBSERVE) {

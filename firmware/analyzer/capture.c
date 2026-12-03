@@ -117,6 +117,12 @@ static uint16_t start(probe_resources *resources, const probe_packet *request) {
     return 0;
 }
 
+static uint16_t sample_at(uint index) {
+    uint shift = capture.width ? (index * capture.width) % 32 : 0;
+    uint word = capture.width ? (index * capture.width) / 32 : index;
+    return (uint16_t)(capture.samples[word] >> shift) & capture.mask;
+}
+
 uint16_t probe_capture_command(probe_resources *resources, const probe_packet *request,
                                uint8_t *reply, uint32_t *reply_size) {
     if (request->command == CMD_CAPTURE_START) return start(resources, request);
@@ -137,16 +143,31 @@ uint16_t probe_capture_command(probe_resources *resources, const probe_packet *r
             probe_put32(reply + 4 * index, word);
         }
         *reply_size = count * 4;
+    } else if (request->command == CMD_CAPTURE_RLE_READ) {
+        if (request->size != 4) return STATUS_INVALID;
+        if (capture.state != CAP_DONE) return STATUS_CONFLICT;
+        uint offset = probe_get16(request->payload), max_runs = probe_get16(request->payload + 2);
+        if (!max_runs || max_runs > 64 || offset >= capture.total) return STATUS_INVALID;
+        uint limit = offset + 1024;
+        if (limit > capture.total) limit = capture.total;
+        uint runs = 0;
+        while (offset < limit && runs < max_runs) {
+            uint first = offset;
+            uint16_t value = sample_at(offset++);
+            while (offset < limit && sample_at(offset) == value) ++offset;
+            probe_put16(reply + 2 + 4 * runs, (uint16_t)(offset - first));
+            probe_put16(reply + 4 + 4 * runs, value);
+            ++runs;
+        }
+        probe_put16(reply, (uint16_t)offset);
+        *reply_size = 2 + 4 * runs;
     } else if (request->command == CMD_CAPTURE_READ) {
         if (request->size != 4) return STATUS_INVALID;
         uint16_t offset = probe_get16(request->payload), count = probe_get16(request->payload + 2);
         if (capture.state != CAP_DONE) return STATUS_CONFLICT;
         if (!count || count > CAP_MAX_READ || offset > capture.total || count > capture.total - offset) return STATUS_INVALID;
         for (uint16_t index = 0; index < count; ++index) {
-            uint sample = offset + index;
-            uint shift = capture.width ? (sample * capture.width) % 32 : 0;
-            uint word = capture.width ? (sample * capture.width) / 32 : sample;
-            probe_put16(reply + index * 2, (uint16_t)(capture.samples[word] >> shift) & capture.mask);
+            probe_put16(reply + index * 2, sample_at(offset + index));
         }
         *reply_size = count * 2u;
     } else if (request->size) {

@@ -29,6 +29,7 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `0603` | CAPTURE_CANCEL | empty | empty; disarms and discards results |
 | `0604` | CAPTURE_PACKED_READ | `word_offset:u16 word_count:u16` | little-endian packed `u32` words |
 | `0605` | CAPTURE_LIMITS | empty | `capacity_words:u16 current_width:u8` (zero width for legacy or idle) |
+| `0606` | CAPTURE_RLE_READ | `sample_offset:u16 max_runs:u16` | `next_offset:u16` followed by `length:u16 value:u16` pairs |
 | `0700` | LOOPBACK | enabled `u8`, 0 or 1 | empty; affects only Tunnel CDC traffic |
 | `0800` | AUTHORIZE | `mode:u8 watchdog_ms:u32` | empty; only Observe and 250-30000 ms accepted |
 | `0801` | KEEPALIVE | empty | empty; renews active Observe deadline |
@@ -52,6 +53,8 @@ Internal test `67` verifies grouped PIO/DMA allocations, conflict rollback, and 
 Capture requires Observe, accepts 10 kHz to 20 MHz, 1-4096 samples and a nonzero mask; bit zero maps to D0. Modes: `0` immediate, `1` rising edge, `2` falling edge, `3` internal constant 21, `4` internal forced FIFO stall (at least five samples), `5` internal countdown from `total - 1` to zero. Only edge modes accept a pin from 0 to 15; use zero otherwise. State values are `0` idle, `1` running, `2` done, `3` overflow, `4` timed out. The deadline is 1.5 s from software arming, not from the trigger edge. The nominal sample rate is `sys_hz * 256 / (2 * divider_256)`; `armed_us` is not a hardware trigger timestamp. Read at most 128 samples per request, only in the done state. Cancel, lease release, expiry, disconnect or STOP discards the acquisition and its data.
 
 When `packedCapture` is advertised, append `width` to select 1, 2, 4, 8 or 16 contiguous channels starting at D0. Use the full mask for that width. The limit is the smaller of 65,535 and `capacity_words * (32 / width)` samples. Mode 4 is legacy only. An edge trigger can use a D0-D15 channel outside the captured width. Packed acquisition fills the final DMA word with extra samples; `0604` zeros the unused high bits. Samples are ordered from least to most significant bits in each word. Read up to 64 words per request, or use `0602` to read unpacked samples. The packed deadline adds the nominal padded capture duration to the legacy deadline. Packed mode 5 starts its countdown at the padded sample count minus one and returns only the requested prefix.
+
+When `captureRle` is advertised, `0606` reads from a completed capture in either layout. Request 1-64 runs starting before the sample count. Each response covers at most 1,024 samples and advances `next_offset` by the sum of the run lengths. Resume at `next_offset` until it equals the capture count; a run can cross a response boundary. Use packed binary instead for signals that change frequently enough to make RLE larger.
 
 Command blocks: `00xx` system, `01xx` GPIO, `02xx` analog, `03xx` programming, `04xx` debug, `05xx` HIL, `06xx` analyzer, `07xx` Tunnel, `08xx` safety/resources, `09xx` power, `0Axx` firmware update. Unimplemented commands are rejected.
 

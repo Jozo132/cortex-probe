@@ -249,6 +249,29 @@ export class CortexProbe extends EventEmitter {
             if (reply.length !== 4 * count) throw new Error("Invalid packed capture reply");
             return reply;
         },
+        /** @param {number} offset @param {number} maxRuns */
+        readRle: async (offset, maxRuns = 64) => {
+            if (!Number.isInteger(offset) || offset < 0 || offset > 65534 ||
+                !Number.isInteger(maxRuns) || maxRuns < 1 || maxRuns > 64) throw new RangeError("Invalid RLE capture range");
+            const data = Buffer.alloc(4);
+            data.writeUInt16LE(offset);
+            data.writeUInt16LE(maxRuns, 2);
+            const reply = await this.request(0x0606, data);
+            if (reply.length < 6 || (reply.length - 2) % 4 || reply.length > 2 + 4 * maxRuns) {
+                throw new Error("Invalid RLE capture reply");
+            }
+            const nextOffset = reply.readUInt16LE();
+            const runs = [];
+            let samples = 0;
+            for (let cursor = 2; cursor < reply.length; cursor += 4) {
+                const length = reply.readUInt16LE(cursor);
+                if (!length) throw new Error("Empty RLE run");
+                samples += length;
+                runs.push({ length, value: reply.readUInt16LE(cursor + 2) });
+            }
+            if (samples > 1024 || nextOffset !== offset + samples) throw new Error("Invalid RLE continuation offset");
+            return { nextOffset, runs };
+        },
         status: async () => {
             const data = await this.request(0x0601);
             if (data.length !== 19 || data[0] > 4) throw new Error("Invalid capture status");
