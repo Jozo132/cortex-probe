@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "st.stm32f103c8t6",
+  "silicon": {
+    "manufacturer": "STMicroelectronics",
+    "device": "STM32F103C8T6",
+    "architecture": "armv7-m"
+  },
+  "debug": { "transport": "swd" },
+  "memory": [
+    { "name": "flash", "kind": "flash", "start": 134217728, "size": 65536 },
+    { "name": "sram", "kind": "ram", "start": 536870912, "size": 20480 }
+  ],
+  "source": "https://www.st.com/resource/en/datasheet/stm32f103c8.pdf",
+  "notes": ["Nominal geometry only; actual device identity and memory size have not been verified."]
+}

@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "engines": { "node": ">=20" },
-  "exports": { ".": "./src/index.js", "./replay": "./src/replay.js" },
+  "exports": { ".": "./src/index.js", "./replay": "./src/replay.js", "./targets": "./src/targets.js" },
   "bin": { "cortex-probe": "./cli/cortex-probe.js" },
   "scripts": { "test": "node --test", "bench": "node cli/bench.js", "develop": "node cli/develop.js" },
   "dependencies": { "serialport": "^13.0.0", "usb": "^2.17.0" }

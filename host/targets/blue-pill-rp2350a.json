@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "blue-pill-rp2350a-unverified",
+  "targetId": "st.stm32f103c8t6",
+  "electrical": {
+    "logicVolts": 3.3,
+    "voltageSenseAvailable": false,
+    "isolationAvailable": false,
+    "controlledPowerAvailable": false
+  },
+  "pins": { "swdio": { "probe": 16, "target": "PA13" }, "swclk": { "probe": 17, "target": "PA14" } },
+  "protectedResources": ["probe.GP23", "probe.GP24", "probe.GP25", "probe.GP29"],
+  "allowedOperations": [],
+  "notes": ["Proposed wiring only; no target or electrical verification has been performed.", "Flash programming and core halting require separate authorization."]
+}

@@ -7,6 +7,8 @@ import test from "node:test";
 import { CortexProbe, ProbeError } from "../src/index.js";
 import { ReplayBackend } from "../src/replay.js";
 import { captureVcd } from "../src/vcd.js";
+import { validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
+import { readFileSync } from "node:fs";
 import { crc32, Decoder, encode } from "../src/wire.js";
 
 /** @typedef {import('../src/wire.js').Packet} Packet */
@@ -39,6 +41,20 @@ function link() {
         }
     };
 }
+
+test("target metadata remains offline and board policies deny target operations", () => {
+    const target = JSON.parse(readFileSync(new URL("../targets/stm32f103c8t6.json", import.meta.url), "utf8"));
+    const policy = JSON.parse(readFileSync(new URL("../targets/blue-pill-rp2350a.json", import.meta.url), "utf8"));
+    assert.equal(validateTargetDescriptor(target).silicon.architecture, "armv7-m");
+    assert.equal(validateBoardPolicy(policy).targetId, target.id);
+    assert.throws(() => validateBoardPolicy({ ...policy, allowedOperations: ["read"] }), /unsafe/);
+    assert.throws(() => validateBoardPolicy({ ...policy, electrical: { ...policy.electrical, isolationAvailable: true } }), /unsafe/);
+    assert.throws(() => validateTargetDescriptor({ ...target, memory: [...target.memory, target.memory[0]] }), /memory/);
+    assert.throws(() => validateTargetDescriptor({ ...target, memory: [{ ...target.memory[0], start: 0xffffffff }] }), /memory/);
+    const copy = validateTargetDescriptor(target);
+    copy.memory[0].size = 1;
+    assert.equal(target.memory[0].size, 65536);
+});
 
 test("VCD uses configured sample timing and emits only selected channel changes", () => {
     const vcd = captureVcd([0, 4, 5, 1, 0], { clockHz: 150000000, divisor256: 1000, mask: 1 });
