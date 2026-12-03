@@ -1,6 +1,6 @@
 # Cortex-probe
 
-Cortex-probe is an open-source RP2350A instrument for embedded development and reproducible silicon characterization. The current target-free prototype implements a Master USB protocol, software Tunnel loopback, and a CMSIS-DAP v2 identification endpoint. It contains no target-driving or programming implementation.
+Cortex-probe is an open-source RP2350A instrument for embedded development and reproducible silicon characterization. The current target-free prototype implements a Master USB protocol, software Tunnel loopback, a CMSIS-DAP v2 identification endpoint, and finite passive PIO/DMA capture. It contains no target-driving or programming implementation.
 
 ## Build and install
 
@@ -26,6 +26,23 @@ picotool reboot --ser YOUR_PROBE_SERIAL
 
 Use a USB-enabled `picotool`, or install the UF2 on the matching ROM drive. The Master command releases leases, stops Tunnel loopback, and disconnects the application USB functions. It does not write flash or touch the target. Linux verifies that ROM BOOTSEL enumerates with the same serial; on other systems the CLI requires `--port` and can only report the Master acknowledgement. Keep the physical BOOTSEL procedure as a recovery path for older or nonbooting firmware.
 
+## Automated development
+
+On Linux, install the host dependencies with `npm --prefix host ci` and start with a BOOTSEL-capable Cortex-probe application and no external wiring. Close other probe sessions. Use a USB-enabled `picotool` with permission to access the matching ROM device, and a cached SDK path or `--sdk-path /path/to/pico-sdk`.
+
+```sh
+npm --prefix host run develop -- --serial YOUR_PROBE_SERIAL --picotool /path/to/picotool --seconds 30
+```
+
+The command builds, runs native and host tests, selects the serial in application and ROM modes, saves and verifies a pre-flash UF2, flashes with readback verification, and checks the running build ID. It then runs internal diagnostics, timing, capture, and concurrent USB checks. Reports and pre-flash images live under `build/validation/<buildId>/`; only a passing run replaces `build/recovery/<serial>/last-known-good.uf2`. Equal-duration runs can be compared for concurrent throughput; the report flags drops over 10% separately from functional failures. Do not run overlapping deployments from the same workspace.
+
+There is no automatic rollback. To restore a known-good image, enter ROM with the Master command above or use the board's physical BOOTSEL procedure if Master is unavailable. Verify the ROM serial before writing:
+
+```sh
+picotool load -v build/recovery/YOUR_PROBE_SERIAL/last-known-good.uf2 --ser YOUR_PROBE_SERIAL --vid 0x2e8a --pid 0x000f
+picotool reboot --ser YOUR_PROBE_SERIAL --vid 0x2e8a --pid 0x000f
+```
+
 ## Host toolkit
 
 Use Node.js 20+. On Linux, discovery matches the USB product, VID/PID, serial and interface number, not `/dev/ttyACM*` order. Use `--vid` and `--pid` for a configured alternate pair, `--serial` to select one board, or `--port` for an explicit Master path. On other platforms use explicit paths; automatic discovery is not implemented there.
@@ -36,6 +53,7 @@ node host/cli/cortex-probe.js list
 node host/cli/cortex-probe.js info
 node host/cli/cortex-probe.js capabilities
 node host/cli/cortex-probe.js tunnel loopback
+node host/cli/cortex-probe.js capture self-test
 npm --prefix host run bench -- --seconds 30
 ```
 

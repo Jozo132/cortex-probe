@@ -41,34 +41,39 @@ function tunnelEcho(transport) {
     });
 }
 
-/** @param {number} duration @param {number} payloadSize @param {() => Promise<unknown>} roundTrip */
-async function measure(duration, payloadSize, roundTrip) {
+/** @param {number} duration @param {number} payloadSize @param {() => Promise<unknown>} roundTrip @param {number} [depth] */
+async function measure(duration, payloadSize, roundTrip, depth = 1) {
     const start = performance.now();
     const deadline = start + duration;
     const latency = [];
-    do {
-        const sent = performance.now();
-        await roundTrip();
-        latency.push(performance.now() - sent);
-    } while (performance.now() < deadline);
+    const workers = await Promise.allSettled(Array.from({ length: depth }, async () => {
+        do {
+            const sent = performance.now();
+            await roundTrip();
+            latency.push(performance.now() - sent);
+        } while (performance.now() < deadline);
+    }));
+    for (const worker of workers) if (worker.status === "rejected") throw worker.reason;
     const elapsedMs = performance.now() - start;
     latency.sort((left, right) => left - right);
-    return { packets: latency.length, elapsedMs, verifiedPayloadBytes: latency.length * payloadSize,
+    return { packets: latency.length, elapsedMs, depth, payloadSize, verifiedPayloadBytes: latency.length * payloadSize,
         payloadBytesPerSecond: latency.length * payloadSize * 1000 / elapsedMs,
         roundTripMs: { min: latency[0], p50: latency[Math.floor(latency.length * 0.5)],
-            p95: latency[Math.floor(latency.length * 0.95)], max: latency.at(-1) } };
+            p95: latency[Math.floor(latency.length * 0.95)], p99: latency[Math.floor(latency.length * 0.99)], max: latency.at(-1) } };
 }
 
 async function main() {
-    const { values } = parseArgs({ options: { serial: { type: "string" }, seconds: { type: "string", default: "10" } } });
+    const { values } = parseArgs({ options: { serial: { type: "string" }, seconds: { type: "string", default: "10" },
+        vid: { type: "string", default: "1209" }, pid: { type: "string", default: "0001" } } });
     const seconds = Number(values.seconds);
     if (!Number.isFinite(seconds) || seconds < 1 || seconds > 300) throw new Error("--seconds must be 1-300");
-    const matches = (await listProbes()).filter(device => device.master && device.tunnel &&
+    const matches = (await listProbes(values)).filter(device => device.master && device.tunnel &&
         (!values.serial || values.serial.toLowerCase() === device.serial.toLowerCase()));
     if (matches.length !== 1) throw new Error("Expected one connected Cortex-probe; use --serial to select it");
     const { serial, master, tunnel } = matches[0];
     const candidates = getDeviceList().filter(({ deviceDescriptor }) =>
-        deviceDescriptor.idVendor === 0x1209 && deviceDescriptor.idProduct === 1);
+        deviceDescriptor.idVendor === Number.parseInt(values.vid, 16) &&
+        deviceDescriptor.idProduct === Number.parseInt(values.pid, 16));
     const matchesBySerial = [];
     for (const device of candidates) {
         device.open();
@@ -134,6 +139,36 @@ async function main() {
                 ]);
                 for (const result of results) if (result.status === "rejected") throw result.reason;
                 const [masterResult, tunnelResult, dapResult] = results;
+                const profiles = [];
+                const profileMs = Math.min(seconds * 1000, 1000);
+                for (const size of [8, 64, 256, 1024]) {
+                    const payload = randomBytes(size);
+                    const masterEcho = async () => assert.deepEqual(await probe.system.echo(payload), payload);
+                    await probe.safety.keepalive();
+                    profiles.push({ interface: "master", ...await measure(profileMs, size, masterEcho) });
+                    await probe.safety.keepalive();
+                    profiles.push({ interface: "master", ...await measure(profileMs, size, masterEcho, 8) });
+                    await probe.safety.keepalive();
+                    profiles.push({ interface: "tunnel", ...await measure(profileMs, size, () => echoTunnel(payload)) });
+                    await probe.safety.keepalive();
+                }
+                const captureControl = [];
+                const capabilities = await probe.system.capabilities();
+                if (capabilities.capture) {
+                    await probe.capture.start({ hz: 1000000, count: 4096, mode: 3 });
+                    for (let attempt = 0; attempt < 100; ++attempt) {
+                        if ((await probe.capture.status()).state === "done") break;
+                        await delay(5);
+                    }
+                    for (let base = 0; base < 4096; base += 1024) {
+                        const reads = Array.from({ length: 8 }, (_, index) => probe.capture.read(base + index * 128, 128));
+                        const start = performance.now();
+                        await probe.system.diagnostics();
+                        captureControl.push(performance.now() - start);
+                        for (const block of await Promise.all(reads)) assert.ok(block.every(sample => sample === 21));
+                    }
+                    await probe.capture.cancel();
+                }
                 assert.equal((await probe.system.diagnostics()).badFrames, before.badFrames);
                 await probe.safety.observe(250);
                 await delay(350);
@@ -157,6 +192,7 @@ async function main() {
                 assert.equal((await probe.system.diagnostics()).loopback, false);
                 assert.equal((await probe.gpio.status(0)).observers, 0);
                 console.log(JSON.stringify({ serial, seconds, concurrent: { master: masterResult, tunnel: tunnelResult, dap: dapResult },
+                    independentProfiles: profiles, diagnosticRttDuringQueuedCaptureReadsMs: captureControl,
                     watchdog: "passed", commandStop: "passed", masterCloseReopen: "passed", electricalVerification: false,
                     pins }, null, 2));
             } finally { dap.close(); }

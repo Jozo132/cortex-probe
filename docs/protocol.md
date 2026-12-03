@@ -8,7 +8,7 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 
 | ID | Name | Request | Successful reply |
 | --- | --- | --- | --- |
-| `0001` | INFO | empty | UTF-8 JSON identity |
+| `0001` | INFO | empty | UTF-8 JSON identity, including `buildId` for deployment verification |
 | `0002` | CAPABILITIES | empty | UTF-8 JSON capabilities and control configuration |
 | `0003` | SELF_TEST | empty | empty; starts an asynchronous onboard LED pattern if enabled |
 | `0004` | DIAGNOSTICS | empty | `bad_frames:u32 requests:u32 stops:u32 expiries:u32 mode:u8 loopback:u8 stopped:u8` |
@@ -22,6 +22,10 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `0500` | TIMING_START | 1-16 increasing `offset_us:u32` values in 0-1000000 | empty; schedules internal ticks with a 1000 us lead |
 | `0501` | TIMING_READ | empty | `total:u8 completed:u8` followed by `completed` pairs of `scheduled_us:u64 serviced_us:u64` |
 | `0502` | TIMING_CANCEL | empty | empty; discards the internal schedule and results |
+| `0600` | CAPTURE_START | `hz:u32 total:u16 mask:u16 mode:u8 pin:u8` | empty; arms one finite acquisition |
+| `0601` | CAPTURE_STATUS | empty | `state:u8 total:u16 sys_hz:u32 divider_256:u32 armed_us:u64` |
+| `0602` | CAPTURE_READ | `offset:u16 count:u16` | `count` masked `u16` samples |
+| `0603` | CAPTURE_CANCEL | empty | empty; disarms and discards results |
 | `0700` | LOOPBACK | enabled `u8`, 0 or 1 | empty; affects only Tunnel CDC traffic |
 | `0800` | AUTHORIZE | `mode:u8 watchdog_ms:u32` | empty; only Observe and 250-30000 ms accepted |
 | `0801` | KEEPALIVE | empty | empty; renews active Observe deadline |
@@ -36,7 +40,9 @@ Timing commands require Observe. Timing results measure foreground polling laten
 
 GPIO status flags in bit order: sampled level, output enable to pad, pull-up, pull-down, input enabled, pad isolation, and pad output disable. GP29 is inaccessible. Register readback is not a measurement of pad impedance or external voltage.
 
-Internal test result codes are `0` pass, `1` fail, `2` resource busy and `3` timeout. Test IDs in order: `0` GPIO register state, `1` SRAM scratch integrity, `2` PIO execution and RX FIFO, `3` DMA chaining and raw DMA flags, `4` hardware alarm IRQ, `5` PWM registers and counting, `6` UART internal loopback, `7` SPI internal loopback, `8` I2C controller configuration. Details vary: count or first failing pin, scratch size or bad index, PIO word, transferred bytes, alarm IRQ lateness in us, final PWM counter, or configured serial clock in Hz, respectively. No test changes GPIO muxes to a peripheral function. Raw DMA flag testing is not a DMA IRQ handler test; the I2C check does not generate bus traffic.
+Internal test result codes are `0` pass, `1` fail, `2` resource busy, `3` timeout, and `4` protected (SDK-owned alarm skipped, only IDs `59`-`66`). IDs `0`-`8` are GPIO register state, SRAM scratch integrity, PIO execution and RX FIFO, DMA chaining and raw flags, default timer alarm IRQ, PWM counting, UART0 loopback, SPI0 loopback, and I2C0 configuration. IDs `9`-`20` test individual PIO state machines, `21`-`36` individual DMA channels and IRQ delivery, `37`-`38` repeat the default timer check, `39`-`41` test full PIO instruction memory, `42` tests the core-to-core handshake, `43`-`54` test individual PWM slices, `55`-`57` test UART1/SPI1/I2C1, and `58` tests allocator exhaustion and recovery. IDs `59`-`66` address timers 0 and 1, alarms 0 through 3 in each. Alarm and multicore timing details are in microseconds. No test changes GPIO muxes to a peripheral function; I2C configuration checks generate no bus traffic.
+
+Capture requires Observe, accepts 10 kHz to 20 MHz, 1-4096 samples and a nonzero mask; bit zero maps to D0. Modes: `0` immediate, `1` rising edge, `2` falling edge, `3` internal constant 21, `4` internal forced FIFO stall (at least five samples), `5` internal countdown from `total - 1` to zero. Only edge modes accept a pin from 0 to 15; use zero otherwise. State values are `0` idle, `1` running, `2` done, `3` overflow, `4` timed out. The deadline is 1.5 s from software arming, not from the trigger edge. The nominal sample rate is `sys_hz * 256 / (2 * divider_256)`; `armed_us` is not a hardware trigger timestamp. Read at most 128 samples per request, only in the done state. Cancel, lease release, expiry, disconnect or STOP discards the acquisition and its data.
 
 Command blocks: `00xx` system, `01xx` GPIO, `02xx` analog, `03xx` programming, `04xx` debug, `05xx` HIL, `06xx` analyzer, `07xx` Tunnel, `08xx` safety/resources, `09xx` power, `0Axx` firmware update. Unimplemented commands are rejected.
 

@@ -16,6 +16,10 @@ pico_sdk_init()
 
 set(PROBE_USB_VID 0x1209 CACHE STRING "USB VID (default: pid.codes development test pair)")
 set(PROBE_USB_PID 0x0001 CACHE STRING "USB PID (default: pid.codes development test pair)")
+set(PROBE_BUILD_ID local CACHE STRING "Build identity returned by Master INFO")
+if(NOT PROBE_BUILD_ID MATCHES "^[a-zA-Z0-9._-]+$" OR PROBE_BUILD_ID MATCHES "^.{65}")
+    message(FATAL_ERROR "Invalid PROBE_BUILD_ID")
+endif()
 foreach(control BUTTON LED1 LED2)
     set(PROBE_${control}_ACTIVE -1 CACHE STRING "${control} active level: -1 disabled, 0 low, 1 high")
     if(NOT PROBE_${control}_ACTIVE MATCHES "^(-1|0|1)$")
@@ -26,13 +30,14 @@ endforeach()
 add_executable(cortex_probe firmware/main.c firmware/board/onboard.c
                firmware/usb/descriptors.c firmware/usb/dap.c firmware/protocol/wire.c
                firmware/protocol/dispatch.c firmware/resource/manager.c firmware/safety/session.c
-               firmware/scheduler/timing.c firmware/diagnostics/internal.c)
+               firmware/scheduler/timing.c firmware/diagnostics/internal.c firmware/analyzer/capture.c
+               firmware/resource/pio_dma.c)
 target_include_directories(cortex_probe PRIVATE firmware firmware/usb)
 target_compile_definitions(cortex_probe PRIVATE PROBE_USB_VID=${PROBE_USB_VID}
-    PROBE_USB_PID=${PROBE_USB_PID} PROBE_BLACKPILL=1 PROBE_BUTTON_ACTIVE=${PROBE_BUTTON_ACTIVE}
+    PROBE_USB_PID=${PROBE_USB_PID} PROBE_BUILD_ID="${PROBE_BUILD_ID}" PROBE_BLACKPILL=1 PROBE_BUTTON_ACTIVE=${PROBE_BUTTON_ACTIVE}
     PROBE_LED1_ACTIVE=${PROBE_LED1_ACTIVE} PROBE_LED2_ACTIVE=${PROBE_LED2_ACTIVE})
 target_link_libraries(cortex_probe PRIVATE pico_stdlib pico_bootrom pico_unique_id tinyusb_device
-    hardware_dma hardware_pio hardware_pwm hardware_spi hardware_i2c)
+    pico_multicore hardware_dma hardware_pio hardware_pwm hardware_spi hardware_i2c)
 target_compile_options(cortex_probe PRIVATE -Wall -Wextra)
 pico_enable_stdio_usb(cortex_probe 0)
 pico_enable_stdio_uart(cortex_probe 0)

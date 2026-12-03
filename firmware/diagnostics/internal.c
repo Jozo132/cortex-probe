@@ -5,15 +5,18 @@
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/i2c.h"
+#include "hardware/irq.h"
 #include "hardware/pio.h"
 #include "hardware/pwm.h"
 #include "hardware/spi.h"
 #include "hardware/uart.h"
+#include "pico/multicore.h"
 #include "pico/time.h"
 
+#include <stdatomic.h>
 #include <string.h>
 
-enum { INTERNAL_PASS, INTERNAL_FAIL, INTERNAL_BUSY, INTERNAL_TIMEOUT, INTERNAL_OWNER = 32 };
+enum { INTERNAL_PASS, INTERNAL_FAIL, INTERNAL_BUSY, INTERNAL_TIMEOUT, INTERNAL_PROTECTED, INTERNAL_OWNER = 32 };
 
 static uint8_t check_gpio(uint32_t *first_invalid) {
     for (unsigned pin = 0; pin <= 28; ++pin) {
@@ -32,12 +35,13 @@ static uint8_t check_gpio(uint32_t *first_invalid) {
 }
 
 static uint8_t check_sram(uint32_t *detail) {
-    static volatile uint32_t scratch[256];
+    enum { WORDS = 4096 };
+    static volatile uint32_t scratch[WORDS];
     for (uint32_t pattern = 0; pattern < 2; ++pattern) {
-        for (size_t index = 0; index < 256; ++index) {
+        for (size_t index = 0; index < WORDS; ++index) {
             scratch[index] = (uint32_t)index ^ (pattern ? UINT32_MAX : 0);
         }
-        for (size_t index = 0; index < 256; ++index) {
+        for (size_t index = 0; index < WORDS; ++index) {
             if (scratch[index] != ((uint32_t)index ^ (pattern ? UINT32_MAX : 0))) {
                 *detail = (uint32_t)index;
                 return INTERNAL_FAIL;
@@ -48,42 +52,52 @@ static uint8_t check_sram(uint32_t *detail) {
     return INTERNAL_PASS;
 }
 
-static uint8_t check_pio(probe_resources *resources, uint32_t *detail) {
-    const uint16_t code[] = {pio_encode_set(pio_x, 21), pio_encode_mov(pio_isr, pio_x),
-        pio_encode_push(false, true)};
-    const pio_program_t program = {.instructions = code, .length = 3, .origin = -1};
-    int sm = pio_claim_unused_sm(pio0, false);
-    if (sm < 0) {
+static uint8_t check_pio(probe_resources *resources, uint8_t instance, bool full, uint32_t *detail) {
+    PIO const blocks[] = {pio0, pio1, pio2};
+    uint block = instance / 4;
+    uint sm = instance % 4;
+    PIO pio = blocks[block];
+    uint16_t code[32];
+    uint length = full ? 32 : 3;
+    code[0] = pio_encode_set(pio_x, full ? 1 : 21);
+    code[1] = pio_encode_mov(pio_isr, full ? pio_null : pio_x);
+    for (uint word = 2; word + 1 < length; ++word) code[word] = pio_encode_in(pio_x, 1);
+    code[length - 1] = pio_encode_push(false, true);
+    const pio_program_t program = {.instructions = code, .length = (uint8_t)length, .origin = -1};
+    if (pio_sm_is_claimed(pio, sm)) {
         return INTERNAL_BUSY;
     }
-    int offset = pio_add_program(pio0, &program);
+    pio_sm_claim(pio, sm);
+    int offset = pio_add_program(pio, &program);
     uint8_t result = INTERNAL_BUSY;
     if (offset >= 0) {
-        const probe_claim claims[] = {{RES_PIO_SM, (uint8_t)sm, true},
-            {RES_PIO_WORD, (uint8_t)offset, true}, {RES_PIO_WORD, (uint8_t)(offset + 1), true},
-            {RES_PIO_WORD, (uint8_t)(offset + 2), true}};
-        if (probe_claim_resources(resources, INTERNAL_OWNER, claims, 4)) {
+        probe_claim claims[33] = {{RES_PIO_SM, instance, true}};
+        for (uint word = 0; word < length; ++word) {
+            claims[1 + word] = (probe_claim){RES_PIO_WORD, (uint8_t)(32 * block + offset + word), true};
+        }
+        if (probe_claim_resources(resources, INTERNAL_OWNER, claims, length + 1)) {
             pio_sm_config config = pio_get_default_sm_config();
-            sm_config_set_wrap(&config, (uint)offset, (uint)(offset + 2));
-            pio_sm_init(pio0, (uint)sm, (uint)offset, &config);
-            pio_sm_set_enabled(pio0, (uint)sm, true);
+            sm_config_set_wrap(&config, (uint)offset, (uint)offset + length - 1);
+            sm_config_set_in_shift(&config, false, false, 32);
+            pio_sm_init(pio, sm, (uint)offset, &config);
+            pio_sm_set_enabled(pio, sm, true);
             uint64_t deadline = time_us_64() + 1000;
-            while (pio_sm_is_rx_fifo_empty(pio0, (uint)sm) && time_us_64() < deadline) {
+            while (pio_sm_is_rx_fifo_empty(pio, sm) && time_us_64() < deadline) {
                 tight_loop_contents();
             }
-            if (pio_sm_is_rx_fifo_empty(pio0, (uint)sm)) {
+            if (pio_sm_is_rx_fifo_empty(pio, sm)) {
                 result = INTERNAL_TIMEOUT;
             } else {
-                *detail = pio_sm_get(pio0, (uint)sm);
-                result = *detail == 21 ? INTERNAL_PASS : INTERNAL_FAIL;
+                *detail = pio_sm_get(pio, sm);
+                result = *detail == (full ? UINT32_C(0x1fffffff) : 21) ? INTERNAL_PASS : INTERNAL_FAIL;
             }
-            pio_sm_set_enabled(pio0, (uint)sm, false);
-            pio_sm_clear_fifos(pio0, (uint)sm);
+            pio_sm_set_enabled(pio, sm, false);
+            pio_sm_clear_fifos(pio, sm);
             probe_release_resources(resources, INTERNAL_OWNER);
         }
-        pio_remove_program(pio0, &program, (uint)offset);
+        pio_remove_program(pio, &program, (uint)offset);
     }
-    pio_sm_unclaim(pio0, (uint)sm);
+    pio_sm_unclaim(pio, sm);
     return result;
 }
 
@@ -124,31 +138,86 @@ static uint8_t check_dma(probe_resources *resources, uint32_t *detail) {
     return result;
 }
 
+static volatile uint32_t dma_test_mask;
+static volatile bool dma_irq_delivered;
+static uint64_t dma_irq_time;
+
+static void dma_test_irq(void) {
+    if (dma_hw->ints1 & dma_test_mask) {
+        dma_hw->ints1 = dma_test_mask;
+        dma_irq_time = time_us_64();
+        dma_irq_delivered = true;
+    }
+}
+
+static uint8_t check_dma_channel(probe_resources *resources, uint8_t channel, uint32_t *detail) {
+    const probe_claim claims[] = {{RES_DMA, channel, true}, {RES_IRQ, DMA_IRQ_1, true}};
+    if (dma_channel_is_claimed(channel) || irq_get_exclusive_handler(DMA_IRQ_1) ||
+        irq_has_shared_handler(DMA_IRQ_1) || irq_is_enabled(DMA_IRQ_1) || dma_hw->inte1 ||
+        !probe_claim_resources(resources, INTERNAL_OWNER, claims, 2)) return INTERNAL_BUSY;
+
+    static const uint32_t source[4] = {UINT32_C(0xa6c71b23), 0, UINT32_MAX, UINT32_C(0x5a55a55a)};
+    static uint32_t destination[4];
+    memset(destination, 0, sizeof(destination));
+    dma_channel_claim(channel);
+    dma_test_mask = UINT32_C(1) << channel;
+    dma_irq_delivered = false;
+    dma_hw->ints1 = dma_test_mask;
+    irq_set_exclusive_handler(DMA_IRQ_1, dma_test_irq);
+    dma_channel_set_irq1_enabled(channel, true);
+    irq_set_enabled(DMA_IRQ_1, true);
+
+    dma_channel_config config = dma_channel_get_default_config(channel);
+    channel_config_set_write_increment(&config, true);
+    const uint64_t start = time_us_64();
+    dma_channel_configure(channel, &config, destination, source, 4, true);
+    while (!dma_irq_delivered && time_us_64() - start < 1000) tight_loop_contents();
+
+    irq_set_enabled(DMA_IRQ_1, false);
+    dma_channel_set_irq1_enabled(channel, false);
+    dma_channel_cleanup(channel);
+    dma_hw->intr = dma_test_mask;
+    irq_clear(DMA_IRQ_1);
+    irq_remove_handler(DMA_IRQ_1, dma_test_irq);
+    dma_channel_unclaim(channel);
+    probe_release_resources(resources, INTERNAL_OWNER);
+    if (!dma_irq_delivered) return INTERNAL_TIMEOUT;
+    *detail = (uint32_t)(dma_irq_time - start);
+    return memcmp(source, destination, sizeof(source)) ? INTERNAL_FAIL : INTERNAL_PASS;
+}
+
 static volatile bool alarm_fired;
 static uint64_t alarm_time;
+static timer_hw_t *alarm_timer;
 
 static void alarm_callback(uint alarm) {
     (void)alarm;
-    alarm_time = time_us_64();
+    alarm_time = timer_time_us_64(alarm_timer);
     alarm_fired = true;
 }
 
-static uint8_t check_alarm(probe_resources *resources, uint32_t *detail) {
-    int alarm = hardware_alarm_claim_unused(false);
+static uint8_t check_alarm(probe_resources *resources, int instance, uint32_t *detail) {
+    timer_hw_t *timer = instance < 0 ? PICO_DEFAULT_TIMER_INSTANCE() : TIMER_INSTANCE(instance / 4);
+    int alarm = instance < 0 ? timer_hardware_alarm_claim_unused(timer, false) : instance % 4;
     if (alarm < 0) return INTERNAL_BUSY;
-    const probe_claim claim = {RES_TIMER, (uint8_t)alarm, true};
+    if (instance >= 0) {
+        if (timer_hardware_alarm_is_claimed(timer, (uint)alarm)) return INTERNAL_PROTECTED;
+        timer_hardware_alarm_claim(timer, (uint)alarm);
+    }
+    const probe_claim claim = {RES_TIMER, (uint8_t)(TIMER_NUM(timer) * 4 + alarm), true};
     if (!probe_claim_resources(resources, INTERNAL_OWNER, &claim, 1)) {
-        hardware_alarm_unclaim((uint)alarm);
+        timer_hardware_alarm_unclaim(timer, (uint)alarm);
         return INTERNAL_BUSY;
     }
     alarm_fired = false;
-    hardware_alarm_set_callback((uint)alarm, alarm_callback);
-    uint64_t expected = time_us_64() + 500;
-    bool missed = hardware_alarm_set_target((uint)alarm, from_us_since_boot(expected));
-    while (!missed && !alarm_fired && time_us_64() < expected + 1000) tight_loop_contents();
-    hardware_alarm_cancel((uint)alarm);
-    hardware_alarm_set_callback((uint)alarm, NULL);
-    hardware_alarm_unclaim((uint)alarm);
+    alarm_timer = timer;
+    timer_hardware_alarm_set_callback(timer, (uint)alarm, alarm_callback);
+    uint64_t expected = timer_time_us_64(timer) + 500;
+    bool missed = timer_hardware_alarm_set_target(timer, (uint)alarm, from_us_since_boot(expected));
+    while (!missed && !alarm_fired && timer_time_us_64(timer) < expected + 1000) tight_loop_contents();
+    timer_hardware_alarm_cancel(timer, (uint)alarm);
+    timer_hardware_alarm_set_callback(timer, (uint)alarm, NULL);
+    timer_hardware_alarm_unclaim(timer, (uint)alarm);
     probe_release_resources(resources, INTERNAL_OWNER);
     if (!alarm_fired) return INTERNAL_TIMEOUT;
     if (alarm_time < expected) return INTERNAL_FAIL;
@@ -156,56 +225,125 @@ static uint8_t check_alarm(probe_resources *resources, uint32_t *detail) {
     return INTERNAL_PASS;
 }
 
-static uint8_t check_peripheral(probe_resources *resources, uint8_t test, uint32_t *detail) {
+static uint8_t check_peripheral(probe_resources *resources, uint8_t test, uint8_t instance, uint32_t *detail) {
     probe_resource_kind kind = test == 5 ? RES_PWM : test == 6 ? RES_UART : test == 7 ? RES_SPI : RES_I2C;
-    const probe_claim claim = {kind, 0, true};
+    const probe_claim claim = {kind, instance, true};
     if (!probe_claim_resources(resources, INTERNAL_OWNER, &claim, 1)) return INTERNAL_BUSY;
     bool passed = false;
     if (test == 5) {
         pwm_config config = pwm_get_default_config();
         pwm_config_set_wrap(&config, 511);
-        pwm_init(0, &config, true);
-        pwm_set_chan_level(0, PWM_CHAN_A, 127);
-        uint16_t initial = pwm_get_counter(0);
+        pwm_config_set_clkdiv(&config, 16.0f);
+        pwm_init(instance, &config, true);
+        pwm_set_chan_level(instance, PWM_CHAN_A, 127);
+        uint16_t initial = pwm_get_counter(instance);
         busy_wait_us_32(2);
-        uint16_t final = pwm_get_counter(0);
-        passed = initial != final && pwm_hw->slice[0].top == 511 && (pwm_hw->slice[0].cc & 0xffffu) == 127;
+        uint16_t final = pwm_get_counter(instance);
+        passed = initial != final && pwm_hw->slice[instance].top == 511 && (pwm_hw->slice[instance].cc & 0xffffu) == 127;
         *detail = final;
-        pwm_init(0, &(pwm_config){.div = 16, .top = UINT16_MAX}, false);
+        pwm_config reset = pwm_get_default_config();
+        pwm_init(instance, &reset, false);
     } else if (test == 6) {
-        *detail = uart_init(uart0, 115200);
-        uart_get_hw(uart0)->cr |= UART_UARTCR_LBE_BITS;
-        uart_putc_raw(uart0, 0x5a);
+        uart_inst_t *uart = instance ? uart1 : uart0;
+        *detail = uart_init(uart, 115200);
+        uart_get_hw(uart)->cr |= UART_UARTCR_LBE_BITS;
+        uart_putc_raw(uart, 0x5a);
         uint64_t deadline = time_us_64() + 1000;
-        while (!uart_is_readable(uart0) && time_us_64() < deadline) tight_loop_contents();
-        passed = uart_is_readable(uart0) && (uint8_t)uart_getc(uart0) == 0x5a;
-        uart_deinit(uart0);
+        while (!uart_is_readable(uart) && time_us_64() < deadline) tight_loop_contents();
+        passed = uart_is_readable(uart) && (uint8_t)uart_getc(uart) == 0x5a;
+        uart_deinit(uart);
     } else if (test == 7) {
-        *detail = spi_init(spi0, 1000000);
-        spi_get_hw(spi0)->cr1 |= SPI_SSPCR1_LBM_BITS;
-        spi_get_hw(spi0)->dr = 0x6b;
+        spi_inst_t *spi = instance ? spi1 : spi0;
+        *detail = spi_init(spi, 1000000);
+        spi_get_hw(spi)->cr1 |= SPI_SSPCR1_LBM_BITS;
+        spi_get_hw(spi)->dr = 0x6b;
         uint64_t deadline = time_us_64() + 1000;
-        while (!spi_is_readable(spi0) && time_us_64() < deadline) tight_loop_contents();
-        passed = spi_is_readable(spi0) && (uint8_t)spi_get_hw(spi0)->dr == 0x6b;
-        spi_deinit(spi0);
+        while (!spi_is_readable(spi) && time_us_64() < deadline) tight_loop_contents();
+        passed = spi_is_readable(spi) && (uint8_t)spi_get_hw(spi)->dr == 0x6b;
+        spi_deinit(spi);
     } else {
-        *detail = i2c_init(i2c0, 100000);
-        i2c_hw_t *hw = i2c_get_hw(i2c0);
+        i2c_inst_t *i2c = instance ? i2c1 : i2c0;
+        *detail = i2c_init(i2c, 100000);
+        i2c_hw_t *hw = i2c_get_hw(i2c);
         passed = *detail && (hw->enable & 1u) && hw->fs_scl_hcnt && hw->fs_scl_lcnt;
-        i2c_deinit(i2c0);
+        i2c_deinit(i2c);
     }
     probe_release_resources(resources, INTERNAL_OWNER);
     return passed ? INTERNAL_PASS : INTERNAL_FAIL;
 }
 
+static atomic_uint core_request, core_reply;
+
+static unsigned core_result(unsigned token, unsigned core) {
+    return (token ^ UINT32_C(0xc0235000)) + core;
+}
+
+static void core_worker(void) {
+    unsigned previous = 0;
+    for (;;) {
+        unsigned token = atomic_load_explicit(&core_request, memory_order_acquire);
+        if (token != previous) {
+            previous = token;
+            atomic_store_explicit(&core_reply, core_result(token, get_core_num()), memory_order_release);
+            __sev();
+        }
+        __wfe();
+    }
+}
+
+void probe_internal_init(void) {
+    multicore_launch_core1(core_worker);
+}
+
+static uint8_t check_cores(uint32_t *detail) {
+    if (get_core_num() != 0) return INTERNAL_FAIL;
+    *detail = 0;
+    for (unsigned sample = 0; sample < 16; ++sample) {
+        unsigned token = atomic_load_explicit(&core_request, memory_order_relaxed) + 1u;
+        uint64_t start = time_us_64();
+        atomic_store_explicit(&core_request, token, memory_order_release);
+        __sev();
+        while (atomic_load_explicit(&core_reply, memory_order_acquire) != core_result(token, 1)) {
+            if (time_us_64() - start >= 100) return INTERNAL_TIMEOUT;
+        }
+        uint32_t elapsed = (uint32_t)(time_us_64() - start);
+        if (elapsed > *detail) *detail = elapsed;
+    }
+    return INTERNAL_PASS;
+}
+
+static uint8_t check_exhaustion(uint32_t *detail) {
+    static probe_resources scratch;
+    const probe_claim invalid = {RES_DMA, 16, true};
+    probe_claim claims[16];
+    for (size_t index = 0; index < 16; ++index) claims[index] = (probe_claim){RES_DMA, (uint8_t)index, true};
+    memset(&scratch, 0, sizeof(scratch));
+    if (!probe_claim_resources(&scratch, 1, claims, 16) || probe_claim_resources(&scratch, 2, claims, 16) ||
+        probe_claim_resources(&scratch, 2, &invalid, 1)) return INTERNAL_FAIL;
+    probe_release_resources(&scratch, 1);
+    if (!probe_claim_resources(&scratch, 2, claims, 16)) return INTERNAL_FAIL;
+    *detail = 16;
+    return INTERNAL_PASS;
+}
+
 uint8_t probe_internal_test(probe_resources *resources, uint8_t test, uint32_t *detail) {
+    if (test >= 59) return check_alarm(resources, test - 59, detail);
+    if (test == 58) return check_exhaustion(detail);
+    if (test >= 55) return check_peripheral(resources, (uint8_t)(test - 49), 1, detail);
+    if (test >= 43) return check_peripheral(resources, 5, (uint8_t)(test - 43), detail);
+    if (test == 42) return check_cores(detail);
+    if (test >= 39) return check_pio(resources, (uint8_t)(4 * (test - 39)), true, detail);
+    if (test == 38) return check_alarm(resources, -1, detail);
+    if (test == 37) return check_alarm(resources, -1, detail);
+    if (test >= 21) return check_dma_channel(resources, (uint8_t)(test - 21), detail);
+    if (test >= 9) return check_pio(resources, (uint8_t)(test - 9), false, detail);
     switch (test) {
         case 0: return check_gpio(detail);
         case 1: return check_sram(detail);
-        case 2: return check_pio(resources, detail);
+        case 2: return check_pio(resources, 0, false, detail);
         case 3: return check_dma(resources, detail);
-        case 4: return check_alarm(resources, detail);
-        default: return check_peripheral(resources, test, detail);
+        case 4: return check_alarm(resources, -1, detail);
+        default: return check_peripheral(resources, test, 0, detail);
     }
 }
 

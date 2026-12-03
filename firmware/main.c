@@ -4,16 +4,20 @@
 #include "tusb.h"
 
 #include "board/onboard.h"
+#include "analyzer/capture.h"
 #include "diagnostics/internal.h"
 #include "protocol/dispatch.h"
 #include "usb/dap.h"
 
 enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3 };
 static probe_state state = {.gpio_status = board_gpio_status,
-    .internal_test = probe_internal_test, .platform_report = probe_platform_report};
+    .internal_test = probe_internal_test, .platform_report = probe_platform_report,
+    .capture_command = probe_capture_command, .capture_cancel = probe_capture_cancel};
 static probe_rx rx;
 static uint8_t tx[PROBE_MAX_FRAME];
 static size_t tx_size, tx_offset;
+static uint8_t ingress[256];
+static size_t ingress_size, ingress_offset;
 static uint8_t pending_events;
 static uint64_t event_times[EVENT_EXPIRY];
 static bool master_was_connected;
@@ -40,6 +44,7 @@ static void master_closed(void) {
     rx.used = 0;
     rx.discard = false;
     tx_offset = tx_size = 0;
+    ingress_offset = ingress_size = 0;
     pending_events = 0;
     if (!bootsel_ack_sent) {
         bootsel_deadline = 0;
@@ -71,13 +76,13 @@ void tud_cdc_tx_complete_cb(uint8_t interface) {
 static void master_service(uint64_t now) {
     const unsigned urgent = (1u << (EVENT_STOP - 1)) | (1u << (EVENT_EXPIRY - 1));
     if (!bootsel_deadline && tx_offset == tx_size && !(pending_events & urgent)) {
-        for (unsigned budget = 0; budget < 64; ++budget) {
-            int raw = tud_cdc_n_read_char(MASTER);
-            if (raw < 0) {
-                break;
-            }
+        if (ingress_offset == ingress_size) {
+            ingress_size = tud_cdc_n_read(MASTER, ingress, sizeof(ingress));
+            ingress_offset = 0;
+        }
+        while (ingress_offset < ingress_size) {
             probe_packet request;
-            probe_rx_result received = probe_receive(&rx, (uint8_t)raw, &request);
+            probe_rx_result received = probe_receive(&rx, ingress[ingress_offset++], &request);
             if (received == PROBE_RX_INVALID) {
                 ++state.bad_frames;
             } else if (received == PROBE_RX_PACKET) {
@@ -162,6 +167,7 @@ static void dap_service(void) {
 
 int main(void) {
     board_init();
+    probe_internal_init();
     pico_get_unique_board_id_string(serial, sizeof(serial));
     if (!tusb_init()) {
         for (;;) {
@@ -184,6 +190,7 @@ int main(void) {
         master_was_connected = connected;
         if (probe_expire(&state.session, now)) {
             ++state.expiries;
+            probe_capture_cancel(&state.session.resources);
             probe_timing_cancel(&state.timing);
             board_release_external();
             discard_tunnel();
@@ -207,6 +214,7 @@ int main(void) {
             }
         }
         probe_timing_service(&state.timing, time_us_64());
+        probe_capture_service(&state.session.resources);
         if (connected) {
             master_service(time_us_64());
         }

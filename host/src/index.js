@@ -147,12 +147,20 @@ export class CortexProbe extends EventEmitter {
         },
         selfTest: async () => {
             const tests = ["GPIO register state", "SRAM patterns", "PIO execution", "DMA chain and raw IRQ flags",
-                "Hardware alarm IRQ", "PWM controller", "UART internal loopback", "SPI internal loopback", "I2C configuration"];
+                "Hardware alarm IRQ", "PWM controller", "UART internal loopback", "SPI internal loopback", "I2C configuration",
+                ...Array.from({ length: 12 }, (_, instance) => `PIO${Math.floor(instance / 4)} SM${instance % 4}`),
+                ...Array.from({ length: 16 }, (_, instance) => `DMA${instance} transfer and IRQ latency (us)`),
+                "Hardware alarm IRQ retry 1", "Hardware alarm IRQ retry 2",
+                ...Array.from({ length: 3 }, (_, instance) => `PIO${instance} all instruction words`),
+                "Core 0/1 synchronization max RTT (us)",
+                ...Array.from({ length: 12 }, (_, instance) => `PWM slice ${instance}`),
+                "UART1 internal loopback", "SPI1 internal loopback", "I2C1 configuration", "Resource exhaustion and recovery",
+                ...Array.from({ length: 8 }, (_, instance) => `Timer ${Math.floor(instance / 4)} alarm ${instance % 4} IRQ lateness (us)` )];
             const results = [];
             for (const [id, name] of tests.entries()) {
                 const data = await this.request(7, Buffer.of(id));
-                if (data.length !== 5 || data[0] > 3) throw new Error(`Invalid internal result: ${name}`);
-                results.push({ name, status: ["pass", "fail", "busy", "timeout"][data[0]], detail: data.readUInt32LE(1) });
+                if (data.length !== 5 || data[0] > (id >= 59 ? 4 : 3)) throw new Error(`Invalid internal result: ${name}`);
+                results.push({ name, status: ["pass", "fail", "busy", "timeout", "protected"][data[0]], detail: data.readUInt32LE(1) });
             }
             return { electricalVerification: false, results };
         }
@@ -198,6 +206,44 @@ export class CortexProbe extends EventEmitter {
             if (protocol !== "software-loopback" || typeof enabled !== "boolean") throw new Error("Only software loopback is supported");
             await this.request(0x0700, Buffer.from([Number(enabled)]));
         }
+    };
+
+    capture = {
+        /** @param {{hz: number, count: number, mask?: number, mode?: number, pin?: number}} config */
+        start: async ({ hz, count, mask = 65535, mode = 0, pin = 0 }) => {
+            if (![hz, count, mask, mode, pin].every(Number.isInteger) || hz < 10000 || hz > 20000000 ||
+                count < 1 || count > 4096 || mask < 1 || mask > 65535 || mode < 0 || mode > 5 ||
+                (mode === 4 && count < 5) || ((mode === 1 || mode === 2) ? pin < 0 || pin > 15 : pin !== 0)) {
+                throw new RangeError("Invalid passive capture configuration");
+            }
+            const data = Buffer.alloc(10);
+            data.writeUInt32LE(hz);
+            data.writeUInt16LE(count, 4);
+            data.writeUInt16LE(mask, 6);
+            data[8] = mode;
+            data[9] = pin;
+            await this.request(0x0600, data);
+        },
+        status: async () => {
+            const data = await this.request(0x0601);
+            if (data.length !== 19 || data[0] > 4) throw new Error("Invalid capture status");
+            const clockHz = data.readUInt32LE(3), divisor256 = data.readUInt32LE(7);
+            return { state: ["idle", "running", "done", "overflow", "timeout"][data[0]],
+                count: data.readUInt16LE(1), clockHz, divisor256, sampleHz: divisor256 ? 128 * clockHz / divisor256 : 0,
+                armedUs: data.readBigUInt64LE(11) };
+        },
+        /** @param {number} offset @param {number} count */
+        read: async (offset, count) => {
+            if (!Number.isInteger(offset) || offset < 0 || offset > 4095 ||
+                !Number.isInteger(count) || count < 1 || count > 128) throw new RangeError("Invalid capture range");
+            const data = Buffer.alloc(4);
+            data.writeUInt16LE(offset);
+            data.writeUInt16LE(count, 2);
+            const result = await this.request(0x0602, data);
+            if (result.length !== count * 2) throw new Error("Invalid capture data length");
+            return Array.from({ length: count }, (_, index) => result.readUInt16LE(index * 2));
+        },
+        cancel: async () => { await this.request(0x0603); }
     };
 
     timing = {

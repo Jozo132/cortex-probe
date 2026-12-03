@@ -1,6 +1,6 @@
 #include "manager.h"
 
-static const uint8_t capacities[RES_COUNT] = {30, 12, 96, 16, 2, 2, 2, 12, 52, 2, 4, 1};
+static const uint8_t capacities[RES_COUNT] = {30, 12, 96, 16, 2, 2, 2, 12, 52, 2, 8, 1};
 
 static size_t slot_for(probe_claim claim) {
     if ((unsigned)claim.kind >= RES_COUNT || claim.index >= capacities[claim.kind] ||

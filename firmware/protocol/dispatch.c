@@ -2,7 +2,11 @@
 
 #include <string.h>
 
-static const char info[] = "{\"product\":\"cortex-probe\",\"firmware\":\"0.1.0\",\"board\":\"rp2350a-blackpill\",\"protocol\":1}";
+#ifndef PROBE_BUILD_ID
+#define PROBE_BUILD_ID "native"
+#endif
+static const char info[] = "{\"product\":\"cortex-probe\",\"firmware\":\"0.1.0\",\"board\":\"rp2350a-blackpill\",\"protocol\":1,"
+    "\"buildId\":\"" PROBE_BUILD_ID "\"}";
 #if defined(PROBE_BLACKPILL) && PROBE_BUTTON_ACTIVE >= 0
 #define BUTTON_CONFIGURED "true"
 #else
@@ -23,7 +27,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     ",\"led2Configured\":" LED2_CONFIGURED ","
     "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":false,"
     "\"swd\":false,\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
-    "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":false,\"internalTiming\":true,"
+    "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true}";
 
 static void put_time(uint8_t *data, uint64_t time) {
@@ -32,6 +36,7 @@ static void put_time(uint8_t *data, uint64_t time) {
 }
 
 void probe_release_state(probe_state *state) {
+    if (state->capture_cancel) state->capture_cancel(&state->session.resources);
     probe_release(&state->session);
     probe_timing_cancel(&state->timing);
 }
@@ -40,6 +45,7 @@ void probe_emergency(probe_state *state) {
     if (!state->session.stopped) {
         ++state->stops;
     }
+    probe_release_state(state);
     probe_stop(&state->session);
     probe_timing_cancel(&state->timing);
 }
@@ -117,7 +123,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 reply->packet.size = request->size;
                 break;
             case CMD_INTERNAL_TEST: {
-                if (request->size != 1 || request->payload[0] > 8) {
+                if (request->size != 1 || request->payload[0] > 66) {
                     status = STATUS_INVALID;
                 } else if (session->stopped) {
                     status = STATUS_DENIED;
@@ -194,6 +200,18 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 }
                 break;
             }
+            case CMD_CAPTURE_START:
+            case CMD_CAPTURE_STATUS:
+            case CMD_CAPTURE_READ:
+            case CMD_CAPTURE_CANCEL:
+                if (!state->capture_command) {
+                    status = STATUS_UNSUPPORTED;
+                } else if (session->mode != PROBE_OBSERVE) {
+                    status = STATUS_DENIED;
+                } else {
+                    status = state->capture_command(&session->resources, request, reply->data, &reply->packet.size);
+                }
+                break;
             case CMD_TIMING_READ:
             case CMD_TIMING_CANCEL:
                 if (request->size) {

@@ -16,7 +16,7 @@ typedef struct {
     bool exclusive;
 } probe_claim;
 
-enum { PROBE_RESOURCE_SLOTS = 30 + 12 + 96 + 16 + 2 + 2 + 2 + 12 + 52 + 2 + 4 + 1 };
+enum { PROBE_RESOURCE_SLOTS = 30 + 12 + 96 + 16 + 2 + 2 + 2 + 12 + 52 + 2 + 8 + 1 };
 
 typedef struct {
     uint32_t observers[PROBE_RESOURCE_SLOTS];

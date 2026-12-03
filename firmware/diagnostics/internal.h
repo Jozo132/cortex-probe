@@ -4,6 +4,7 @@
 #include "resource/manager.h"
 
 uint8_t probe_internal_test(probe_resources *resources, uint8_t test, uint32_t *detail);
+void probe_internal_init(void);
 size_t probe_platform_report(uint8_t *data);
 
 #endif

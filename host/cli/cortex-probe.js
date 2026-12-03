@@ -3,6 +3,7 @@
 "use strict";
 
 import { randomBytes } from "node:crypto";
+import assert from "node:assert/strict";
 import { realpath } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -12,7 +13,17 @@ import { openSerial, waitForBootsel } from "../src/serial.js";
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
 Commands: list, info, capabilities, self-test, diagnostics, gpio D0..D15,
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
-          stop, recover, bootsel --yes, program, debug, capture, hil`;
+          stop, recover, bootsel --yes, capture [self-test], program, debug, hil`;
+
+/** @param {CortexProbe} probe */
+async function captureResult(probe) {
+    for (let attempt = 0; attempt < 200; attempt++) {
+        const status = await probe.capture.status();
+        if (status.state !== "running") return status;
+        await delay(10);
+    }
+    throw new Error("Capture did not finish in time");
+}
 
 /** @param {import('../src/index.js').Transport} tunnel */
 async function checkLoopback(tunnel) {
@@ -47,11 +58,12 @@ async function main() {
     } });
     const [command, argument, ...extra] = positionals;
     if (values.help || !command) return console.log(usage);
-    if (extra.length || (argument && !["gpio", "tunnel"].includes(command))) throw new Error(usage);
+    if (extra.length || (argument && !["gpio", "tunnel", "capture"].includes(command))) throw new Error(usage);
     if (values.port && values.serial) throw new Error("Choose either --serial or --port");
     if (command === "list") return console.log(JSON.stringify(await listProbes(values), null, 2));
-    if (["program", "debug", "capture", "hil"].includes(command)) throw new Error(`${command} is unavailable on the target-free prototype`);
-    if (!["info", "capabilities", "self-test", "diagnostics", "gpio", "tunnel", "timing", "hardware-self-test", "report", "stop", "recover", "bootsel"].includes(command)) {
+    if (["program", "debug", "hil"].includes(command)) throw new Error(`${command} is unavailable on the target-free prototype`);
+    if (!["info", "capabilities", "self-test", "diagnostics", "gpio", "tunnel", "timing", "hardware-self-test", "report", "stop", "recover", "bootsel", "capture"].includes(command) ||
+        (command === "capture" && argument && argument !== "self-test")) {
         throw new Error(usage);
     }
     if ((command === "gpio" && !/^D(?:[0-9]|1[0-5])$/.test(argument ?? "")) ||
@@ -91,7 +103,7 @@ async function main() {
             case "diagnostics": result = await probe.system.diagnostics(); break;
             case "hardware-self-test": {
                 const internal = await probe.diagnostics.selfTest();
-                if (internal.results.some(test => test.status !== "pass")) process.exitCode = 1;
+                if (internal.results.some(test => !["pass", "protected"].includes(test.status))) process.exitCode = 1;
                 result = internal;
                 break;
             }
@@ -143,6 +155,31 @@ async function main() {
                 const timing = await probe.timing.read();
                 if (!timing.count || timing.count !== timing.complete) throw new Error("Timing diagnostic incomplete");
                 result = { internalOnly: true, ...timing };
+                break;
+            }
+            case "capture": {
+                const internal = argument === "self-test";
+                await probe.safety.observe();
+                let overflowTest = false;
+                if (internal) {
+                    await probe.capture.start({ hz: 1000000, count: 32, mode: 4 });
+                    assert.equal((await captureResult(probe)).state, "overflow");
+                    overflowTest = true;
+                }
+                const count = internal ? 4096 : 256;
+                await probe.capture.start({ hz: internal ? 20000000 : 1000000, count, mode: internal ? 5 : 0 });
+                const status = await captureResult(probe);
+                if (status.state !== "done") throw new Error(`Capture stopped with status ${status.state}`);
+                const samples = [];
+                for (let offset = 0; offset < count; offset += 128) samples.push(...await probe.capture.read(offset, 128));
+                if (internal) {
+                    assert.equal(samples.length, count);
+                    for (const [index, value] of samples.entries()) {
+                        assert.equal(value, count - 1 - index, `Internal capture mismatch at sample ${index}`);
+                    }
+                }
+                result = { ...status, internal, overflowTest, samples: internal ? samples.length : samples,
+                    ...(internal ? { pattern: "countdown" } : {}), electricalVerification: false };
                 break;
             }
             case "tunnel": {
