@@ -10,6 +10,12 @@
 | 5: HIL and analyzer | Foreground timing diagnostic and finite passive PIO/DMA capture implemented, including packed 1/2/4/8/16-channel capture, binary and RLE downloads, and VCD export. On-chip pattern, forced overflow and recovery verified. Pattern triggering, pre-trigger capture, streaming, loss counters, synchronized HIL, and electrical measurements remain open. |
 | 6: silicon validation | Offline replay implemented and unit-tested. Physical backend, tolerance comparisons and STM32F103C8T6 wiring/policy review pending. No silicon data collected. |
 
+## Connected-profile installation
+
+On 2026-12-03 UTC, probe serial `06CA3118C2203560` was installed from ROM with profile `blackpill-bluepill-profile-a`, build ID `45bfdbeb089161703d47dee0` and UF2 SHA-256 `81d578f569b50c94e525b92b7b4106bdb807b5642b25aa38ff880d263ccd61c4`. The operator confirmed the 4 MiB flash capacity and shared-supply prerequisites; the ROM tool's 4 MiB content-based guess was not treated as an independent measurement. The full preflash contents were saved and readback-verified, and the connected-profile sector-preserving write was verified without a full-chip erase or legacy backup restore.
+
+After reboot, the installer verified the build and profile, passive GPIO register settings, two CDC interfaces, Tunnel software loopback, DAP identification and connect refusal. One internal diagnostic passed and 68 were protected; native tests passed 3/3 and host tests passed 16/16. The local report is under `build/validation/45bfdbeb089161703d47dee0/`. No target-facing access or physical pinout validation occurred, and register values do not prove electrical behavior. The saved legacy image must not be booted or restored with the hard-wired target attached.
+
 ## Target-free bench acceptance
 
 On 2026-12-03, the Wicro runtime challenge and RP2350 ROM tools identified revision A2, QFN60, 4 MiB flash, ROM serial `CF6088FCDF03D1A3`. The original flash was backed up locally before verified installation of UF2 SHA-256 `7056a66a2500a7ab0efcc1616bd82ed9dfa2340b2d0650d7c5d4805bf2c10a2d`. No target or test wires were attached.
