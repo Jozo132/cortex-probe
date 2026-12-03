@@ -1,5 +1,7 @@
 #include "controller.h"
 
+enum { SWD_RESOURCE_OWNER = 4 };
+
 static bool owns(const probe_swd_controller *controller, probe_swd_owner owner) {
     return controller && controller->backend && owner != PROBE_SWD_OWNER_NONE && controller->owner == owner;
 }
@@ -48,4 +50,41 @@ probe_swd_result probe_swd_controller_read_ap_register(probe_swd_controller *con
     probe_swd_result status = probe_swd_transfer_retry(controller->backend, false, false, 8, &select, attempts);
     if (status != PROBE_SWD_OK) return status;
     return probe_swd_read_ap_retry(controller->backend, address & 0x0cu, value, attempts);
+}
+
+bool probe_swd_lease_acquire(probe_swd_lease *lease, probe_swd_controller *controller,
+                             probe_session *session, probe_swd_owner owner, uint64_t now) {
+    if (!lease || lease->controller || !controller || !controller->backend || !controller->backend->release ||
+        controller->owner != PROBE_SWD_OWNER_NONE || !session || session->stopped ||
+        (session->mode != PROBE_COOPERATIVE && session->mode != PROBE_ISOLATED) ||
+        probe_deadline_reached(session, now) || (owner != PROBE_SWD_OWNER_MASTER && owner != PROBE_SWD_OWNER_DAP)) return false;
+    for (size_t slot = 0; slot < PROBE_RESOURCE_SLOTS; ++slot) {
+        if (session->resources.driver[slot] == SWD_RESOURCE_OWNER ||
+            (session->resources.observers[slot] & (UINT32_C(1) << (SWD_RESOURCE_OWNER - 1)))) return false;
+    }
+    const probe_claim claims[] = {{RES_DEBUG, 0, true}, {RES_GPIO, 16, true}, {RES_GPIO, 17, true}};
+    if (!probe_claim_resources(&session->resources, SWD_RESOURCE_OWNER, claims, sizeof(claims) / sizeof(claims[0]))) return false;
+    if (!probe_swd_claim(controller, owner)) {
+        probe_release_resources(&session->resources, SWD_RESOURCE_OWNER);
+        return false;
+    }
+    lease->controller = controller;
+    lease->session = session;
+    lease->owner = owner;
+    return true;
+}
+
+bool probe_swd_lease_release(probe_swd_lease *lease, probe_swd_owner owner) {
+    if (!lease || !lease->controller || lease->owner != owner || lease->controller->owner != owner) return false;
+    probe_swd_lease_reset(lease);
+    return true;
+}
+
+void probe_swd_lease_reset(probe_swd_lease *lease) {
+    if (!lease || !lease->controller || lease->controller->owner != lease->owner) return;
+    probe_swd_reset(lease->controller);
+    probe_release_resources(&lease->session->resources, SWD_RESOURCE_OWNER);
+    lease->controller = NULL;
+    lease->session = NULL;
+    lease->owner = PROBE_SWD_OWNER_NONE;
 }

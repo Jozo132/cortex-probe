@@ -229,6 +229,41 @@ static void check_swd_ap_register(void) {
     assert(value == 0 && mock.releases == 4 && mock.input_index == 78);
 }
 
+static void check_swd_lease(void) {
+    swd_mock mock = {0};
+    const probe_swd_backend backend = {&mock, swd_write, swd_read, swd_turn, swd_release};
+    probe_swd_controller controller = {&backend, PROBE_SWD_OWNER_NONE};
+    probe_swd_lease lease = {0}, other = {0};
+    probe_session session = {0};
+    assert(!probe_swd_lease_acquire(&lease, &controller, &session, PROBE_SWD_OWNER_MASTER, 0));
+    assert(probe_authorize(&session, PROBE_OBSERVE, 250, 0));
+    assert(!probe_swd_lease_acquire(&lease, &controller, &session, PROBE_SWD_OWNER_MASTER, 0));
+    session.mode = PROBE_COOPERATIVE;
+    assert(!probe_swd_lease_acquire(&lease, &controller, &session, PROBE_SWD_OWNER_MASTER, 250000));
+    session.stopped = true;
+    assert(!probe_swd_lease_acquire(&lease, &controller, &session, PROBE_SWD_OWNER_MASTER, 0));
+    session.stopped = false;
+    const probe_claim conflict = {RES_GPIO, 16, true};
+    assert(probe_claim_resources(&session.resources, 2, &conflict, 1));
+    assert(!probe_swd_lease_acquire(&lease, &controller, &session, PROBE_SWD_OWNER_MASTER, 0));
+    assert(controller.owner == PROBE_SWD_OWNER_NONE && mock.releases == 0);
+    probe_release_resources(&session.resources, 2);
+    assert(probe_swd_lease_acquire(&lease, &controller, &session, PROBE_SWD_OWNER_MASTER, 0));
+    assert(session.resources.driver[16] == 4 && session.resources.driver[17] == 4);
+    assert(!probe_swd_lease_acquire(&other, &controller, &session, PROBE_SWD_OWNER_DAP, 0));
+    probe_swd_controller other_controller = {&backend, PROBE_SWD_OWNER_NONE};
+    assert(!probe_swd_lease_acquire(&other, &other_controller, &session, PROBE_SWD_OWNER_DAP, 0));
+    assert(!probe_swd_lease_release(&lease, PROBE_SWD_OWNER_DAP));
+    assert(session.resources.driver[16] == 4 && mock.releases == 0);
+    assert(probe_swd_lease_release(&lease, PROBE_SWD_OWNER_MASTER));
+    assert(session.resources.driver[16] == 0 && session.resources.driver[17] == 0 && mock.releases == 1);
+    assert(probe_swd_lease_acquire(&lease, &controller, &session, PROBE_SWD_OWNER_DAP, 0));
+    session.stopped = true;
+    probe_swd_lease_reset(&lease);
+    probe_swd_lease_reset(&lease);
+    assert(controller.owner == PROBE_SWD_OWNER_NONE && session.resources.driver[16] == 0 && mock.releases == 2);
+}
+
 static void check_resources(void) {
     probe_session session = {0};
     const probe_claim driver[] = {{RES_GPIO, 2, true}, {RES_DEBUG, 0, true}};
@@ -379,6 +414,7 @@ int main(void) {
     check_swd();
     check_swd_ownership();
     check_swd_ap_register();
+    check_swd_lease();
     check_resources();
     check_dispatch();
     check_teardown();
