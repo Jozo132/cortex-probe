@@ -8,7 +8,7 @@ import { CortexProbe, ProbeError } from "../src/index.js";
 import { ReplayBackend } from "../src/replay.js";
 import { captureVcd } from "../src/vcd.js";
 import { decodeStm32F1DebugId, validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
-import { classifyProbe, classifyResponsiveProbe, executeInstall, validateUf2 } from "../src/install.js";
+import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, validateUf2 } from "../src/install.js";
 import { readFileSync } from "node:fs";
 import { crc32, Decoder, encode } from "../src/wire.js";
 
@@ -98,6 +98,33 @@ test("installer rejects malformed or out-of-range UF2 writes", () => {
     assert.throws(() => validateUf2(image, 4194304), /Unsafe/);
     image.writeUInt32LE(0x10000000, 12); image.writeUInt32LE(0, 28);
     assert.throws(() => validateUf2(image, 2097152), /Unsafe/);
+});
+
+test("installer preserves unrelated bytes in touched erase sectors", () => {
+    const image = Buffer.alloc(512);
+    image.writeUInt32LE(0x0a324655, 0); image.writeUInt32LE(0x9e5d5157, 4);
+    image.writeUInt32LE(0x2000, 8); image.writeUInt32LE(0x10000200, 12);
+    image.writeUInt32LE(256, 16); image.writeUInt32LE(1, 24);
+    image.writeUInt32LE(0xe48bff59, 28); image.writeUInt32LE(0x0ab16f30, 508);
+    image.fill(0x5a, 32, 288);
+    const backup = Buffer.alloc(2097152, 0xa5);
+    const preserved = preserveUf2Sectors(image, backup);
+    assert.deepEqual(validateUf2(preserved, backup.length), { blocks: 16, minAddress: 0x10000000, maxAddressExclusive: 0x10001000 });
+    for (let block = 0; block < 16; block++) {
+        assert.ok(preserved.subarray(block * 512 + 32, block * 512 + 288).every(byte => byte === (block === 2 ? 0x5a : 0xa5)));
+    }
+    assert.equal(backup[512], 0xa5);
+    const sparse = Buffer.concat([image, image]);
+    sparse.writeUInt32LE(2, 24);
+    sparse.writeUInt32LE(0x10002100, 512 + 12);
+    sparse.writeUInt32LE(1, 512 + 20);
+    sparse.writeUInt32LE(2, 512 + 24);
+    sparse.fill(0x7b, 512 + 32, 512 + 288);
+    const sparseOutput = preserveUf2Sectors(sparse, backup);
+    assert.deepEqual(validateUf2(sparseOutput, backup.length), { blocks: 32, minAddress: 0x10000000, maxAddressExclusive: 0x10003000 });
+    assert.equal(sparseOutput.readUInt32LE(16 * 512 + 12), 0x10002000);
+    assert.ok(sparseOutput.subarray(17 * 512 + 32, 17 * 512 + 288).every(byte => byte === 0x7b));
+    assert.ok(sparseOutput.subarray(16 * 512 + 32, 16 * 512 + 288).every(byte => byte === 0xa5));
 });
 
 test("STM32F1 debug ID decoding preserves raw supplied evidence", () => {

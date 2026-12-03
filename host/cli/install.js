@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getDeviceList, InEndpoint, OutEndpoint } from "usb";
 import { CortexProbe, listProbes } from "../src/index.js";
-import { classifyProbe, classifyResponsiveProbe, executeInstall, validateUf2 } from "../src/install.js";
+import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, validateUf2 } from "../src/install.js";
 import { listUsbDevices, waitForBootsel } from "../src/serial.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -43,6 +43,7 @@ const output = join(root, "build/validation", buildId);
 const build = join(root, "build/install", profile);
 const image = join(output, "firmware.uf2");
 const backup = join(output, "preflash-full.bin");
+const preservedImage = join(output, "firmware-preserved-sectors.uf2");
 /** @type {Record<string, any>} */
 const report = { schemaVersion: 1, startedAt: new Date().toISOString(), status: "failed", serial, profile, buildId,
     flashSize: { bytes: flashBytes, source: "operator-confirmed", picotoolGuessBytes: null },
@@ -153,11 +154,15 @@ try {
             run(picotool, ["save", "-r", "0x10000000", `0x${(0x10000000 + flashBytes).toString(16)}`, "-v", backup, ...rom]);
             assert.equal((await stat(backup)).size, flashBytes, "Incomplete full flash backup");
             report.preflash = { path: backup, sha256: await digest(backup), bytes: flashBytes, verifiedReadback: true };
+            const preserved = preserveUf2Sectors(await readFile(image), await readFile(backup));
+            report.flashRange = validateUf2(preserved, flashBytes);
+            await writeFile(preservedImage, preserved, { flag: "wx" });
+            report.preservedImageSha256 = await digest(preservedImage);
         },
         flash: async () => {
             stage = "flash";
             assert.equal(await detect(), "rom", "Selected ROM identity changed before flash");
-            run(picotool, ["load", "-v", image, ...rom]);
+            run(picotool, ["load", "-u", "-v", preservedImage, ...rom]);
             report.verification.flashReadback = true;
         },
         reboot: async () => { stage = "reboot"; run(picotool, ["reboot", ...rom]); },

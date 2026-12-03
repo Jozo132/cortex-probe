@@ -46,6 +46,39 @@ export function validateUf2(image, flashBytes) {
     return { blocks: count, minAddress: Math.min(...addresses), maxAddressExclusive: Math.max(...addresses) + 256 };
 }
 
+/** @param {Buffer} image @param {Buffer} backup */
+export function preserveUf2Sectors(image, backup) {
+    validateUf2(image, backup.length);
+    const sectors = new Set();
+    for (let offset = 0; offset < image.length; offset += 512) {
+        sectors.add((image.readUInt32LE(offset + 12) - 0x10000000) & ~4095);
+    }
+    const offsets = [...sectors].sort((first, second) => first - second);
+    const blocks = offsets.length * 16;
+    const output = Buffer.alloc(blocks * 512);
+    const indices = new Map();
+    for (let block = 0; block < blocks; block++) {
+        const address = offsets[Math.floor(block / 16)] + (block % 16) * 256;
+        const offset = block * 512;
+        output.writeUInt32LE(0x0a324655, offset);
+        output.writeUInt32LE(0x9e5d5157, offset + 4);
+        output.writeUInt32LE(0x2000, offset + 8);
+        output.writeUInt32LE(0x10000000 + address, offset + 12);
+        output.writeUInt32LE(256, offset + 16);
+        output.writeUInt32LE(block, offset + 20);
+        output.writeUInt32LE(blocks, offset + 24);
+        output.writeUInt32LE(0xe48bff59, offset + 28);
+        backup.copy(output, offset + 32, address, address + 256);
+        output.writeUInt32LE(0x0ab16f30, offset + 508);
+        indices.set(address, offset + 32);
+    }
+    for (let offset = 0; offset < image.length; offset += 512) {
+        const address = image.readUInt32LE(offset + 12) - 0x10000000;
+        image.copy(output, /** @type {number} */ (indices.get(address)), offset + 32, offset + 288);
+    }
+    return output;
+}
+
 /** @param {{ detect: () => Promise<string>, enterRom: () => Promise<void>, inspect: () => Promise<void>,
  * buildAndTest: () => Promise<void>, backup: () => Promise<void>, flash: () => Promise<void>,
  * reboot: () => Promise<void>, verify: () => Promise<void>, promote: () => Promise<void> }} operations */
