@@ -44,6 +44,31 @@ export async function checkPackedCapture(probe) {
             results.push({ width, requestedHz: hz, configuredHz: status.sampleHz, count, bytes: 4 * words });
         }
     }
+    const boundaries = [];
+    for (const width of [1, 2, 4, 8, 16]) {
+        const perWord = 32 / width, mask = (1 << width) - 1;
+        for (const [hz, count] of [[10000, 257], [20000000, Math.min(65535, capacityWords * perWord)]]) {
+            const words = Math.ceil(count / perWord);
+            await probe.safety.keepalive();
+            await probe.capture.start({ hz, count, width, mode: 5 });
+            const status = await captureResult(probe);
+            assert.equal(status.state, "done");
+            assert.equal(status.count, count);
+            for (let offset = 0; offset < words; offset += 64) {
+                if (offset % 512 === 0) await probe.safety.keepalive();
+                const block = await probe.capture.readPacked(offset, Math.min(64, words - offset));
+                for (let wordOffset = 0; wordOffset < block.length / 4; ++wordOffset) {
+                    const word = block.readUInt32LE(4 * wordOffset);
+                    for (let slot = 0; slot < perWord; ++slot) {
+                        const sample = (offset + wordOffset) * perWord + slot;
+                        assert.equal((word >>> (slot * width)) & mask,
+                            sample < count ? (words * perWord - 1 - sample) & mask : 0);
+                    }
+                }
+            }
+            boundaries.push({ width, requestedHz: hz, configuredHz: status.sampleHz, count, bytes: 4 * words });
+        }
+    }
     const sparse = [];
     for (const [width, mask] of [[8, 0xa5], [16, 0x8001]]) {
         const count = 129, perWord = 32 / width, words = Math.ceil(count / perWord);
@@ -85,5 +110,5 @@ export async function checkPackedCapture(probe) {
         }
         rle = { constantSamples: count, constantChunks: chunks, countdownRuns: countdown.runs.length };
     }
-    return { capacityWords, results, sparse, rle, internalOnly: true, electricalVerification: false };
+    return { capacityWords, results, boundaries, sparse, rle, internalOnly: true, electricalVerification: false };
 }
