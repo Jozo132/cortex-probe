@@ -49,6 +49,9 @@ export function validateBoardPolicy(policy) {
         typeof policy.targetId !== "string" || !policy.targetId || !object(policy.electrical) ||
         policy.electrical.voltageSenseAvailable !== false || policy.electrical.isolationAvailable !== false ||
         policy.electrical.controlledPowerAvailable !== false || policy.electrical.logicVolts !== 3.3 ||
+        policy.electrical.targetSupply !== "probe-3v3" || policy.electrical.sharedPowerSupply !== true ||
+        policy.electrical.targetPoweredWhileProbeUsbPowered !== true || policy.electrical.independentPowerCycleAvailable !== false ||
+        policy.electrical.targetResetWired !== true || policy.electrical.targetResetControlImplemented !== false ||
         !Array.isArray(policy.allowedOperations) || policy.allowedOperations.length !== 0 ||
         !object(policy.pins) || !Array.isArray(policy.protectedResources)) throw new Error("Invalid or unsafe board policy");
     return structuredClone(policy);

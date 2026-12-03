@@ -151,8 +151,14 @@ test("target metadata remains offline and board policies deny target operations"
     assert.deepEqual(policy.pins.reset, { probe: 22, target: "NRST", electricalMode: "open-drain-only" });
     assert.deepEqual(policy.ground, { probe: "GND", target: "GND" });
     assert.deepEqual(policy.protectedResources, [20, 21, 23, 24, 25, 26, 27, 28, 29].map(pin => `probe.GP${pin}`));
+    assert.deepEqual(policy.electrical, { logicVolts: 3.3, targetSupply: "probe-3v3", sharedPowerSupply: true,
+        targetPoweredWhileProbeUsbPowered: true, voltageSenseAvailable: false, isolationAvailable: false,
+        controlledPowerAvailable: false, independentPowerCycleAvailable: false, targetResetWired: true,
+        targetResetControlImplemented: false });
     assert.throws(() => validateBoardPolicy({ ...policy, allowedOperations: ["read"] }), /unsafe/);
     assert.throws(() => validateBoardPolicy({ ...policy, electrical: { ...policy.electrical, isolationAvailable: true } }), /unsafe/);
+    assert.throws(() => validateBoardPolicy({ ...policy, electrical: { ...policy.electrical, independentPowerCycleAvailable: true } }), /unsafe/);
+    assert.throws(() => validateBoardPolicy({ ...policy, electrical: { ...policy.electrical, targetResetControlImplemented: true } }), /unsafe/);
     assert.throws(() => validateTargetDescriptor({ ...target, memory: [...target.memory, target.memory[0]] }), /memory/);
     assert.throws(() => validateTargetDescriptor({ ...target, memory: [{ ...target.memory[0], start: 0xffffffff }] }), /memory/);
     const copy = validateTargetDescriptor(target);

@@ -24,8 +24,9 @@ bool board_gpio_status(uint8_t pin, uint8_t *status) {
 }
 
 static void passive(unsigned pin) {
-    gpio_init(pin);
+    gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
     gpio_disable_pulls(pin);
+    gpio_init(pin);
 }
 
 void board_release_external(void) {
