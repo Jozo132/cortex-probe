@@ -78,6 +78,11 @@ test("installer requires backup and verified application before promotion", asyn
     assert.deepEqual(calls, ["enterRom", "inspect", "buildAndTest"]);
     calls.length = 0;
     operations.backup = async () => { calls.push("backup"); };
+    operations.flash = async () => { throw new Error("flash failed"); };
+    await assert.rejects(executeInstall(/** @type {any} */ (operations)), /flash failed/);
+    assert.ok(!calls.includes("reboot") && !calls.includes("verify") && !calls.includes("promote"));
+    calls.length = 0;
+    operations.flash = async () => { calls.push("flash"); };
     operations.verify = async () => { throw new Error("verify failed"); };
     await assert.rejects(executeInstall(/** @type {any} */ (operations)), /verify failed/);
     assert.ok(!calls.includes("promote"));
