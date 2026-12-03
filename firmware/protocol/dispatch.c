@@ -28,7 +28,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":false,"
     "\"swd\":false,\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
-    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true}";
+    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true}";
 
 static void put_time(uint8_t *data, uint64_t time) {
     probe_put32(data, (uint32_t)time);
@@ -144,14 +144,18 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 break;
             }
             case CMD_PLATFORM_REPORT:
+            case CMD_CPU_ACTIVITY: {
+                size_t (*report)(uint8_t *) = request->command == CMD_CPU_ACTIVITY ?
+                    state->cpu_activity : state->platform_report;
                 if (request->size) {
                     status = STATUS_INVALID;
-                } else if (!state->platform_report) {
+                } else if (!report) {
                     status = STATUS_UNSUPPORTED;
                 } else {
-                    reply->packet.size = state->platform_report(reply->data);
+                    reply->packet.size = report(reply->data);
                 }
                 break;
+            }
             case CMD_GPIO_STATUS:
                 if (request->size != 1 || request->payload[0] > 28) {
                     status = STATUS_INVALID;

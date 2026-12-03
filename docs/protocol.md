@@ -16,6 +16,7 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `0006` | NEGOTIATE | `min_version:u8 max_version:u8` | `version:u8 max_payload:u16` |
 | `0007` | INTERNAL_TEST | test ID `u8` | `result:u8 detail:u32`; rejected while stopped |
 | `0008` | PLATFORM_REPORT | empty | seven `u32`: sys Hz, peripheral Hz, USB Hz, SRAM capacity bytes, initialized/zeroed section span bytes, SDK DMA claim mask, SDK PIO SM claim mask |
+| `0009` | CPU_ACTIVITY | empty | `timestamp_us:u64 core0_service_us:u32 core1_service_us:u32`; cumulative, modulo $2^{32}$ |
 | `00F0` | EVENT | device only | `kind:u8 timestamp_us:u64` (1 short press, 2 stop, 3 expiry) |
 | `0100` | GPIO_INPUT | index `u8` in 0-15 | empty; reserves passive ownership, does not sample the pin |
 | `0101` | GPIO_STATUS | GPIO `u8` in 0-28 | `function:u8 flags:u8 driver:u8 observers:u32` |
@@ -39,6 +40,8 @@ Modes: `0` inactive/Replay, `1` Observe, `2` Cooperative, `3` Isolated. Only exp
 Timing commands require Observe. Timing results measure foreground polling lateness on the same monotonic counter, not electrical or independently calibrated accuracy. Multiple overdue ticks can share one serviced timestamp. No external operation executes, and release, expiry, disconnect or STOP discards the schedule and observations.
 
 GPIO status flags in bit order: sampled level, output enable to pad, pull-up, pull-down, input enabled, pad isolation, and pad output disable. GP29 is inaccessible. Register readback is not a measurement of pad impedance or external voltage.
+
+For CPU activity, subtract two service counters modulo $2^{32}$ and divide by the elapsed probe timestamp. The result is instrumented service duty, not total CPU utilization. Core 0 counts ready TinyUSB, Master, Tunnel, and DAP foreground service sections; core 1 counts its diagnostic worker handler between wake and returning to wait. Empty polls and uninstrumented work are excluded. Interrupt time is included only when it falls within a measured section. Timer granularity is one microsecond, so individual short handlers may round to zero. Counter reads are not a simultaneous cross-core snapshot. Capture PIO and DMA run independently and do not count as CPU time.
 
 Internal test result codes are `0` pass, `1` fail, `2` resource busy, `3` timeout, and `4` protected (SDK-owned alarm skipped, only IDs `59`-`66`). IDs `0`-`8` are GPIO register state, SRAM scratch integrity, PIO execution and RX FIFO, DMA chaining and raw flags, default timer alarm IRQ, PWM counting, UART0 loopback, SPI0 loopback, and I2C0 configuration. IDs `9`-`20` test individual PIO state machines, `21`-`36` individual DMA channels and IRQ delivery, `37`-`38` repeat the default timer check, `39`-`41` test full PIO instruction memory, `42` tests the core-to-core handshake, `43`-`54` test individual PWM slices, `55`-`57` test UART1/SPI1/I2C1, and `58` tests allocator exhaustion and recovery. IDs `59`-`66` address timers 0 and 1, alarms 0 through 3 in each. Alarm and multicore timing details are in microseconds. No test changes GPIO muxes to a peripheral function; I2C configuration checks generate no bus traffic.
 

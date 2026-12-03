@@ -11,9 +11,10 @@
 
 enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3 };
 static void quiesce(probe_resources *resources);
+static size_t cpu_activity(uint8_t *data);
 static probe_state state = {.gpio_status = board_gpio_status,
     .internal_test = probe_internal_test, .platform_report = probe_platform_report,
-    .capture_command = probe_capture_command, .quiesce = quiesce};
+    .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce};
 static probe_rx rx;
 static uint8_t tx[PROBE_MAX_FRAME];
 static size_t tx_size, tx_offset;
@@ -25,6 +26,16 @@ static bool master_was_connected;
 static uint64_t bootsel_deadline;
 static bool bootsel_ack_sent;
 static char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
+static uint32_t core_usb_busy_us;
+
+static size_t cpu_activity(uint8_t *data) {
+    uint64_t now = time_us_64();
+    probe_put32(data, (uint32_t)now);
+    probe_put32(data + 4, (uint32_t)(now >> 32));
+    probe_put32(data + 8, core_usb_busy_us);
+    probe_put32(data + 12, probe_core_worker_busy_us());
+    return 16;
+}
 
 static void discard_tunnel(void) {
     tud_cdc_n_read_flush(TUNNEL);
@@ -173,7 +184,10 @@ int main(void) {
         }
     }
     for (;;) {
+        bool usb_ready = tud_task_event_ready();
+        uint32_t start = usb_ready ? time_us_32() : 0;
         tud_task();
+        if (usb_ready) core_usb_busy_us += time_us_32() - start;
         if (bootsel_ack_sent) {
             reset_usb_boot(0, 0);
         }
@@ -207,11 +221,19 @@ int main(void) {
         probe_timing_service(&state.timing, time_us_64());
         probe_capture_service(&state.session.resources);
         if (connected) {
+            bool ready = (tx_offset < tx_size && tud_cdc_n_write_available(MASTER)) ||
+                (tx_offset == tx_size && !bootsel_deadline &&
+                 (pending_events || ingress_offset < ingress_size || tud_cdc_n_available(MASTER)));
+            start = ready ? time_us_32() : 0;
             master_service(time_us_64());
+            if (ready) core_usb_busy_us += time_us_32() - start;
         }
         if (tud_mounted()) {
+            bool ready = tud_cdc_n_available(TUNNEL) || tud_vendor_available();
+            start = ready ? time_us_32() : 0;
             tunnel_service();
             dap_service();
+            if (ready) core_usb_busy_us += time_us_32() - start;
         }
     }
 }

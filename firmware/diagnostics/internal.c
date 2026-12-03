@@ -272,20 +272,27 @@ static uint8_t check_peripheral(probe_resources *resources, uint8_t test, uint8_
     return passed ? INTERNAL_PASS : INTERNAL_FAIL;
 }
 
-static atomic_uint core_request, core_reply;
+static atomic_uint core_request, core_reply, core_busy_us;
+
+uint32_t probe_core_worker_busy_us(void) {
+    return atomic_load_explicit(&core_busy_us, memory_order_relaxed);
+}
 
 static unsigned core_result(unsigned token, unsigned core) {
     return (token ^ UINT32_C(0xc0235000)) + core;
 }
 
 static void core_worker(void) {
-    unsigned previous = 0;
+    unsigned previous = 0, busy = 0;
     for (;;) {
         unsigned token = atomic_load_explicit(&core_request, memory_order_acquire);
         if (token != previous) {
+            uint32_t start = time_us_32();
             previous = token;
             atomic_store_explicit(&core_reply, core_result(token, get_core_num()), memory_order_release);
             __sev();
+            busy += time_us_32() - start;
+            atomic_store_explicit(&core_busy_us, busy, memory_order_relaxed);
         }
         __wfe();
     }

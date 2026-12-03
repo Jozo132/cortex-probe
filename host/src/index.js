@@ -138,6 +138,12 @@ export class CortexProbe extends EventEmitter {
     };
 
     diagnostics = {
+        cpuActivity: async () => {
+            const data = await this.request(9);
+            if (data.length !== 16) throw new Error("Invalid CPU activity report");
+            return { timestampUs: data.readBigUInt64LE(), core0ServiceUs: data.readUInt32LE(8),
+                core1ServiceUs: data.readUInt32LE(12) };
+        },
         platform: async () => {
             const data = await this.request(8);
             if (data.length !== 28) throw new Error("Invalid platform report");

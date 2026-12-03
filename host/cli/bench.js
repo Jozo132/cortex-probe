@@ -123,6 +123,8 @@ async function main() {
                 await probe.tunnel.configure({ protocol: "software-loopback" });
                 const masterPayload = randomBytes(1024);
                 const tunnelPayload = randomBytes(1024);
+                const capabilities = await probe.system.capabilities();
+                const cpuBefore = capabilities.cpuActivity ? await probe.diagnostics.cpuActivity() : null;
                 const results = await Promise.allSettled([
                     measure(seconds * 1000, masterPayload.length, async () => {
                         assert.deepEqual(await probe.system.echo(masterPayload), masterPayload);
@@ -138,6 +140,28 @@ async function main() {
                     })()
                 ]);
                 for (const result of results) if (result.status === "rejected") throw result.reason;
+                let cpuActivity = null;
+                if (cpuBefore) {
+                    const after = await probe.diagnostics.cpuActivity();
+                    const windowUs = Number(after.timestampUs - cpuBefore.timestampUs);
+                    const core0ServiceUs = (after.core0ServiceUs - cpuBefore.core0ServiceUs) >>> 0;
+                    const core1ServiceUs = (after.core1ServiceUs - cpuBefore.core1ServiceUs) >>> 0;
+                    assert.ok(windowUs > 0 && core0ServiceUs > 0 && core0ServiceUs <= windowUs);
+                    assert.equal(core1ServiceUs, 0, "USB benchmark should not dispatch work to core 1");
+                    cpuActivity = { methodology: "instrumented-service-wall-time", windowUs,
+                        core0ServiceUs, core1ServiceUs, core0Percent: 100 * core0ServiceUs / windowUs, core1Percent: 0 };
+                    for (let attempt = 0; attempt < 16; ++attempt) {
+                        const result = await probe.request(7, Buffer.of(42));
+                        assert.equal(result.length, 5);
+                        assert.equal(result[0], 0, "Core worker handshake failed");
+                    }
+                    const workerAfter = await probe.diagnostics.cpuActivity();
+                    const workerUs = (workerAfter.core1ServiceUs - after.core1ServiceUs) >>> 0;
+                    const workerWindowUs = Number(workerAfter.timestampUs - after.timestampUs);
+                    assert.ok(workerUs > 0 && workerUs <= workerWindowUs);
+                    Object.assign(cpuActivity, { workerSelfTest: { handshakes: 256, windowUs: workerWindowUs,
+                        core1ServiceUs: workerUs, core1Percent: 100 * workerUs / workerWindowUs } });
+                }
                 const [masterResult, tunnelResult, dapResult] = results;
                 const profiles = [];
                 const profileMs = Math.min(seconds * 1000, 1000);
@@ -153,7 +177,6 @@ async function main() {
                     await probe.safety.keepalive();
                 }
                 const captureControl = [];
-                const capabilities = await probe.system.capabilities();
                 if (capabilities.capture) {
                     await probe.capture.start({ hz: 1000000, count: 4096, mode: 3 });
                     for (let attempt = 0; attempt < 100; ++attempt) {
@@ -232,7 +255,7 @@ async function main() {
                 console.log(JSON.stringify({ serial, seconds, concurrent: { master: masterResult, tunnel: tunnelResult, dap: dapResult },
                     independentProfiles: profiles, diagnosticRttDuringQueuedCaptureReadsMs: captureControl,
                     watchdog: "passed", commandStop: "passed", masterCloseReopen: "passed", electricalVerification: false,
-                    captureTeardown, pins }, null, 2));
+                    captureTeardown, cpuActivity, pins }, null, 2));
             } finally { dap.close(); }
         } finally { await channel.close(); }
     } finally { await probe.close(); }
