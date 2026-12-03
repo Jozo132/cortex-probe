@@ -1,0 +1,22 @@
+#ifndef PROBE_SWD_CONTROLLER_H
+#define PROBE_SWD_CONTROLLER_H
+
+#include "transfer.h"
+
+typedef enum { PROBE_SWD_OWNER_NONE, PROBE_SWD_OWNER_MASTER, PROBE_SWD_OWNER_DAP } probe_swd_owner;
+
+typedef struct {
+    const probe_swd_backend *backend;
+    probe_swd_owner owner;
+} probe_swd_controller;
+
+bool probe_swd_claim(probe_swd_controller *controller, probe_swd_owner owner);
+bool probe_swd_release(probe_swd_controller *controller, probe_swd_owner owner);
+void probe_swd_reset(probe_swd_controller *controller);
+probe_swd_result probe_swd_controller_select(probe_swd_controller *controller, probe_swd_owner owner);
+probe_swd_result probe_swd_controller_transfer(probe_swd_controller *controller, probe_swd_owner owner,
+                                               bool ap, bool read, uint8_t address, uint32_t *value, unsigned attempts);
+probe_swd_result probe_swd_controller_read_ap(probe_swd_controller *controller, probe_swd_owner owner,
+                                              uint8_t address, uint32_t *value, unsigned attempts);
+
+#endif

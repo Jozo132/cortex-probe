@@ -14,7 +14,7 @@ typedef struct {
 
 typedef enum {
     PROBE_SWD_OK, PROBE_SWD_WAIT, PROBE_SWD_FAULT, PROBE_SWD_BAD_ACK,
-    PROBE_SWD_PARITY, PROBE_SWD_IO, PROBE_SWD_INVALID
+    PROBE_SWD_PARITY, PROBE_SWD_IO, PROBE_SWD_INVALID, PROBE_SWD_DENIED
 } probe_swd_result;
 
 probe_swd_result probe_swd_transfer(const probe_swd_backend *backend, bool ap, bool read,
@@ -22,6 +22,7 @@ probe_swd_result probe_swd_transfer(const probe_swd_backend *backend, bool ap, b
 probe_swd_result probe_swd_transfer_retry(const probe_swd_backend *backend, bool ap, bool read,
                                           uint8_t address, uint32_t *value, unsigned attempts);
 probe_swd_result probe_swd_read_ap(const probe_swd_backend *backend, uint8_t address, uint32_t *value);
+probe_swd_result probe_swd_read_ap_retry(const probe_swd_backend *backend, uint8_t address, uint32_t *value, unsigned attempts);
 probe_swd_result probe_swd_select(const probe_swd_backend *backend);
 
 #endif

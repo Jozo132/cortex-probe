@@ -69,11 +69,15 @@ probe_swd_result probe_swd_transfer_retry(const probe_swd_backend *backend, bool
 }
 
 probe_swd_result probe_swd_read_ap(const probe_swd_backend *backend, uint8_t address, uint32_t *value) {
+    return probe_swd_read_ap_retry(backend, address, value, 1);
+}
+
+probe_swd_result probe_swd_read_ap_retry(const probe_swd_backend *backend, uint8_t address, uint32_t *value, unsigned attempts) {
     if (!value) return PROBE_SWD_INVALID;
     uint32_t posted, result;
-    probe_swd_result status = probe_swd_transfer(backend, true, true, address, &posted);
+    probe_swd_result status = probe_swd_transfer_retry(backend, true, true, address, &posted, attempts);
     if (status != PROBE_SWD_OK) return status;
-    status = probe_swd_transfer(backend, false, true, 12, &result);
+    status = probe_swd_transfer_retry(backend, false, true, 12, &result, attempts);
     if (status == PROBE_SWD_OK) *value = result;
     return status;
 }

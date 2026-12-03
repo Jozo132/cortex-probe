@@ -3,6 +3,7 @@
 #include "safety/session.h"
 #include "usb/dap.h"
 #include "swd/transfer.h"
+#include "swd/controller.h"
 
 #include <assert.h>
 #include <string.h>
@@ -16,7 +17,7 @@ static probe_rx_result receive_frame(probe_rx *rx, const uint8_t *frame, size_t 
 }
 
 typedef struct {
-    bool input[72], output[128], directions[8];
+    bool input[108], output[128], directions[8];
     unsigned input_count, input_index, output_count, turn_count, releases;
     bool fail_read;
 } swd_mock;
@@ -133,6 +134,44 @@ static void check_swd(void) {
     assert(value == expected && mock.releases == 2);
     assert(probe_swd_transfer_retry(&backend, false, true, 0, &value, 0) == PROBE_SWD_INVALID && mock.releases == 2);
     assert(probe_swd_transfer_retry(&backend, false, true, 0, &value, 33) == PROBE_SWD_INVALID && mock.releases == 2);
+
+    memset(&mock, 0, sizeof(mock));
+    mock.input[0] = true; mock.input[37] = true; mock.input[39] = true; mock.input_count = 75;
+    parity = false;
+    for (unsigned index = 0; index < 32; ++index) {
+        mock.input[42 + index] = ((expected >> index) & 1u) != 0;
+        parity ^= mock.input[42 + index];
+    }
+    mock.input[74] = parity;
+    value = 0;
+    assert(probe_swd_read_ap_retry(&backend, 4, &value, 2) == PROBE_SWD_OK && value == expected);
+    assert(mock.releases == 3 && mock.input_index == 75 && mock.output_count == 27);
+    assert(mock.output[1] && !mock.output[10] && !mock.output[19]);
+}
+
+static void check_swd_ownership(void) {
+    swd_mock mock = {0};
+    const probe_swd_backend backend = {&mock, swd_write, swd_read, swd_turn, swd_release};
+    probe_swd_controller controller = {&backend, PROBE_SWD_OWNER_NONE};
+    uint32_t value = 0;
+    assert(!probe_swd_claim(&controller, PROBE_SWD_OWNER_NONE));
+    assert(probe_swd_controller_select(&controller, PROBE_SWD_OWNER_MASTER) == PROBE_SWD_DENIED);
+    assert(probe_swd_claim(&controller, PROBE_SWD_OWNER_MASTER));
+    assert(!probe_swd_claim(&controller, PROBE_SWD_OWNER_DAP));
+    assert(!probe_swd_release(&controller, PROBE_SWD_OWNER_DAP));
+    assert(probe_swd_controller_transfer(&controller, PROBE_SWD_OWNER_DAP, false, true, 0, &value, 1) == PROBE_SWD_DENIED);
+    assert(probe_swd_controller_read_ap(&controller, PROBE_SWD_OWNER_DAP, 0, &value, 1) == PROBE_SWD_DENIED);
+    assert(mock.output_count == 0 && mock.releases == 0);
+    mock.input[0] = true; mock.input_count = 36;
+    assert(probe_swd_controller_transfer(&controller, PROBE_SWD_OWNER_MASTER, false, true, 0, &value, 1) == PROBE_SWD_OK);
+    assert(probe_swd_release(&controller, PROBE_SWD_OWNER_MASTER) && mock.releases == 2);
+    assert(probe_swd_claim(&controller, PROBE_SWD_OWNER_DAP));
+    probe_swd_reset(&controller);
+    assert(mock.releases == 3 && controller.owner == PROBE_SWD_OWNER_NONE);
+    assert(probe_swd_claim(&controller, PROBE_SWD_OWNER_MASTER));
+    probe_swd_reset(&controller);
+    probe_swd_reset(&controller);
+    assert(mock.releases == 4);
 }
 
 static void check_resources(void) {
@@ -283,6 +322,7 @@ static void check_bootsel(void) {
 
 int main(void) {
     check_swd();
+    check_swd_ownership();
     check_resources();
     check_dispatch();
     check_teardown();
