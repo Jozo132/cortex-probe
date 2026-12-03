@@ -89,7 +89,19 @@ static void check_dispatch(void) {
     probe_packet internal_request = {PROBE_VERSION, 0, CMD_INTERNAL_TEST, 15, 1, enable};
     probe_reply internal_reply;
     probe_dispatch(&state, &internal_request, &internal_reply, 1000);
+#if PROBE_PROFILE_CONNECTED
+    assert(internal_reply.packet.flags & PROBE_ERROR);
+    assert(probe_get16(internal_reply.packet.payload) == STATUS_DENIED);
+    for (uint8_t test = 1; test <= 68; ++test) {
+        assert(dispatch(&state, CMD_INTERNAL_TEST, &test, 1) == STATUS_DENIED);
+    }
+    const uint8_t gpio_test[] = {0};
+    internal_request.payload = gpio_test;
+    probe_dispatch(&state, &internal_request, &internal_reply, 1000);
+    assert(internal_reply.packet.size == 5 && probe_get32(internal_reply.packet.payload + 1) == 123);
+#else
     assert(internal_reply.packet.size == 5 && probe_get32(internal_reply.packet.payload + 1) == 124);
+#endif
     assert(dispatch(&state, CMD_TIMING_START, offsets, sizeof(offsets)) == STATUS_DENIED);
     assert(!dispatch(&state, CMD_AUTHORIZE, lease, sizeof(lease)));
     assert(!dispatch(&state, CMD_TIMING_START, offsets, sizeof(offsets)));

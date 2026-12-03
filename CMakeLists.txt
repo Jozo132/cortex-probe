@@ -17,6 +17,16 @@ pico_sdk_init()
 set(PROBE_USB_VID 0x1209 CACHE STRING "USB VID (default: pid.codes development test pair)")
 set(PROBE_USB_PID 0x0001 CACHE STRING "USB PID (default: pid.codes development test pair)")
 set(PROBE_BUILD_ID local CACHE STRING "Build identity returned by Master INFO")
+set(PROBE_PROFILE blackpill-standalone CACHE STRING "Hardware safety profile")
+set_property(CACHE PROBE_PROFILE PROPERTY STRINGS blackpill-standalone blackpill-bluepill-profile-a)
+if(NOT PROBE_PROFILE STREQUAL "blackpill-standalone" AND NOT PROBE_PROFILE STREQUAL "blackpill-bluepill-profile-a")
+    message(FATAL_ERROR "Unsupported PROBE_PROFILE")
+endif()
+if(PROBE_PROFILE STREQUAL "blackpill-bluepill-profile-a")
+    set(PROBE_PROFILE_CONNECTED 1)
+else()
+    set(PROBE_PROFILE_CONNECTED 0)
+endif()
 set(PROBE_CAPTURE_WORDS 4096 CACHE STRING "Finite capture buffer size in 32-bit words")
 if(NOT PROBE_CAPTURE_WORDS MATCHES "^[1-9][0-9]*$" OR PROBE_CAPTURE_WORDS LESS 4096 OR PROBE_CAPTURE_WORDS GREATER 32768)
     message(FATAL_ERROR "PROBE_CAPTURE_WORDS must be 4096-32768")
@@ -40,7 +50,8 @@ target_include_directories(cortex_probe PRIVATE firmware firmware/usb)
 target_compile_definitions(cortex_probe PRIVATE PROBE_USB_VID=${PROBE_USB_VID}
     PROBE_USB_PID=${PROBE_USB_PID} PROBE_BUILD_ID="${PROBE_BUILD_ID}" PROBE_BLACKPILL=1 PROBE_BUTTON_ACTIVE=${PROBE_BUTTON_ACTIVE}
     PROBE_LED1_ACTIVE=${PROBE_LED1_ACTIVE} PROBE_LED2_ACTIVE=${PROBE_LED2_ACTIVE}
-    PROBE_CAPTURE_WORDS=${PROBE_CAPTURE_WORDS})
+    PROBE_CAPTURE_WORDS=${PROBE_CAPTURE_WORDS} PROBE_PROFILE_CONNECTED=${PROBE_PROFILE_CONNECTED}
+    PROBE_PROFILE_NAME="${PROBE_PROFILE}")
 target_link_libraries(cortex_probe PRIVATE pico_stdlib pico_bootrom pico_unique_id tinyusb_device
     pico_multicore hardware_dma hardware_pio hardware_pwm hardware_spi hardware_i2c)
 target_compile_options(cortex_probe PRIVATE -Wall -Wextra)

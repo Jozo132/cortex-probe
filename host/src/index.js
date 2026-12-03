@@ -152,6 +152,8 @@ export class CortexProbe extends EventEmitter {
                 sdkDmaMask: data.readUInt32LE(20), sdkPioStateMachineMask: data.readUInt32LE(24) };
         },
         selfTest: async () => {
+            const identity = await this.system.info();
+            const connected = identity.profile === "blackpill-bluepill-profile-a";
             const tests = ["GPIO register state", "SRAM patterns", "PIO execution", "DMA chain and raw IRQ flags",
                 "Hardware alarm IRQ", "PWM controller", "UART internal loopback", "SPI internal loopback", "I2C configuration",
                 ...Array.from({ length: 12 }, (_, instance) => `PIO${Math.floor(instance / 4)} SM${instance % 4}`),
@@ -165,6 +167,10 @@ export class CortexProbe extends EventEmitter {
                 "Independent grouped PIO/DMA transfers", "PIO instruction exhaustion and recovery"];
             const results = [];
             for (const [id, name] of tests.entries()) {
+                if (connected && id !== 0) {
+                    results.push({ name, status: "protected", detail: 0, reason: "connected-target profile" });
+                    continue;
+                }
                 const data = await this.request(7, Buffer.of(id));
                 if (data.length !== 5 || data[0] > (id >= 59 && id <= 66 ? 4 : 3)) throw new Error(`Invalid internal result: ${name}`);
                 results.push({ name, status: ["pass", "fail", "busy", "timeout", "protected"][data[0]], detail: data.readUInt32LE(1) });

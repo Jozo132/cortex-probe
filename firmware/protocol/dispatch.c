@@ -5,8 +5,14 @@
 #ifndef PROBE_BUILD_ID
 #define PROBE_BUILD_ID "native"
 #endif
+#ifndef PROBE_PROFILE_CONNECTED
+#define PROBE_PROFILE_CONNECTED 0
+#endif
+#ifndef PROBE_PROFILE_NAME
+#define PROBE_PROFILE_NAME "blackpill-standalone"
+#endif
 static const char info[] = "{\"product\":\"cortex-probe\",\"firmware\":\"0.1.0\",\"board\":\"rp2350a-blackpill\",\"protocol\":1,"
-    "\"buildId\":\"" PROBE_BUILD_ID "\"}";
+    "\"buildId\":\"" PROBE_BUILD_ID "\",\"profile\":\"" PROBE_PROFILE_NAME "\"}";
 #if defined(PROBE_BLACKPILL) && PROBE_BUTTON_ACTIVE >= 0
 #define BUTTON_CONFIGURED "true"
 #else
@@ -132,6 +138,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 if (request->size != 1 || request->payload[0] > 68) {
                     status = STATUS_INVALID;
                 } else if (session->stopped) {
+                    status = STATUS_DENIED;
+                } else if (PROBE_PROFILE_CONNECTED && request->payload[0] != 0) {
                     status = STATUS_DENIED;
                 } else if (!state->internal_test) {
                     status = STATUS_UNSUPPORTED;

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "blue-pill-rp2350a-unverified",
+  "id": "blackpill-bluepill-profile-a",
   "targetId": "st.stm32f103c8t6",
   "electrical": {
     "logicVolts": 3.3,
@@ -8,8 +8,20 @@
     "isolationAvailable": false,
     "controlledPowerAvailable": false
   },
-  "pins": { "swdio": { "probe": 16, "target": "PA13" }, "swclk": { "probe": 17, "target": "PA14" } },
+  "pins": {
+    "D0": { "probe": 0, "target": "PA0" }, "D1": { "probe": 1, "target": "PA1" },
+    "D2": { "probe": 2, "target": "PA2" }, "D3": { "probe": 3, "target": "PA3" },
+    "D4": { "probe": 4, "target": "PA4" }, "D5": { "probe": 5, "target": "PA5" },
+    "D6": { "probe": 6, "target": "PA6" }, "D7": { "probe": 7, "target": "PA7" },
+    "D8": { "probe": 8, "target": "PA8" }, "D9": { "probe": 9, "target": "PA9" },
+    "D10": { "probe": 10, "target": "PA10" }, "D11": { "probe": 11, "target": "PB6" },
+    "D12": { "probe": 12, "target": "PB7" }, "D13": { "probe": 13, "target": "PB8" },
+    "D14": { "probe": 14, "target": "PB9" }, "D15": { "probe": 15, "target": "PB0" },
+    "swdio": { "probe": 16, "target": "PA13" }, "swclk": { "probe": 17, "target": "PA14" },
+    "tdi": { "probe": 18, "target": "PA15" }, "tdo": { "probe": 19, "target": "PB3" },
+    "reset": { "probe": 22, "target": "NRST", "electricalMode": "open-drain-only" }
+  },
   "protectedResources": ["probe.GP23", "probe.GP24", "probe.GP25", "probe.GP29"],
   "allowedOperations": [],
-  "notes": ["Proposed wiring only; no target or electrical verification has been performed.", "Flash programming and core halting require separate authorization."]
+  "notes": ["Specified wiring; physical assembly and electrical behavior have not been verified.", "GP22 must only pull NRST low or release it, never drive high.", "Flash programming and core halting require separate authorization."]
 }

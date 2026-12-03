@@ -12,6 +12,8 @@ cmake -S . -B build -G Ninja -DPICO_SDK_PATH=/path/to/pico-sdk
 cmake --build build
 ```
 
+For the connected Blue Pill Profile A, configure with `-DPROBE_PROFILE=blackpill-bluepill-profile-a` instead. The profile denies unreviewed internal peripheral diagnostics and does not enable target access. Select `blackpill-standalone` only when no target harness is attached. See [architecture and electrical limits](docs/architecture.md).
+
 The Black Pill profile uses the RP2350A Arm build with a conservative 2 MiB flash configuration. Confirm the flash part and board startup wiring before flashing. GPIO23/24/25 are reserved, but all three controls are disabled by default until the active levels are known. Once confirmed, set `PROBE_BUTTON_ACTIVE`, `PROBE_LED1_ACTIVE`, and `PROBE_LED2_ACTIVE` to `0` (active-low) or `1` (active-high) at CMake configure time. `-1` disables each control independently. The button uses the pull opposite its configured active level; verify that this is appropriate for the board.
 
 Disconnect all target wiring. Identify the probe board physically, enter its ROM BOOTSEL mode using its documented procedure, and install `build/cortex_probe.uf2` on that board's newly enumerated ROM drive. Do not assume GPIO23 is a BOOTSEL button. Do not overwrite another board or an existing firmware installation without authorization and any needed backup. The default USB ID `1209:0001` is the [pid.codes development test pair](https://pid.codes/1209/0001/), not a Cortex-probe production assignment. Override `PROBE_USB_VID` and `PROBE_USB_PID` with an authorized assigned pair before distributing hardware or firmware.

@@ -16,6 +16,12 @@ Bulk max packet 64 bytes; CDC notification max packet 8 bytes. DAP replies to `D
 
 ## Prototype pin policy
 
+Select `PROBE_PROFILE=blackpill-standalone` only without a target harness. For the specified Blue Pill Profile A use `PROBE_PROFILE=blackpill-bluepill-profile-a`; INFO reports the selected profile. The connected profile rejects internal hardware diagnostic IDs 1-68 in the firmware dispatcher, including direct Master requests. ID 0 reads GPIO configuration only. This conservative policy does not authorize SWD, reset, programming, or target access; those functions are not implemented. Profile metadata is not an electrical interlock.
+
+Profile A maps D0-D10 to PA0-PA10, D11-D14 to PB6-PB9, and D15 to PB0; GP16/17 go to PA13/PA14, GP18/19 to PA15/PB3, and GP22 to NRST. Both boards require common ground and independently verified compatible 3.3 V power. Reset must only ever pull low or release, never drive high; the present firmware does not drive reset. GP20-21, GP23-29 remain reserved as documented below. Board mappings and electrical properties still need physical verification.
+
+Application startup and cleanup configure the external pins as passive inputs, but software cannot guarantee behavior while unpowered, in ROM, before startup, or during a reset. RP2350 A2 leakage and the absence of hardware isolation apply even in the connected profile. Confirm wiring, power and voltages manually before any future target operation.
+
 | GPIO | Intended use | Prototype policy |
 | --- | --- | --- |
 | GP0-GP15 | Contiguous D0-D15 | Passive inputs, no pulls; only these accept passive leases |

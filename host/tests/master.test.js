@@ -56,6 +56,26 @@ test("target metadata remains offline and board policies deny target operations"
     assert.equal(target.memory[0].size, 65536);
 });
 
+test("connected profile only executes the GPIO register diagnostic", async () => {
+    const channel = link();
+    const probe = await CortexProbe.connect({ transport: channel.transport });
+    const pending = probe.diagnostics.selfTest();
+    await Promise.resolve();
+    assert.equal(channel.requests[0].command, 1);
+    channel.send({ ...channel.requests[0], flags: 1,
+        payload: Buffer.from(JSON.stringify({ profile: "blackpill-bluepill-profile-a" })) });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(channel.requests[1].command, 7);
+    assert.deepEqual(channel.requests[1].payload, Buffer.of(0));
+    channel.send({ ...channel.requests[1], flags: 1, payload: Buffer.from([0, 26, 0, 0, 0]) });
+    const result = await pending;
+    assert.equal(result.results.length, 69);
+    assert.equal(result.results[0].status, "pass");
+    assert.ok(result.results.slice(1).every(entry => entry.status === "protected" && entry.reason === "connected-target profile"));
+    assert.equal(channel.requests.length, 2);
+    await probe.close();
+});
+
 test("VCD uses configured sample timing and emits only selected channel changes", () => {
     const vcd = captureVcd([0, 4, 5, 1, 0], { clockHz: 150000000, divisor256: 1000, mask: 1 });
     assert.match(vcd, /\$timescale 1ps \$end/);
