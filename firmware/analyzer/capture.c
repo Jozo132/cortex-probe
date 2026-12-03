@@ -59,7 +59,7 @@ static uint16_t start(probe_resources *resources, const probe_packet *request) {
     uint samples_per_word = width ? 32u / width : 1;
     uint words = (total + samples_per_word - 1) / samples_per_word;
     if (hz < 10000 || hz > 20000000 || !total || words > PROBE_CAPTURE_WORDS || !mask || mode > 5 ||
-        (width ? (mode == 4 || mask != ((UINT32_C(1) << width) - 1)) : total > CAP_SAMPLES) ||
+        (width ? (mode == 4 || (mask & ~((UINT32_C(1) << width) - 1))) : total > CAP_SAMPLES) ||
         (mode == 4 && total < 5) ||
         ((mode == 1 || mode == 2) ? pin > 15 : pin != 0)) return STATUS_INVALID;
     if (capture.state == CAP_RUNNING) return STATUS_CONFLICT;
@@ -137,8 +137,10 @@ uint16_t probe_capture_command(probe_resources *resources, const probe_packet *r
         uint offset = probe_get16(request->payload), count = probe_get16(request->payload + 2);
         uint bits = (uint)capture.total * capture.width, words = (bits + 31) / 32;
         if (!count || count > 64 || offset >= words || count > words - offset) return STATUS_INVALID;
+        uint32_t word_mask = 0;
+        for (uint shift = 0; shift < 32; shift += capture.width) word_mask |= (uint32_t)capture.mask << shift;
         for (uint index = 0; index < count; ++index) {
-            uint32_t word = capture.samples[offset + index];
+            uint32_t word = capture.samples[offset + index] & word_mask;
             if (offset + index == words - 1 && bits % 32) word &= (UINT32_C(1) << (bits % 32)) - 1;
             probe_put32(reply + 4 * index, word);
         }

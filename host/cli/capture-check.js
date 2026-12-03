@@ -44,8 +44,31 @@ export async function checkPackedCapture(probe) {
             results.push({ width, requestedHz: hz, configuredHz: status.sampleHz, count, bytes: 4 * words });
         }
     }
+    const sparse = [];
+    for (const [width, mask] of [[8, 0xa5], [16, 0x8001]]) {
+        const count = 129, perWord = 32 / width, words = Math.ceil(count / perWord);
+        await probe.safety.keepalive();
+        await probe.capture.start({ hz: 1000000, count, width, mask, mode: 5 });
+        assert.equal((await captureResult(probe)).state, "done");
+        for (let offset = 0; offset < words; offset += 64) {
+            const block = await probe.capture.readPacked(offset, Math.min(64, words - offset));
+            for (let wordOffset = 0; wordOffset < block.length / 4; ++wordOffset) {
+                const word = block.readUInt32LE(4 * wordOffset);
+                for (let slot = 0; slot < perWord; ++slot) {
+                    const sample = (offset + wordOffset) * perWord + slot;
+                    assert.equal((word >>> (slot * width)) & ((1 << width) - 1),
+                        sample < count ? (words * perWord - 1 - sample) & mask : 0);
+                }
+            }
+        }
+        assert.deepEqual(await probe.capture.read(126, 3), Array.from({ length: 3 }, (_, index) =>
+            (words * perWord - 127 - index) & mask));
+        sparse.push({ width, mask, count });
+    }
     let rle = null;
     if ((await probe.system.capabilities()).captureRle) {
+        await probe.capture.start({ hz: 20000000, count: 4097, width: 16, mode: 5 });
+        assert.equal((await captureResult(probe)).state, "done");
         const countdown = await probe.capture.readRle(4033);
         assert.equal(countdown.nextOffset, 4097);
         assert.deepEqual(countdown.runs, Array.from({ length: 64 }, (_, index) => ({ length: 1, value: 64 - index })));
@@ -62,5 +85,5 @@ export async function checkPackedCapture(probe) {
         }
         rle = { constantSamples: count, constantChunks: chunks, countdownRuns: countdown.runs.length };
     }
-    return { capacityWords, results, rle, internalOnly: true, electricalVerification: false };
+    return { capacityWords, results, sparse, rle, internalOnly: true, electricalVerification: false };
 }

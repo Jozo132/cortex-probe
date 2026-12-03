@@ -220,7 +220,7 @@ export class CortexProbe extends EventEmitter {
         start: async ({ hz, count, width, mask = width === undefined ? 65535 : (1 << width) - 1, mode = 0, pin = 0 }) => {
             if (![hz, count, mask, mode, pin].every(Number.isInteger) || hz < 10000 || hz > 20000000 ||
             count < 1 || count > (width === undefined ? 4096 : 65535) || mask < 1 || mask > 65535 || mode < 0 || mode > 5 ||
-            (width !== undefined && (![1, 2, 4, 8, 16].includes(width) || mask !== (1 << width) - 1 || mode === 4)) ||
+                (width !== undefined && (![1, 2, 4, 8, 16].includes(width) || (mask & ~((1 << width) - 1)) !== 0 || mode === 4)) ||
                 (mode === 4 && count < 5) || ((mode === 1 || mode === 2) ? pin < 0 || pin > 15 : pin !== 0)) {
                 throw new RangeError("Invalid passive capture configuration");
             }
