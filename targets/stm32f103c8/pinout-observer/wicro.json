@@ -1,0 +1,9 @@
+{
+  "name": "cortex-probe-f103-pinout-observer",
+  "board": "stm32f103c8",
+  "framework": "bare-metal",
+  "build": {
+    "sources": ["main.c"],
+    "formats": ["hex"]
+  }
+}
