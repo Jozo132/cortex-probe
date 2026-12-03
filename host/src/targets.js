@@ -62,7 +62,8 @@ export function assessPinoutEvidence(policy, evidence) {
     validateBoardPolicy(policy);
     const issues = [];
     const text = value => typeof value === "string" && value.trim().length > 0;
-    if (!object(evidence) || evidence.schemaVersion !== 1 || evidence.profile !== policy.id ||
+    if (!object(evidence) || evidence.schemaVersion !== 1 || !["physical", "synthetic"].includes(evidence.source) ||
+        !text(evidence.recordedAt) || evidence.profile !== policy.id ||
         !text(evidence.probeSerial) || !/^[0-9a-f]{64}$/i.test(evidence.probeFirmwareSha256 ?? "") ||
         !text(evidence.targetIdentity) || !text(evidence.targetFirmware) || !text(evidence.supplyConditions) ||
         !Array.isArray(evidence.observations)) throw new Error("Invalid pinout evidence metadata");

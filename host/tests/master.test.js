@@ -2,7 +2,9 @@
 "use strict";
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { CortexProbe, ProbeError } from "../src/index.js";
 import { ReplayBackend } from "../src/replay.js";
@@ -153,7 +155,8 @@ test("STM32F1 debug ID decoding preserves raw supplied evidence", () => {
 test("pinout evidence rejects missing, mismatched and ambiguous observations", () => {
     const policy = JSON.parse(readFileSync(new URL("../targets/blue-pill-rp2350a.json", import.meta.url), "utf8"));
     const evidence = {
-        schemaVersion: 1, profile: policy.id, probeSerial: "synthetic", probeFirmwareSha256: "a".repeat(64),
+        schemaVersion: 1, source: "synthetic", recordedAt: "synthetic", profile: policy.id,
+        probeSerial: "synthetic", probeFirmwareSha256: "a".repeat(64),
         targetIdentity: "unknown", targetFirmware: "unknown", supplyConditions: "synthetic",
         observations: Object.entries(policy.pins).flatMap(([signal, pin]) =>
             (signal.startsWith("D") ? ["continuity", "low", "high"] : ["continuity", "functional"]).map(kind => ({
@@ -162,9 +165,17 @@ test("pinout evidence rejects missing, mismatched and ambiguous observations", (
             })))
     };
     assert.deepEqual(assessPinoutEvidence(policy, evidence), { complete: true, issues: [] });
+    const cli = fileURLToPath(new URL("../cli/cortex-probe.js", import.meta.url));
+    const run = input => spawnSync(process.execPath, [cli, "pinout-evidence", "-"], { input: JSON.stringify(input), encoding: "utf8" });
+    const complete = run(evidence);
+    assert.equal(complete.status, 0, complete.stderr);
+    assert.deepEqual(JSON.parse(complete.stdout), { complete: true, issues: [], source: "synthetic", physicalVerification: false, targetOperationsAuthorized: false });
     const missing = structuredClone(evidence);
     missing.observations.pop();
     assert.equal(assessPinoutEvidence(policy, missing).complete, false);
+    const incomplete = run(missing);
+    assert.equal(incomplete.status, 1, incomplete.stderr);
+    assert.equal(JSON.parse(incomplete.stdout).complete, false);
     const crossed = structuredClone(evidence);
     crossed.observations[0].observedTarget = "PA1";
     assert.equal(assessPinoutEvidence(policy, crossed).complete, false);
@@ -175,6 +186,7 @@ test("pinout evidence rejects missing, mismatched and ambiguous observations", (
     unknown.observations.push({ signal: "unexpected" });
     assert.equal(assessPinoutEvidence(policy, unknown).complete, false);
     assert.throws(() => assessPinoutEvidence(policy, { ...evidence, profile: "other" }), /metadata/);
+    assert.throws(() => assessPinoutEvidence(policy, { ...evidence, source: "unknown" }), /metadata/);
     const incompletePolicy = structuredClone(policy);
     delete incompletePolicy.pins.D3;
     assert.throws(() => assessPinoutEvidence(incompletePolicy, evidence), /mapping/);
