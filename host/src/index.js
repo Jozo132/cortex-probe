@@ -162,7 +162,7 @@ export class CortexProbe extends EventEmitter {
                 ...Array.from({ length: 12 }, (_, instance) => `PWM slice ${instance}`),
                 "UART1 internal loopback", "SPI1 internal loopback", "I2C1 configuration", "Resource exhaustion and recovery",
                 ...Array.from({ length: 8 }, (_, instance) => `Timer ${Math.floor(instance / 4)} alarm ${instance % 4} IRQ lateness (us)`),
-                "Independent grouped PIO/DMA transfers"];
+                "Independent grouped PIO/DMA transfers", "PIO instruction exhaustion and recovery"];
             const results = [];
             for (const [id, name] of tests.entries()) {
                 const data = await this.request(7, Buffer.of(id));

@@ -385,7 +385,44 @@ cleanup:
     return result;
 }
 
+static uint8_t check_instruction_exhaustion(probe_resources *resources, uint32_t *detail) {
+    PIO const blocks[] = {pio0, pio1, pio2};
+    uint16_t code[32];
+    for (uint index = 0; index < 32; ++index) code[index] = pio_encode_nop();
+    const pio_program_t full = {.instructions = code, .length = 32, .origin = -1};
+    const pio_program_t small = {.instructions = code, .length = 1, .origin = -1};
+    int offsets[] = {-1, -1, -1};
+    probe_pio_dma lease = {0};
+    uint8_t result = INTERNAL_BUSY;
+    uint32_t dma_before = 0;
+    for (uint channel = 0; channel < NUM_DMA_CHANNELS; ++channel) {
+        if (dma_channel_is_claimed(channel)) dma_before |= UINT32_C(1) << channel;
+    }
+    for (uint block = 0; block < 3; ++block) {
+        offsets[block] = pio_add_program(blocks[block], &full);
+        if (offsets[block] < 0) goto cleanup;
+    }
+    result = INTERNAL_FAIL;
+    if (probe_pio_dma_claim(resources, &lease, INTERNAL_OWNER, &small, 1, 1, NULL, 0)) goto cleanup;
+    for (uint channel = 0; channel < NUM_DMA_CHANNELS; ++channel) {
+        if (dma_channel_is_claimed(channel) != ((dma_before & (UINT32_C(1) << channel)) != 0)) goto cleanup;
+    }
+    pio_remove_program(blocks[1], &full, (uint)offsets[1]);
+    offsets[1] = -1;
+    if (!probe_pio_dma_claim(resources, &lease, INTERNAL_OWNER, &small, 1, 1, NULL, 0)) goto cleanup;
+    if (lease.pio != blocks[1]) goto cleanup;
+    result = INTERNAL_PASS;
+    *detail = 3;
+cleanup:
+    probe_pio_dma_release(resources, &lease);
+    for (uint block = 0; block < 3; ++block) {
+        if (offsets[block] >= 0) pio_remove_program(blocks[block], &full, (uint)offsets[block]);
+    }
+    return result;
+}
+
 uint8_t probe_internal_test(probe_resources *resources, uint8_t test, uint32_t *detail) {
+    if (test == 68) return check_instruction_exhaustion(resources, detail);
     if (test == 67) return check_engine_groups(resources, detail);
     if (test >= 59) return check_alarm(resources, test - 59, detail);
     if (test == 58) return check_exhaustion(detail);
