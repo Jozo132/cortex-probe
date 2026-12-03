@@ -44,6 +44,18 @@ The host provides offline version-1 STM32F103C8T6 nominal memory metadata and a 
 
 The host can decode an already-supplied STM32F1 DBGMCU ID value using the device and revision field positions in [ST's CMSIS device header](https://github.com/STMicroelectronics/cmsis-device-f1/blob/master/Include/stm32f103xb.h). This does not read a target, identify an exact part, validate provenance, or establish authenticity; raw and reserved bits are retained.
 
+## First Target Pinout Validation
+
+Before GPIO characterization or other pin-driven experiments, validate the entire Profile A wiring as the first target hardware test. The mapping is a hypothesis, not a result; neither the JSON descriptor nor successful probe register readback proves a connection.
+
+1. With USB and all other power disconnected from both boards, independently verify common ground, the shared 3.3 V connection and each specified signal path from its probe GPIO to the actual STM32 signal. Check for miswires and shorts, taking board pull resistors and other onboard circuitry into account. This requires an appropriate continuity instrument and access to reliable board pin identification; no such measurement is provided by the probe.
+2. Verify the shared rail, regulator load capacity and backfeeding constraints before applying USB power. The STM32 remains powered in BOOTSEL and probe resets; NRST is not a power cycle.
+3. Before driving any signal, establish the target-side pin configuration and safe direction. Validate GP16/GP17 as SWDIO/SWCLK using a suitable independent observation method before relying on SWD to provision any target-side test firmware. Do not drive into an unknown or actively driven target output. GP22 is open-drain-only; GP19/PB3 may be a target debug output. The current firmware provides neither target-side pin control nor a physical SWD transport.
+4. Once suitable target-side observation exists, validate each D0-D15 connection individually against the actual STM32 pin, including low and high states and unintended responses on other target pins where safe. Record raw stimulus, measured target pin and level, relevant pin modes, firmware identities, measurement method and failures. Also validate the debug and reset nets separately without treating a reset as a supply interruption.
+5. On a missing, unexpected or ambiguous observation, stop pin-driven testing, retain the evidence and correct wiring or revise the mapping and its tests before repeating validation. Do not infer the correct physical pin from the same mapping under test. Only proceed to GPIO characterization after every applicable mapping has independent evidence and the remaining electrical limitations are understood.
+
+No pinout validation has been performed. The hardware transport, controlled stimulus and target-side observer needed to automate the powered portion are not implemented; absent independent observation equipment or suitable target-side firmware, this gate remains open.
+
 ## Synthetic SWD
 
 The native-only SWD core encodes individual DP/AP transfers, checks ACK and data parity, completes posted AP reads through DP RDBUFF, and implements synthetic SWJ selection and bounded WAIT retries. A synthetic controller arbitrates Master and DAP owner tokens and can release its backend on reset. It assumes one turnaround cycle and no data phase after WAIT or FAULT. The caller must select the AP bank; the controller is not thread-safe and has no session, resource-manager or watchdog integration. Tests use scripted bits, not an emulated target or electrical measurements. There is no physical backend, Master command or CMSIS-DAP transfer implementation. DAP still refuses connection, and this core is not linked into application firmware.
