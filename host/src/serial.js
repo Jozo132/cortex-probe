@@ -8,6 +8,24 @@ import { setTimeout as delay } from "node:timers/promises";
 /** @param {string} path */
 const attribute = async path => (await readFile(path, "utf8")).trim();
 
+/** @param {string} [root] */
+export async function listUsbDevices(root = "/sys/bus/usb/devices") {
+    const devices = [];
+    for (const name of await readdir(root)) {
+        const path = join(root, name);
+        try {
+            const [vid, pid, serial] = await Promise.all([
+                attribute(join(path, "idVendor")), attribute(join(path, "idProduct")), attribute(join(path, "serial"))
+            ]);
+            devices.push({ vid: vid.toLowerCase(), pid: pid.toLowerCase(), serial });
+        } catch (error) {
+            const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+            if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ENODEV") throw error;
+        }
+    }
+    return devices;
+}
+
 /** @param {string} serial */
 export async function waitForBootsel(serial) {
     const root = "/sys/bus/usb/devices";

@@ -8,6 +8,7 @@ import { CortexProbe, ProbeError } from "../src/index.js";
 import { ReplayBackend } from "../src/replay.js";
 import { captureVcd } from "../src/vcd.js";
 import { validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
+import { classifyProbe, executeInstall, validateUf2 } from "../src/install.js";
 import { readFileSync } from "node:fs";
 import { crc32, Decoder, encode } from "../src/wire.js";
 
@@ -42,6 +43,56 @@ function link() {
     };
 }
 
+test("installer classifies one exact serial without confusing ROM and application", () => {
+    const serial = "CF6088FCDF03D1A3", application = { vid: "1209", pid: "0001" };
+    const rom = { vid: "2e8a", pid: "000f", serial };
+    const app = { ...application, serial };
+    const ports = [{ serial, master: "/dev/a", tunnel: "/dev/b" }];
+    assert.equal(classifyProbe([], [], serial, application), "disconnected");
+    assert.equal(classifyProbe([rom], [], serial, application), "rom");
+    assert.equal(classifyProbe([app], ports, serial, application), "application");
+    assert.equal(classifyProbe([app], [], serial, application), "unresponsive");
+    assert.throws(() => classifyProbe([rom, app], ports, serial, application), /Ambiguous/);
+    assert.throws(() => classifyProbe([], [], "", application), /serial/);
+    assert.equal(classifyProbe([{ ...rom, serial: "0000000000000000" }], [], serial, application), "disconnected");
+});
+
+test("installer requires backup and verified application before promotion", async () => {
+    const calls = [];
+    const operations = Object.fromEntries(["enterRom", "inspect", "buildAndTest", "backup", "flash", "reboot", "verify", "promote"]
+        .map(name => [name, async () => { calls.push(name); }]));
+    operations.detect = async () => "rom";
+    await executeInstall(/** @type {any} */ (operations));
+    assert.deepEqual(calls, ["inspect", "buildAndTest", "backup", "flash", "reboot", "verify", "promote"]);
+    calls.length = 0;
+    operations.detect = async () => "application";
+    operations.backup = async () => { throw new Error("backup failed"); };
+    await assert.rejects(executeInstall(/** @type {any} */ (operations)), /backup failed/);
+    assert.deepEqual(calls, ["enterRom", "inspect", "buildAndTest"]);
+    calls.length = 0;
+    operations.backup = async () => { calls.push("backup"); };
+    operations.verify = async () => { throw new Error("verify failed"); };
+    await assert.rejects(executeInstall(/** @type {any} */ (operations)), /verify failed/);
+    assert.ok(!calls.includes("promote"));
+    calls.length = 0;
+    operations.detect = async () => "unresponsive";
+    await assert.rejects(executeInstall(/** @type {any} */ (operations)), /unresponsive/);
+    assert.deepEqual(calls, []);
+});
+
+test("installer rejects malformed or out-of-range UF2 writes", () => {
+    const image = Buffer.alloc(512);
+    image.writeUInt32LE(0x0a324655, 0); image.writeUInt32LE(0x9e5d5157, 4);
+    image.writeUInt32LE(0x2000, 8); image.writeUInt32LE(0x10000000, 12);
+    image.writeUInt32LE(256, 16); image.writeUInt32LE(1, 24);
+    image.writeUInt32LE(0xe48bff59, 28); image.writeUInt32LE(0x0ab16f30, 508);
+    assert.deepEqual(validateUf2(image, 2097152), { blocks: 1, minAddress: 0x10000000, maxAddressExclusive: 0x10000100 });
+    image.writeUInt32LE(0x10200000, 12);
+    assert.throws(() => validateUf2(image, 4194304), /Unsafe/);
+    image.writeUInt32LE(0x10000000, 12); image.writeUInt32LE(0, 28);
+    assert.throws(() => validateUf2(image, 2097152), /Unsafe/);
+});
+
 test("target metadata remains offline and board policies deny target operations", () => {
     const target = JSON.parse(readFileSync(new URL("../targets/stm32f103c8t6.json", import.meta.url), "utf8"));
     const policy = JSON.parse(readFileSync(new URL("../targets/blue-pill-rp2350a.json", import.meta.url), "utf8"));
@@ -73,6 +124,17 @@ test("connected profile only executes the GPIO register diagnostic", async () =>
     assert.equal(result.results[0].status, "pass");
     assert.ok(result.results.slice(1).every(entry => entry.status === "protected" && entry.reason === "connected-target profile"));
     assert.equal(channel.requests.length, 2);
+    await probe.close();
+});
+
+test("unknown profile never triggers internal diagnostics", async () => {
+    const channel = link();
+    const probe = await CortexProbe.connect({ transport: channel.transport });
+    const pending = probe.diagnostics.selfTest();
+    await Promise.resolve();
+    channel.send({ ...channel.requests[0], flags: 1, payload: Buffer.from('{"profile":"future-profile"}') });
+    await assert.rejects(pending, /Unknown probe profile/);
+    assert.equal(channel.requests.length, 1);
     await probe.close();
 });
 

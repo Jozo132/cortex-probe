@@ -153,6 +153,9 @@ export class CortexProbe extends EventEmitter {
         },
         selfTest: async () => {
             const identity = await this.system.info();
+            if (!["blackpill-standalone", "blackpill-bluepill-profile-a"].includes(identity.profile)) {
+                throw new Error("Unknown probe profile; internal diagnostics are disabled");
+            }
             const connected = identity.profile === "blackpill-bluepill-profile-a";
             const tests = ["GPIO register state", "SRAM patterns", "PIO execution", "DMA chain and raw IRQ flags",
                 "Hardware alarm IRQ", "PWM controller", "UART internal loopback", "SPI internal loopback", "I2C configuration",

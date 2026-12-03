@@ -15,7 +15,8 @@ import { waitForBootsel } from "../src/serial.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({ options: { serial: { type: "string" }, picotool: { type: "string" },
-    "sdk-path": { type: "string" }, seconds: { type: "string", default: "10" } } });
+    "sdk-path": { type: "string" }, "confirm-no-target": { type: "boolean" }, seconds: { type: "string", default: "10" } } });
+assert.ok(values["confirm-no-target"], "The development runner requires --confirm-no-target; use the installer for a connected profile");
 const seconds = Number(values.seconds);
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && seconds <= 300, "--seconds must be 1-300");
 assert.equal(process.platform, "linux", "Automated development currently requires Linux USB discovery");
@@ -67,7 +68,7 @@ try {
     report.git = { commit: run("git", ["rev-parse", "HEAD"], true).trim(),
         dirty: Boolean(run("git", ["status", "--porcelain"], true).trim()) };
     const sdk = values["sdk-path"] ? [`-DPICO_SDK_PATH=${resolve(values["sdk-path"] )}`] : [];
-    run("cmake", ["-S", ".", "-B", "build", `-DPROBE_BUILD_ID=${buildId}`, ...sdk]);
+    run("cmake", ["-S", ".", "-B", "build", "-DPROBE_PROFILE=blackpill-standalone", `-DPROBE_BUILD_ID=${buildId}`, ...sdk]);
     run("cmake", ["--build", "build"]);
     const cache = await readFile(join(root, "build/CMakeCache.txt"), "utf8");
     report.configuration = Object.fromEntries([...cache.matchAll(/^(PICO_BOARD|PICO_PLATFORM|PICO_SDK_PATH|CMAKE_BUILD_TYPE|PROBE_\w+):[^=]+=(.*)$/gm)]

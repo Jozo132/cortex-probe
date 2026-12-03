@@ -28,12 +28,26 @@ picotool reboot --ser YOUR_PROBE_SERIAL
 
 Use a USB-enabled `picotool`, or install the UF2 on the matching ROM drive. The Master command releases leases, stops Tunnel loopback, and disconnects the application USB functions. It does not write flash or touch the target. Linux verifies that ROM BOOTSEL enumerates with the same serial; on other systems the CLI requires `--port` and can only report the Master acknowledgement. Keep the physical BOOTSEL procedure as a recovery path for older or nonbooting firmware.
 
+### ROM-first installer
+
+On Linux, after physically identifying the board and confirming its flash size from reliable hardware information, use:
+
+```sh
+node host/cli/install.js --serial YOUR_PROBE_SERIAL --profile blackpill-bluepill-profile-a \
+	--flash-bytes VERIFIED_FLASH_SIZE_IN_BYTES --confirm-write \
+	--sdk-path /path/to/pico-sdk --picotool /path/to/usb-enabled/picotool
+```
+
+The installer recognizes the selected serial in ROM or application mode and refuses disconnected, incomplete, unresponsive or ambiguous identities. Before writing it identifies the RP2350 A2/QFN60, builds and tests the requested profile, validates UF2 addresses, and saves and verifies the entire operator-specified flash range. It loads the UF2 with verification, without requesting a full-chip erase. After reboot it checks the build identity, passive GPIO register state, both CDC interfaces, Tunnel software loopback, and DAP identification and connection refusal. It records a report and promotes a last-known-good image only after these checks. A failed installation retains the backup and report under `build/validation`.
+
+The flash size is an operator assertion, not a hardware measurement. `picotool` guesses its size from flash contents and often cannot determine it on an erased device; any available conflicting guess stops installation. Verify the flash part and size independently before using this command. The installer cannot establish wiring, voltage, isolation, power sequencing, or ROM/reset pin behavior. It has only been tested offline, not on the newly assembled hardware. For an unwired board, `blackpill-standalone` additionally requires `--confirm-no-target`.
+
 ## Automated development
 
 On Linux, install the host dependencies with `npm --prefix host ci` and start with a BOOTSEL-capable Cortex-probe application and no external wiring. Close other probe sessions. Use a USB-enabled `picotool` with permission to access the matching ROM device, and a cached SDK path or `--sdk-path /path/to/pico-sdk`.
 
 ```sh
-npm --prefix host run develop -- --serial YOUR_PROBE_SERIAL --picotool /path/to/picotool --seconds 30
+npm --prefix host run develop -- --confirm-no-target --serial YOUR_PROBE_SERIAL --picotool /path/to/picotool --seconds 30
 ```
 
 The command builds, runs native and host tests, selects the serial in application and ROM modes, saves and verifies a pre-flash UF2, flashes with readback verification, and checks the running build ID. It then runs internal diagnostics, timing, capture, and concurrent USB checks. Reports, flashed UF2s, and pre-flash images live under `build/validation/<buildId>/`; only a hardware-validated image replaces `build/recovery/<serial>/last-known-good.uf2`. Benchmarks compare with the latest passing run for the same serial, workload version, duration, host CPU and runtime, benchmark source and lockfile hashes, USB IDs, probe build settings, board profile and measured clock configuration, even after runs with different settings. The report names the baseline build and flags drops over 10% separately from functional failures. The SDK path is included, but changes within that path are not fingerprinted; review SDK and compiler changes before interpreting comparisons. Change the workload version when the concurrent benchmark changes. Do not run overlapping deployments from the same workspace.
