@@ -6,6 +6,10 @@ Cortex-probe is an open-source RP2350A instrument for embedded development and r
 
 Use CMake 3.20+, Ninja, an Arm bare-metal GCC with Newlib and the C++ runtime, and the official Pico SDK with its TinyUSB submodule initialized. The initial local build used Pico SDK 2.2.0, TinyUSB 0.18.0, CMake 3.28.3 and Arm GCC 13.2.1. The SDK can build/fetch `picotool` for generation of UF2 output; supply a matching SDK-supported installation for offline builds.
 
+All firmware configurations share the SDK checkout and default to `build-deps` for the SDK's `picotool` cache, rather than downloading a copy per build directory. Set `PICOTOOL_FETCH_FROM_GIT_PATH` in CMake or the environment to share a different cache, including across projects; an explicitly installed `picotool` package is also supported by the SDK. Populate a new shared cache once before running concurrent first builds. For offline configuration, use an already populated cache and pass `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`. The native tests use the host C compiler and do not download or use the Pico SDK; they cannot share the ARM compiler's build artifacts.
+
+For USB installation and firmware generation with the same tool, build a USB-enabled picotool from an existing source checkout and install it into the shared cache with `PICOTOOL_FLAT_INSTALL=ON` and `CMAKE_INSTALL_PREFIX` set to the cache path. The host runners prefer this shared executable when it supports USB, otherwise they retain the `build/picotool-usb/picotool` fallback. `--picotool` and `PICOTOOL` override either choice. A custom CMake-only cache path must also be passed through `PICOTOOL_FETCH_FROM_GIT_PATH` or `--picotool` for the host runners.
+
 ```sh
 git -C /path/to/pico-sdk submodule update --init lib/tinyusb
 cmake -S . -B build -G Ninja -DPICO_SDK_PATH=/path/to/pico-sdk
@@ -44,7 +48,7 @@ The installer recognizes the selected serial in ROM or application mode and refu
 
 **Hard-wired target:** The legacy backup is electrically unsafe and must never be restored or booted with this target attached. Do not reboot or power-cycle into an unknown or legacy image. If installation fails, keep or return the probe to ROM BOOTSEL without booting the existing flash and investigate; install only the connected-profile Cortex-probe firmware after its prerequisites are met. Software cannot guarantee electrical safety in ROM or before application startup.
 
-The flash size is an operator assertion, not a hardware measurement. `picotool` guesses its size from flash contents and often cannot determine it on an erased device; any available conflicting guess stops installation. Verify the flash part and size independently before using this command. The installer cannot establish wiring, voltage, isolation, power sequencing, or ROM/reset pin behavior. It has only been tested offline, not on the newly assembled hardware. For an unwired board, `blackpill-standalone` additionally requires `--confirm-no-target`.
+The flash size is an operator assertion, not a hardware measurement. `picotool` guesses its size from flash contents and often cannot determine it on an erased device; any available conflicting guess stops installation. Verify the flash part and size independently before using this command. The installer cannot establish wiring, voltage, isolation, power sequencing, or ROM/reset pin behavior. For an unwired board, `blackpill-standalone` additionally requires `--confirm-no-target`.
 
 ## Automated development
 

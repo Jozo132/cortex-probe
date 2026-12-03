@@ -62,6 +62,8 @@ Before GPIO characterization or other pin-driven experiments, validate the entir
 
 No pinout validation has been performed. The hardware transport, controlled stimulus and target-side observer needed to automate the powered portion are not implemented; absent independent observation equipment or suitable target-side firmware, this gate remains open.
 
+`assessPinoutEvidence` in the host target utilities can check the structure of separately recorded signal observations against the policy, including all 21 required signal names, continuity and functional observations, and both driven levels for D0-D15. Its `complete` result only means the supplied fields and mappings satisfy these structural checks: it does not authenticate evidence, verify electrical safety, check power or ground, or authorize target operations. It does not collect measurements or change the current deny-all policy.
+
 ## Synthetic SWD
 
 The native-only SWD core encodes individual DP/AP transfers, checks ACK and data parity, completes posted AP reads through DP RDBUFF, and implements synthetic SWJ selection and bounded WAIT retries. A synthetic controller arbitrates Master and DAP owner tokens and can release its backend on reset. It assumes one turnaround cycle and no data phase after WAIT or FAULT. The caller must select the AP bank; the controller is not thread-safe and has no session, resource-manager or watchdog integration. Tests use scripted bits, not an emulated target or electrical measurements. There is no physical backend, Master command or CMSIS-DAP transfer implementation. DAP still refuses connection, and this core is not linked into application firmware.

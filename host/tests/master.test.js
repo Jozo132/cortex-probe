@@ -7,8 +7,8 @@ import test from "node:test";
 import { CortexProbe, ProbeError } from "../src/index.js";
 import { ReplayBackend } from "../src/replay.js";
 import { captureVcd } from "../src/vcd.js";
-import { decodeStm32F1DebugId, validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
-import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, validateUf2 } from "../src/install.js";
+import { assessPinoutEvidence, decodeStm32F1DebugId, validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
+import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, selectPicotool, validateUf2 } from "../src/install.js";
 import { readFileSync } from "node:fs";
 import { crc32, Decoder, encode } from "../src/wire.js";
 
@@ -55,6 +55,14 @@ test("installer classifies one exact serial without confusing ROM and applicatio
     assert.throws(() => classifyProbe([rom, app], ports, serial, application), /Ambiguous/);
     assert.throws(() => classifyProbe([], [], "", application), /serial/);
     assert.equal(classifyProbe([{ ...rom, serial: "0000000000000000" }], [], serial, application), "disconnected");
+});
+
+test("host runners prefer a USB-capable shared picotool", () => {
+    const root = "/project";
+    assert.equal(selectPicotool(root, "/custom/tool", undefined, () => { throw new Error("must not probe override"); }), "/custom/tool");
+    assert.equal(selectPicotool(root, undefined, undefined, () => true), "/project/build-deps/picotool/picotool");
+    assert.equal(selectPicotool(root, undefined, "/shared", () => true), "/shared/picotool/picotool");
+    assert.equal(selectPicotool(root, undefined, undefined, () => false), "/project/build/picotool-usb/picotool");
 });
 
 test("installer marks a nonresponding or misidentified Master as unresponsive", async () => {
@@ -140,6 +148,36 @@ test("STM32F1 debug ID decoding preserves raw supplied evidence", () => {
         raw: 0xffffffff, deviceId: 0xfff, revisionId: 0xffff, reservedBits: 15, authenticity: "unverified"
     });
     for (const invalid of [-1, 0x100000000, 1.5, NaN]) assert.throws(() => decodeStm32F1DebugId(invalid), RangeError);
+});
+
+test("pinout evidence rejects missing, mismatched and ambiguous observations", () => {
+    const policy = JSON.parse(readFileSync(new URL("../targets/blue-pill-rp2350a.json", import.meta.url), "utf8"));
+    const evidence = {
+        schemaVersion: 1, profile: policy.id, probeSerial: "synthetic", probeFirmwareSha256: "a".repeat(64),
+        targetIdentity: "unknown", targetFirmware: "unknown", supplyConditions: "synthetic",
+        observations: Object.entries(policy.pins).flatMap(([signal, pin]) =>
+            (signal.startsWith("D") ? ["continuity", "low", "high"] : ["continuity", "functional"]).map(kind => ({
+                signal, kind, probe: pin.probe, observedTarget: pin.target, result: "pass", method: "synthetic",
+                stimulus: "synthetic", targetState: "synthetic", raw: "synthetic"
+            })))
+    };
+    assert.deepEqual(assessPinoutEvidence(policy, evidence), { complete: true, issues: [] });
+    const missing = structuredClone(evidence);
+    missing.observations.pop();
+    assert.equal(assessPinoutEvidence(policy, missing).complete, false);
+    const crossed = structuredClone(evidence);
+    crossed.observations[0].observedTarget = "PA1";
+    assert.equal(assessPinoutEvidence(policy, crossed).complete, false);
+    const duplicate = structuredClone(evidence);
+    duplicate.observations.push(duplicate.observations[0]);
+    assert.equal(assessPinoutEvidence(policy, duplicate).complete, false);
+    const unknown = structuredClone(evidence);
+    unknown.observations.push({ signal: "unexpected" });
+    assert.equal(assessPinoutEvidence(policy, unknown).complete, false);
+    assert.throws(() => assessPinoutEvidence(policy, { ...evidence, profile: "other" }), /metadata/);
+    const incompletePolicy = structuredClone(policy);
+    delete incompletePolicy.pins.D3;
+    assert.throws(() => assessPinoutEvidence(incompletePolicy, evidence), /mapping/);
 });
 
 test("target metadata remains offline and board policies deny target operations", () => {

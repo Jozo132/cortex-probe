@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { CortexProbe, listProbes } from "../src/index.js";
+import { selectPicotool } from "../src/install.js";
 import { waitForBootsel } from "../src/serial.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -20,7 +21,7 @@ assert.ok(values["confirm-no-target"], "The development runner requires --confir
 const seconds = Number(values.seconds);
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && seconds <= 300, "--seconds must be 1-300");
 assert.equal(process.platform, "linux", "Automated development currently requires Linux USB discovery");
-const picotool = values.picotool ?? process.env.PICOTOOL ?? join(root, "build/picotool-usb/picotool");
+const picotool = selectPicotool(root, values.picotool ?? process.env.PICOTOOL, process.env.PICOTOOL_FETCH_FROM_GIT_PATH);
 const buildId = randomBytes(12).toString("hex");
 const output = join(root, "build/validation", buildId);
 const recovery = join(root, "build/recovery");

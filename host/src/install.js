@@ -1,6 +1,20 @@
 // @ts-check
 "use strict";
 
+import { execFileSync } from "node:child_process";
+import { join, resolve } from "node:path";
+
+/** @param {string} root @param {string | undefined} explicit @param {string | undefined} cache
+ * @param {(path: string) => boolean} [supportsUsb] */
+export function selectPicotool(root, explicit, cache, supportsUsb = path => {
+    try { return execFileSync(path, ["help", "info"], { encoding: "utf8", timeout: 5000 }).includes("--ser <ser>"); }
+    catch { return false; }
+}) {
+    if (explicit) return explicit;
+    const shared = join(resolve(root, cache || "build-deps"), "picotool", "picotool");
+    return supportsUsb(shared) ? shared : join(root, "build/picotool-usb/picotool");
+}
+
 /** @param {{vid: string, pid: string, serial: string}[]} devices
  * @param {{serial: string, master?: string, tunnel?: string}[]} ports
  * @param {string} serial @param {{vid: string, pid: string}} application */

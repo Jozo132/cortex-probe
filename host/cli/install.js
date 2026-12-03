@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getDeviceList, InEndpoint, OutEndpoint } from "usb";
 import { CortexProbe, listProbes } from "../src/index.js";
-import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, validateUf2 } from "../src/install.js";
+import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, selectPicotool, validateUf2 } from "../src/install.js";
 import { listUsbDevices, waitForBootsel } from "../src/serial.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -37,7 +37,7 @@ const serial = /** @type {string} */ (values.serial);
 const profile = /** @type {string} */ (values.profile);
 const usb = { vid: values.vid.toLowerCase(), pid: values.pid.toLowerCase() };
 const rom = ["--ser", serial, "--vid", "0x2e8a", "--pid", "0x000f"];
-const picotool = values.picotool ?? process.env.PICOTOOL ?? join(root, "build/picotool-usb/picotool");
+const picotool = selectPicotool(root, values.picotool ?? process.env.PICOTOOL, process.env.PICOTOOL_FETCH_FROM_GIT_PATH);
 const buildId = randomBytes(12).toString("hex");
 const output = join(root, "build/validation", buildId);
 const build = join(root, "build/install", profile);

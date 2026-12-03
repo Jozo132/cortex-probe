@@ -56,3 +56,43 @@ export function validateBoardPolicy(policy) {
         !object(policy.pins) || !Array.isArray(policy.protectedResources)) throw new Error("Invalid or unsafe board policy");
     return structuredClone(policy);
 }
+
+/** @param {any} policy @param {any} evidence */
+export function assessPinoutEvidence(policy, evidence) {
+    validateBoardPolicy(policy);
+    const issues = [];
+    const text = value => typeof value === "string" && value.trim().length > 0;
+    if (!object(evidence) || evidence.schemaVersion !== 1 || evidence.profile !== policy.id ||
+        !text(evidence.probeSerial) || !/^[0-9a-f]{64}$/i.test(evidence.probeFirmwareSha256 ?? "") ||
+        !text(evidence.targetIdentity) || !text(evidence.targetFirmware) || !text(evidence.supplyConditions) ||
+        !Array.isArray(evidence.observations)) throw new Error("Invalid pinout evidence metadata");
+    const entries = Object.entries(policy.pins);
+    const requiredSignals = [...Array.from({ length: 16 }, (_, index) => `D${index}`), "swdio", "swclk", "tdi", "tdo", "reset"];
+    if (!entries.length || entries.some(([, pin]) => !object(pin) || !integer(pin.probe) || !text(pin.target)) ||
+        entries.length !== requiredSignals.length || requiredSignals.some(signal => !Object.hasOwn(policy.pins, signal)) ||
+        new Set(entries.map(([, pin]) => pin.probe)).size !== entries.length ||
+        new Set(entries.map(([, pin]) => pin.target)).size !== entries.length) throw new Error("Invalid pin mapping");
+    const signals = new Set(entries.map(([signal]) => signal));
+    for (const observation of evidence.observations) {
+        if (!object(observation) || !signals.has(observation.signal)) {
+            issues.push("Unexpected or invalid signal observation");
+        }
+    }
+    for (const [signal, pin] of entries) {
+        const observations = evidence.observations.filter(observation => object(observation) && observation.signal === signal);
+        const required = /^D(?:[0-9]|1[0-5])$/.test(signal) ? ["continuity", "low", "high"] : ["continuity", "functional"];
+        for (const kind of required) {
+            const matches = observations.filter(observation => observation.kind === kind);
+            if (matches.length !== 1) {
+                issues.push(`${signal}: expected one ${kind} observation`);
+                continue;
+            }
+            const observation = matches[0];
+            if (observation.probe !== pin.probe || observation.observedTarget !== pin.target || observation.result !== "pass" ||
+                !text(observation.method) || !text(observation.stimulus) || !text(observation.targetState) ||
+                !text(observation.raw)) issues.push(`${signal}: ${kind} observation failed or mismatched`);
+        }
+        if (observations.some(observation => !required.includes(observation.kind))) issues.push(`${signal}: unexpected observation kind`);
+    }
+    return { complete: issues.length === 0, issues };
+}
