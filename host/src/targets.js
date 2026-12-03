@@ -11,6 +11,13 @@ function integer(value) {
     return Number.isSafeInteger(value) && /** @type {number} */ (value) >= 0;
 }
 
+/** @param {number} raw */
+export function decodeStm32F1DebugId(raw) {
+    if (!integer(raw) || raw > 0xffffffff) throw new RangeError("Expected an unsigned 32-bit debug ID");
+    return { raw, deviceId: raw & 0xfff, revisionId: raw >>> 16,
+        reservedBits: (raw >>> 12) & 0xf, authenticity: "unverified" };
+}
+
 /** @param {any} descriptor */
 export function validateTargetDescriptor(descriptor) {
     if (!object(descriptor) || descriptor.schemaVersion !== 1 || typeof descriptor.id !== "string" || !descriptor.id ||

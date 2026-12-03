@@ -7,7 +7,7 @@ import test from "node:test";
 import { CortexProbe, ProbeError } from "../src/index.js";
 import { ReplayBackend } from "../src/replay.js";
 import { captureVcd } from "../src/vcd.js";
-import { validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
+import { decodeStm32F1DebugId, validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
 import { classifyProbe, classifyResponsiveProbe, executeInstall, validateUf2 } from "../src/install.js";
 import { readFileSync } from "node:fs";
 import { crc32, Decoder, encode } from "../src/wire.js";
@@ -100,11 +100,30 @@ test("installer rejects malformed or out-of-range UF2 writes", () => {
     assert.throws(() => validateUf2(image, 2097152), /Unsafe/);
 });
 
+test("STM32F1 debug ID decoding preserves raw supplied evidence", () => {
+    assert.deepEqual(decodeStm32F1DebugId(0x10010410), {
+        raw: 0x10010410, deviceId: 0x410, revisionId: 0x1001, reservedBits: 0, authenticity: "unverified"
+    });
+    assert.deepEqual(decodeStm32F1DebugId(0xffffffff), {
+        raw: 0xffffffff, deviceId: 0xfff, revisionId: 0xffff, reservedBits: 15, authenticity: "unverified"
+    });
+    for (const invalid of [-1, 0x100000000, 1.5, NaN]) assert.throws(() => decodeStm32F1DebugId(invalid), RangeError);
+});
+
 test("target metadata remains offline and board policies deny target operations", () => {
     const target = JSON.parse(readFileSync(new URL("../targets/stm32f103c8t6.json", import.meta.url), "utf8"));
     const policy = JSON.parse(readFileSync(new URL("../targets/blue-pill-rp2350a.json", import.meta.url), "utf8"));
     assert.equal(validateTargetDescriptor(target).silicon.architecture, "armv7-m");
     assert.equal(validateBoardPolicy(policy).targetId, target.id);
+    const targetPins = [...Array.from({ length: 11 }, (_, index) => `PA${index}`), "PB6", "PB7", "PB8", "PB9", "PB0"];
+    for (const [index, pin] of targetPins.entries()) assert.deepEqual(policy.pins[`D${index}`], { probe: index, target: pin });
+    assert.deepEqual([policy.pins.swdio, policy.pins.swclk, policy.pins.tdi, policy.pins.tdo], [
+        { probe: 16, target: "PA13" }, { probe: 17, target: "PA14" },
+        { probe: 18, target: "PA15" }, { probe: 19, target: "PB3" }
+    ]);
+    assert.deepEqual(policy.pins.reset, { probe: 22, target: "NRST", electricalMode: "open-drain-only" });
+    assert.deepEqual(policy.ground, { probe: "GND", target: "GND" });
+    assert.deepEqual(policy.protectedResources, [20, 21, 23, 24, 25, 26, 27, 28, 29].map(pin => `probe.GP${pin}`));
     assert.throws(() => validateBoardPolicy({ ...policy, allowedOperations: ["read"] }), /unsafe/);
     assert.throws(() => validateBoardPolicy({ ...policy, electrical: { ...policy.electrical, isolationAvailable: true } }), /unsafe/);
     assert.throws(() => validateTargetDescriptor({ ...target, memory: [...target.memory, target.memory[0]] }), /memory/);
