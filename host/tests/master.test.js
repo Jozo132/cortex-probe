@@ -9,7 +9,7 @@ import test from "node:test";
 import { CortexProbe, ProbeError } from "../src/index.js";
 import { ReplayBackend } from "../src/replay.js";
 import { captureVcd } from "../src/vcd.js";
-import { assessPinoutEvidence, decodeStm32F1DebugId, validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
+import { assessPinoutEvidence, assessPinWalk, decodeStm32F1DebugId, validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
 import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, selectPicotool, validateUf2 } from "../src/install.js";
 import { readFileSync } from "node:fs";
 import { crc32, Decoder, encode } from "../src/wire.js";
@@ -190,6 +190,45 @@ test("pinout evidence rejects missing, mismatched and ambiguous observations", (
     const incompletePolicy = structuredClone(policy);
     delete incompletePolicy.pins.D3;
     assert.throws(() => assessPinoutEvidence(incompletePolicy, evidence), /mapping/);
+});
+
+test("pin walk checks raw STM32 snapshots for crossed and shorted data pins", () => {
+    const policy = JSON.parse(readFileSync(new URL("../targets/blue-pill-rp2350a.json", import.meta.url), "utf8"));
+    const walk = { schemaVersion: 1, source: "synthetic", profile: policy.id,
+        observations: Array.from({ length: 16 }, (_, index) => {
+            const signal = `D${index}`, pin = policy.pins[signal], bit = Number(pin.target.slice(2));
+            return { signal, probe: pin.probe, low: { gpioA: 0, gpioB: 0 },
+                high: { gpioA: pin.target[1] === "A" ? 1 << bit : 0, gpioB: pin.target[1] === "B" ? 1 << bit : 0 } };
+        }) };
+    assert.deepEqual(assessPinWalk(policy, walk), { complete: true, issues: [] });
+    const cli = fileURLToPath(new URL("../cli/cortex-probe.js", import.meta.url));
+    const run = input => spawnSync(process.execPath, [cli, "pinout-walk", "-"], { input: JSON.stringify(input), encoding: "utf8" });
+    const result = run(walk);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { complete: true, issues: [], source: "synthetic", physicalVerification: false, targetOperationsAuthorized: false });
+    const crossed = structuredClone(walk);
+    crossed.observations[0].high.gpioA = 2;
+    assert.equal(assessPinWalk(policy, crossed).complete, false);
+    assert.equal(run(crossed).status, 1);
+    const shorted = structuredClone(walk);
+    shorted.observations[0].high.gpioA = 3;
+    assert.equal(assessPinWalk(policy, shorted).complete, false);
+    const stuck = structuredClone(walk);
+    stuck.observations[0].low.gpioA = 1;
+    assert.equal(assessPinWalk(policy, stuck).complete, false);
+    const missing = structuredClone(walk);
+    missing.observations.pop();
+    assert.equal(assessPinWalk(policy, missing).complete, false);
+    const invalid = structuredClone(walk);
+    invalid.observations[0].low.gpioA = 0x10000;
+    assert.equal(assessPinWalk(policy, invalid).complete, false);
+    const duplicate = structuredClone(walk);
+    duplicate.observations.push(duplicate.observations[0]);
+    assert.equal(assessPinWalk(policy, duplicate).complete, false);
+    const baseline = structuredClone(walk);
+    baseline.observations[0].low.gpioB = 0x80;
+    baseline.observations[0].high.gpioB = 0x80;
+    assert.equal(assessPinWalk(policy, baseline).complete, true);
 });
 
 test("target metadata remains offline and board policies deny target operations", () => {

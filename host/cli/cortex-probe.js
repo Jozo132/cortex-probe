@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { CortexProbe, listProbes } from "../src/index.js";
 import { openSerial, waitForBootsel } from "../src/serial.js";
-import { assessPinoutEvidence } from "../src/targets.js";
+import { assessPinoutEvidence, assessPinWalk } from "../src/targets.js";
 import { captureVcd } from "../src/vcd.js";
 import { captureResult, checkPackedCapture } from "./capture-check.js";
 
@@ -18,7 +18,7 @@ const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid 
 Commands: list, info, capabilities, self-test, diagnostics, gpio D0..D15,
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
           stop, recover, bootsel --yes, capture [self-test | packed-self-test] [--vcd PATH],
-          pinout-evidence PATH, program, debug, hil`;
+          pinout-evidence PATH, pinout-walk PATH, program, debug, hil`;
 
 /** @param {import('../src/index.js').Transport} tunnel */
 async function checkLoopback(tunnel) {
@@ -53,15 +53,15 @@ async function main() {
     } });
     const [command, argument, ...extra] = positionals;
     if (values.help || !command) return console.log(usage);
-    if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence"].includes(command))) throw new Error(usage);
+    if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence", "pinout-walk"].includes(command))) throw new Error(usage);
     if (values.port && values.serial) throw new Error("Choose either --serial or --port");
     if (values.vcd !== undefined && (command !== "capture" || !values.vcd || argument === "packed-self-test")) throw new Error(usage);
     if (command === "list") return console.log(JSON.stringify(await listProbes(values), null, 2));
-    if (command === "pinout-evidence") {
+    if (command === "pinout-evidence" || command === "pinout-walk") {
         if (!argument) throw new Error(usage);
         const policy = JSON.parse(await readFile(new URL("../targets/blue-pill-rp2350a.json", import.meta.url), "utf8"));
         const evidence = JSON.parse(argument === "-" ? readFileSync(0, "utf8") : await readFile(argument, "utf8"));
-        const result = assessPinoutEvidence(policy, evidence);
+        const result = command === "pinout-evidence" ? assessPinoutEvidence(policy, evidence) : assessPinWalk(policy, evidence);
         if (!result.complete) process.exitCode = 1;
         return console.log(JSON.stringify({ ...result, source: evidence.source, physicalVerification: false, targetOperationsAuthorized: false }, null, 2));
     }

@@ -27,6 +27,7 @@ export function validateTargetDescriptor(descriptor) {
         !object(descriptor.debug) || typeof descriptor.debug.transport !== "string" || !descriptor.debug.transport ||
         !Array.isArray(descriptor.memory) || !descriptor.memory.length) throw new Error("Invalid target descriptor");
     const names = new Set();
+    /** @type {[number, number][]} */
     const ranges = [];
     for (const region of descriptor.memory) {
         if (!object(region) || typeof region.name !== "string" || !region.name || names.has(region.name) ||
@@ -61,6 +62,7 @@ export function validateBoardPolicy(policy) {
 export function assessPinoutEvidence(policy, evidence) {
     validateBoardPolicy(policy);
     const issues = [];
+    /** @param {unknown} value */
     const text = value => typeof value === "string" && value.trim().length > 0;
     if (!object(evidence) || evidence.schemaVersion !== 1 || !["physical", "synthetic"].includes(evidence.source) ||
         !text(evidence.recordedAt) || evidence.profile !== policy.id ||
@@ -80,7 +82,7 @@ export function assessPinoutEvidence(policy, evidence) {
         }
     }
     for (const [signal, pin] of entries) {
-        const observations = evidence.observations.filter(observation => object(observation) && observation.signal === signal);
+        const observations = /** @type {any[]} */ (evidence.observations).filter(observation => object(observation) && observation.signal === signal);
         const required = /^D(?:[0-9]|1[0-5])$/.test(signal) ? ["continuity", "low", "high"] : ["continuity", "functional"];
         for (const kind of required) {
             const matches = observations.filter(observation => observation.kind === kind);
@@ -94,6 +96,52 @@ export function assessPinoutEvidence(policy, evidence) {
                 !text(observation.raw)) issues.push(`${signal}: ${kind} observation failed or mismatched`);
         }
         if (observations.some(observation => !required.includes(observation.kind))) issues.push(`${signal}: unexpected observation kind`);
+    }
+    return { complete: issues.length === 0, issues };
+}
+
+/** @param {any} policy @param {any} walk */
+export function assessPinWalk(policy, walk) {
+    validateBoardPolicy(policy);
+    if (!object(walk) || walk.schemaVersion !== 1 || !["physical", "synthetic"].includes(walk.source) ||
+        walk.profile !== policy.id || !Array.isArray(walk.observations)) throw new Error("Invalid pin-walk metadata");
+    const pins = Array.from({ length: 16 }, (_, index) => {
+        const signal = `D${index}`, pin = policy.pins[signal];
+        const match = typeof pin?.target === "string" && /^P([AB])([0-9]|1[0-5])$/.exec(pin.target);
+        if (!object(pin) || !integer(pin.probe) || !match) throw new Error("Invalid data-pin mapping");
+        return { signal, probe: pin.probe, target: pin.target, port: /** @type {"A" | "B"} */ (match[1]), bit: Number(match[2]) };
+    });
+    if (new Set(pins.map(pin => pin.probe)).size !== 16 || new Set(pins.map(pin => pin.target)).size !== 16) {
+        throw new Error("Invalid data-pin mapping");
+    }
+    const masks = { A: 0, B: 0 };
+    for (const pin of pins) masks[pin.port] |= 1 << pin.bit;
+    const issues = [];
+    for (const observation of walk.observations) {
+        if (!object(observation) || !pins.some(pin => pin.signal === observation.signal)) issues.push("Unexpected or invalid signal observation");
+    }
+    for (const pin of pins) {
+        const matches = /** @type {any[]} */ (walk.observations).filter(observation => object(observation) && observation.signal === pin.signal);
+        if (matches.length !== 1) {
+            issues.push(`${pin.signal}: expected one low/high observation`);
+            continue;
+        }
+        const observation = matches[0];
+        /** @param {any} snapshot */
+        const validSnapshot = snapshot => object(snapshot) && [snapshot.gpioA, snapshot.gpioB]
+            .every(value => integer(value) && value <= 0xffff);
+        if (observation.probe !== pin.probe || !validSnapshot(observation.low) || !validSnapshot(observation.high)) {
+            issues.push(`${pin.signal}: invalid probe or GPIO snapshots`);
+            continue;
+        }
+        const low = { A: observation.low.gpioA, B: observation.low.gpioB };
+        const high = { A: observation.high.gpioA, B: observation.high.gpioB };
+        const bit = 1 << pin.bit;
+        if ((low[pin.port] & bit) !== 0 || (high[pin.port] & bit) === 0 ||
+            ((low.A ^ high.A) & masks.A) !== (pin.port === "A" ? bit : 0) ||
+            ((low.B ^ high.B) & masks.B) !== (pin.port === "B" ? bit : 0)) {
+            issues.push(`${pin.signal}: unexpected target input response`);
+        }
     }
     return { complete: issues.length === 0, issues };
 }

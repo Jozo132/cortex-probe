@@ -4,6 +4,8 @@ This target firmware configures PA0-PA10, PB0 and PB6-PB9 as floating inputs and
 
 The six 32-bit words at `0x20000000` are magic `0x4350504f`, protocol version `1`, request, acknowledgement, GPIOA IDR and GPIOB IDR. After checking magic and version, write a new request value different from the acknowledgement, wait for the matching acknowledgement, and read the two snapshots before issuing another request. Start with a nonzero request. Inputs are sampled sequentially, not simultaneously. A snapshot is not independent proof of wiring: compare it with a known, safely applied stimulus and retain the actual target register values. PA13/PA14 debug wiring, PA15, PB3, NRST, ground, supply and shorts need separate verification.
 
+`node host/cli/cortex-probe.js pinout-walk PATH` compares recorded snapshots offline. Its JSON input has `schemaVersion: 1`, `source` (`physical` or `synthetic`), `profile`, and `observations`. Provide one observation for each `D0` through `D15` with `signal`, numeric `probe`, and `low` and `high` objects each containing raw numeric `gpioA` and `gpioB` 16-bit IDR values. Each observation must show its expected target pin low and high respectively, with no change in any other mapped data input. The command reports structural and data-response failures, but neither collects the readings nor proves physical provenance, direction safety, debug/reset wiring or electrical safety; it cannot authorize target operations.
+
 From the Cortex-probe repository root, using the existing local Wicro and Cortex-emu checkouts:
 
 ```sh
