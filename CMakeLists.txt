@@ -44,7 +44,7 @@ foreach(control BUTTON LED1 LED2)
     endif()
 endforeach()
 
-add_executable(cortex_probe firmware/main.c firmware/board/onboard.c firmware/board/gpio_lease.c
+add_executable(cortex_probe firmware/main.c firmware/board/onboard.c firmware/board/gpio_lease.c firmware/board/profile_a_input.c
                firmware/usb/descriptors.c firmware/usb/dap.c firmware/protocol/wire.c
                firmware/protocol/dispatch.c firmware/resource/manager.c firmware/safety/session.c
                firmware/scheduler/timing.c firmware/diagnostics/internal.c firmware/analyzer/capture.c

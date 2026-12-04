@@ -13,6 +13,7 @@ bool board_gpio_status(uint8_t pin, uint8_t *status);
 bool board_data_prepare(uint32_t mask);
 bool board_data_drive(uint32_t mask, uint32_t values);
 bool board_data_release(uint32_t mask);
+bool board_data_inputs_valid(uint32_t mask);
 uint32_t board_data_read(void);
 
 #endif

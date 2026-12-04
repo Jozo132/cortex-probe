@@ -1,4 +1,5 @@
 #include "board/gpio_lease.h"
+#include "board/profile_a_input.h"
 
 #include <assert.h>
 
@@ -41,7 +42,27 @@ static bool verify(void *context, uint32_t mask) {
 
 static uint32_t read_inputs(void *context) { return ((mock_gpio *)context)->input; }
 
+static void check_profile_a_inputs(void) {
+    const uint32_t initial[4] = {UINT32_C(0x44444444), UINT32_C(0x00000444),
+                                 UINT32_C(0x44000004), UINT32_C(0x00000044)};
+    assert(!probe_profile_a_inputs_valid(0, initial[0], initial[1], initial[2], initial[3]));
+    assert(!probe_profile_a_inputs_valid(0x10000, initial[0], initial[1], initial[2], initial[3]));
+    assert(probe_profile_a_inputs_valid(0xffff, initial[0], initial[1], initial[2], initial[3]));
+    const unsigned registers[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 2};
+    const unsigned shifts[16] = {0, 4, 8, 12, 16, 20, 24, 28, 0, 4, 8, 24, 28, 0, 4, 0};
+    for (unsigned channel = 0; channel < 16; ++channel) {
+        for (unsigned mode = 0; mode < 16; ++mode) {
+            uint32_t config[4] = {initial[0], initial[1], initial[2], initial[3]};
+            config[registers[channel]] = (config[registers[channel]] & ~(15u << shifts[channel])) | (mode << shifts[channel]);
+            bool valid = mode == 4 || mode == 8;
+            assert(probe_profile_a_inputs_valid(1u << channel, config[0], config[1], config[2], config[3]) == valid);
+            assert(probe_profile_a_inputs_valid(0xffff, config[0], config[1], config[2], config[3]) == valid);
+        }
+    }
+}
+
 int main(void) {
+    check_profile_a_inputs();
     mock_gpio gpio = {.receiver_safe = true, .input = 0xaaaa};
     const probe_gpio_io io = {&gpio, prepare, drive, release, verify, read_inputs};
     probe_gpio_lease lease = {0}, other = {0};

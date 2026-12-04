@@ -11,6 +11,22 @@
     "isolationAvailable": false,
     "rp2350A2LeakageStillApplies": true
   },
+  "subsequentObservations": {
+    "unpoweredContinuity": {
+      "source": "operator-reported",
+      "dataPaths": 16,
+      "seriesResistanceRangeOhms": [467, 481],
+      "shortsReported": false,
+      "limitations": "No individual resistance readings or input-bias arrangement supplied; not independently measured."
+    },
+    "passiveReceiverSnapshot": {
+      "recordedAt": "2026-12-04T22:34:26.418Z",
+      "stm32": { "gpioaCrl": "0x44444444", "gpioaCrh": "0x88844444", "gpiobCrl": "0x44484444", "gpiobCrh": "0x44444444", "gpioaIdr": "0x0000d001", "gpiobIdr": "0x00000010" },
+      "probe": { "gpioLevels": "0x0001", "outputsEnabled": 0, "inputsEnabled": 16, "pullsEnabled": 0 },
+      "swdErrors": 0,
+      "limitations": "Read-only, separate snapshots; idle levels are not evidence of bias or a pinout test."
+    }
+  },
   "baseline": "swd-sweep-20261204.json",
   "captures": [
     { "file": "register-snapshot-series470-20261204.json", "outcome": "aborted", "failure": "Bad ACK at transaction 2 during observer mailbox read; SWD resynchronization also returned bad ACK." },

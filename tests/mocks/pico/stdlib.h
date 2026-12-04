@@ -4,13 +4,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { GPIO_OVERRIDE_NORMAL = 0, GPIO_OVERRIDE_LOW = 2, GPIO_OUT = 1 };
+enum { GPIO_OVERRIDE_NORMAL = 0, GPIO_OVERRIDE_LOW = 2, GPIO_IN = 0, GPIO_OUT = 1, GPIO_FUNC_SIO = 5 };
 typedef struct { uint32_t status; } test_gpio_io;
 typedef struct { test_gpio_io io[30]; } test_io_bank;
 extern test_io_bank *io_bank0_hw;
 #define IO_BANK0_GPIO0_STATUS_OETOPAD_BITS (1u << 0)
 
 unsigned gpio_get_function(unsigned pin);
+unsigned gpio_get_dir(unsigned pin);
 bool gpio_get(unsigned pin);
 void gpio_set_oeover(unsigned pin, unsigned value);
 void gpio_disable_pulls(unsigned pin);

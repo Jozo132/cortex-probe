@@ -23,14 +23,15 @@ target_include_directories(probe_connected_tests PRIVATE ../firmware)
 target_compile_definitions(probe_connected_tests PRIVATE PROBE_PROFILE_CONNECTED=1 PROBE_PROFILE_NAME="blackpill-bluepill-profile-a")
 target_compile_options(probe_connected_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_connected_core COMMAND probe_connected_tests)
-add_executable(probe_board_tests test_onboard.c ../firmware/board/onboard.c)
+add_executable(probe_board_tests test_onboard.c ../firmware/board/onboard.c ../firmware/board/gpio_lease.c
+			   ../firmware/resource/manager.c ../firmware/safety/session.c)
 target_include_directories(probe_board_tests PRIVATE mocks ../firmware)
 target_compile_definitions(probe_board_tests PRIVATE PROBE_BUTTON_PIN=23 PROBE_LED1_PIN=24 PROBE_LED2_PIN=25
 								PROBE_BUTTON_ACTIVE=-1 PROBE_LED1_ACTIVE=-1 PROBE_LED2_ACTIVE=-1)
 target_compile_options(probe_board_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_board_release COMMAND probe_board_tests)
 
-add_executable(probe_gpio_lease_tests test_gpio_lease.c ../firmware/board/gpio_lease.c ../firmware/resource/manager.c ../firmware/safety/session.c)
+add_executable(probe_gpio_lease_tests test_gpio_lease.c ../firmware/board/gpio_lease.c ../firmware/board/profile_a_input.c ../firmware/resource/manager.c ../firmware/safety/session.c)
 target_include_directories(probe_gpio_lease_tests PRIVATE ../firmware)
 target_compile_options(probe_gpio_lease_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_gpio_lease COMMAND probe_gpio_lease_tests)

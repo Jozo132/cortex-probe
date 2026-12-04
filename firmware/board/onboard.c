@@ -63,6 +63,19 @@ bool board_data_release(uint32_t mask) {
     return true;
 }
 
+bool board_data_inputs_valid(uint32_t mask) {
+    if (!mask || (mask & ~UINT32_C(0xffff))) return false;
+    for (unsigned pin = 0; pin < 16; ++pin) {
+        if (!(mask & (UINT32_C(1) << pin))) continue;
+        uint32_t pad = pads_bank0_hw->io[pin];
+        uint32_t io = io_bank0_hw->io[pin].status;
+        if (gpio_get_function(pin) != GPIO_FUNC_SIO || gpio_get_dir(pin) != GPIO_IN ||
+            !(pad & PADS_BANK0_GPIO0_IE_BITS) || (pad & PADS_BANK0_GPIO0_ISO_BITS) ||
+            (io & IO_BANK0_GPIO0_STATUS_OETOPAD_BITS)) return false;
+    }
+    return true;
+}
+
 uint32_t board_data_read(void) {
     return gpio_get_all() & UINT32_C(0xffff);
 }
