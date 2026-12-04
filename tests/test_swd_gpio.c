@@ -17,7 +17,7 @@ static void record(char op, unsigned pin, unsigned value) {
 }
 void gpio_set_oeover(unsigned pin, unsigned value) { record('o', pin, value); gpio_override[pin] = value; }
 void gpio_disable_pulls(unsigned pin) { record('p', pin, 0); }
-void gpio_init(unsigned pin) { record('i', pin, 0); gpio_output[pin] = false; }
+void gpio_init(unsigned pin) { record('i', pin, 0); gpio_output[pin] = false; gpio_override[pin] = GPIO_OVERRIDE_NORMAL; }
 void gpio_put(unsigned pin, bool value) { record('v', pin, value); }
 void gpio_set_dir(unsigned pin, bool output) { record('d', pin, output); gpio_output[pin] = output; }
 bool gpio_get(unsigned pin) { record('r', pin, 0); return true; }
@@ -37,12 +37,14 @@ int main(void) {
     assert(probe_swd_rp2350_gpio_init(&gpio, 5, &io));
     assert(count == 0);
     probe_swd_rp2350_gpio_prepare(&gpio);
-    assert(count == 10);
+    assert(count == 12);
     expect(0, 'o', 16, GPIO_OVERRIDE_LOW); expect(1, 'o', 17, GPIO_OVERRIDE_LOW);
     expect(2, 'p', 16, 0); expect(3, 'p', 17, 0);
     expect(4, 'i', 16, 0); expect(5, 'i', 17, 0);
-    expect(6, 'v', 16, 0); expect(7, 'v', 17, 0);
-    expect(8, 'd', 16, GPIO_OUT); expect(9, 'd', 17, GPIO_OUT);
+    expect(6, 'o', 16, GPIO_OVERRIDE_LOW); expect(7, 'o', 17, GPIO_OVERRIDE_LOW);
+    expect(8, 'v', 16, 0); expect(9, 'v', 17, 0);
+    expect(10, 'd', 16, GPIO_OUT); expect(11, 'd', 17, GPIO_OUT);
+    assert(gpio_override[16] == GPIO_OVERRIDE_LOW && gpio_override[17] == GPIO_OVERRIDE_LOW);
     assert(probe_swd_bitbang_init(&bitbang, &io, &backend));
     count = 0;
     assert(backend.write_bit(backend.context, true));
@@ -58,10 +60,11 @@ int main(void) {
     bool value = false;
     assert(backend.read_bit(backend.context, &value) && value);
     backend.release(backend.context);
-    assert(count >= 6);
-    expect(count - 6, 'o', 16, GPIO_OVERRIDE_LOW); expect(count - 5, 'o', 17, GPIO_OVERRIDE_LOW);
-    expect(count - 4, 'p', 16, 0); expect(count - 3, 'p', 17, 0);
-    expect(count - 2, 'i', 16, 0); expect(count - 1, 'i', 17, 0);
+    assert(count >= 8);
+    expect(count - 8, 'o', 16, GPIO_OVERRIDE_LOW); expect(count - 7, 'o', 17, GPIO_OVERRIDE_LOW);
+    expect(count - 6, 'p', 16, 0); expect(count - 5, 'p', 17, 0);
+    expect(count - 4, 'i', 16, 0); expect(count - 3, 'i', 17, 0);
+    expect(count - 2, 'o', 16, GPIO_OVERRIDE_LOW); expect(count - 1, 'o', 17, GPIO_OVERRIDE_LOW);
     assert(!gpio_output[16] && !gpio_output[17]);
     count = 0;
     assert(backend.write_bit(backend.context, false));
@@ -76,7 +79,7 @@ int main(void) {
     assert(count == 0);
     assert(probe_authorize_swd(&session, 250, 0));
     assert(!probe_swd_master_command(&session, &request, response, &size, 0));
-    assert(count == 10 && session.resources.driver[16] && session.resources.driver[17]);
+    assert(count == 12 && session.resources.driver[16] && session.resources.driver[17]);
     probe_swd_master_reset();
     assert(!session.resources.driver[16] && !session.resources.driver[17]);
     assert(gpio_override[16] == GPIO_OVERRIDE_LOW && gpio_override[17] == GPIO_OVERRIDE_LOW);
