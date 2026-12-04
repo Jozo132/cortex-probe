@@ -1,6 +1,6 @@
 # Cortex-probe
 
-Cortex-probe is an open-source RP2350A instrument for embedded development and reproducible silicon characterization. The current target-free prototype implements a Master USB protocol, software Tunnel loopback, a CMSIS-DAP v2 identification endpoint, and finite passive PIO/DMA capture. It contains no target-driving or programming implementation.
+Cortex-probe is an open-source RP2350A instrument for embedded development and reproducible silicon characterization. It implements a Master USB protocol, software Tunnel loopback, a CMSIS-DAP v2 identification endpoint, finite passive PIO/DMA capture, and a connected-profile Master SWD transport.
 
 ## Build and install
 
@@ -16,7 +16,7 @@ cmake -S . -B build -G Ninja -DPICO_SDK_PATH=/path/to/pico-sdk
 cmake --build build
 ```
 
-For the connected Blue Pill Profile A, configure with `-DPROBE_PROFILE=blackpill-bluepill-profile-a` instead. The profile denies unreviewed internal peripheral diagnostics and does not enable target access. Select `blackpill-standalone` only when no target harness is attached. See [architecture and electrical limits](docs/architecture.md).
+For the connected Blue Pill Profile A, configure with `-DPROBE_PROFILE=blackpill-bluepill-profile-a` instead. The profile denies unreviewed internal peripheral diagnostics and exposes explicitly authorized Master SWD. Select `blackpill-standalone` only when no target harness is attached. See [architecture and electrical limits](docs/architecture.md).
 
 Profile A specifies a shared probe-to-target 3.3 V rail and common ground. The target stays powered while the probe has USB power, including BOOTSEL and probe resets. There is no voltage monitor, external isolation, software-controlled target power or independent target power cycle. GP22 is wired to NRST, but reset control is not implemented and must never be treated as power cycling. Verify the shared rail, regulator capacity and backfeeding constraints before use.
 
@@ -45,6 +45,16 @@ node host/cli/install.js --serial YOUR_PROBE_SERIAL --profile blackpill-bluepill
 ```
 
 The installer recognizes the selected serial in ROM or application mode and refuses disconnected, incomplete, unresponsive or ambiguous identities. Before writing it identifies the RP2350 A2/QFN60, builds and tests the requested profile, validates UF2 addresses, and saves and verifies the entire operator-specified flash range. It fills portions of touched 4 KiB sectors outside the firmware from that backup and loads the resulting UF2 with verification, skipping unchanged sectors and without requesting a full-chip erase. The backup is retained as evidence, not automatically restored. After reboot it checks the build identity, passive GPIO register state, both CDC interfaces, Tunnel software loopback, and DAP identification and connection refusal. It records a report and promotes a last-known-good image only after these checks. A failed installation retains the backup and report under `build/validation`.
+
+For subsequent development updates where a full preflash backup has already been retained, pass `--fast-iteration`. It saves and verifies only the erase-sector span occupied by the new image, still preserves untouched bytes in those sectors, and still verifies the written image. Its report explicitly records the smaller backup scope; it is not a full-flash backup.
+
+With a confirmed Profile A SWD connection and a locally built observer image, the STM32 observer can be programmed using the existing Wicro checkout:
+
+```sh
+node host/cli/flash-observer.js --serial YOUR_PROBE_SERIAL --wicro-root /path/to/wicro --confirm-write
+```
+
+This command halts the target, erases occupied 1 KiB flash pages, writes and verifies the image, then requests a target software reset. It does not back up STM32 flash, modify option bytes or perform mass erase. SWD communication can fail; an interrupted write is not blindly repeated and the command attempts to lock the flash controller. Successful programming does not validate the data-pin wiring.
 
 **Hard-wired target:** The legacy backup is electrically unsafe and must never be restored or booted with this target attached. Do not reboot or power-cycle into an unknown or legacy image. If installation fails, keep or return the probe to ROM BOOTSEL without booting the existing flash and investigate; install only the connected-profile Cortex-probe firmware after its prerequisites are met. Software cannot guarantee electrical safety in ROM or before application startup.
 

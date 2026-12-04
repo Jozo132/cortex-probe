@@ -60,14 +60,19 @@ export function validateUf2(image, flashBytes) {
     return { blocks: count, minAddress: Math.min(...addresses), maxAddressExclusive: Math.max(...addresses) + 256 };
 }
 
-/** @param {Buffer} image @param {Buffer} backup */
-export function preserveUf2Sectors(image, backup) {
-    validateUf2(image, backup.length);
+/** @param {Buffer} image @param {Buffer} backup @param {number} [flashBytes] @param {number} [backupBase] */
+export function preserveUf2Sectors(image, backup, flashBytes = backup.length, backupBase = 0x10000000) {
+    validateUf2(image, flashBytes);
+    if (!Number.isSafeInteger(backupBase) || backupBase < 0x10000000 || backupBase % 4096 || backup.length % 4096 ||
+        backupBase + backup.length > 0x10000000 + flashBytes) throw new Error("Invalid sector backup range");
     const sectors = new Set();
     for (let offset = 0; offset < image.length; offset += 512) {
         sectors.add((image.readUInt32LE(offset + 12) - 0x10000000) & ~4095);
     }
     const offsets = [...sectors].sort((first, second) => first - second);
+    if (offsets.some(offset => 0x10000000 + offset < backupBase || 0x10000000 + offset + 4096 > backupBase + backup.length)) {
+        throw new Error("Sector backup does not cover the image");
+    }
     const blocks = offsets.length * 16;
     const output = Buffer.alloc(blocks * 512);
     const indices = new Map();
@@ -82,7 +87,8 @@ export function preserveUf2Sectors(image, backup) {
         output.writeUInt32LE(block, offset + 20);
         output.writeUInt32LE(blocks, offset + 24);
         output.writeUInt32LE(0xe48bff59, offset + 28);
-        backup.copy(output, offset + 32, address, address + 256);
+        const source = 0x10000000 + address - backupBase;
+        backup.copy(output, offset + 32, source, source + 256);
         output.writeUInt32LE(0x0ab16f30, offset + 508);
         indices.set(address, offset + 32);
     }

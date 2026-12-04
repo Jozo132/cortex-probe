@@ -19,6 +19,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({ options: {
     serial: { type: "string" }, profile: { type: "string" }, "flash-bytes": { type: "string" },
     "confirm-write": { type: "boolean" }, "confirm-no-target": { type: "boolean" },
+    "fast-iteration": { type: "boolean" },
     picotool: { type: "string" }, "sdk-path": { type: "string" },
     vid: { type: "string", default: "1209" }, pid: { type: "string", default: "0001" }
 } });
@@ -42,7 +43,7 @@ const buildId = randomBytes(12).toString("hex");
 const output = join(root, "build/validation", buildId);
 const build = join(root, "build/install", profile);
 const image = join(output, "firmware.uf2");
-const backup = join(output, "preflash-full.bin");
+const backup = join(output, values["fast-iteration"] ? "preflash-sectors.bin" : "preflash-full.bin");
 const preservedImage = join(output, "firmware-preserved-sectors.uf2");
 /** @type {Record<string, any>} */
 const report = { schemaVersion: 1, startedAt: new Date().toISOString(), status: "failed", serial, profile, buildId,
@@ -151,10 +152,15 @@ try {
         backup: async () => {
             stage = "backup";
             assert.equal(await detect(), "rom", "Selected ROM identity changed before backup");
-            run(picotool, ["save", "-r", "0x10000000", `0x${(0x10000000 + flashBytes).toString(16)}`, "-v", backup, ...rom]);
-            assert.equal((await stat(backup)).size, flashBytes, "Incomplete full flash backup");
-            report.preflash = { path: backup, sha256: await digest(backup), bytes: flashBytes, verifiedReadback: true };
-            const preserved = preserveUf2Sectors(await readFile(image), await readFile(backup));
+            const imageBytes = await readFile(image);
+            const range = validateUf2(imageBytes, flashBytes);
+            const start = values["fast-iteration"] ? Math.floor(range.minAddress / 4096) * 4096 : 0x10000000;
+            const end = values["fast-iteration"] ? Math.ceil(range.maxAddressExclusive / 4096) * 4096 : 0x10000000 + flashBytes;
+            run(picotool, ["save", "-r", `0x${start.toString(16)}`, `0x${end.toString(16)}`, "-v", backup, ...rom]);
+            assert.equal((await stat(backup)).size, end - start, "Incomplete flash backup range");
+            report.preflash = { path: backup, sha256: await digest(backup), bytes: end - start, startAddress: start,
+                scope: values["fast-iteration"] ? "image-sector-span" : "full-flash", verifiedReadback: true };
+            const preserved = preserveUf2Sectors(imageBytes, await readFile(backup), flashBytes, start);
             report.flashRange = validateUf2(preserved, flashBytes);
             await writeFile(preservedImage, preserved, { flag: "wx" });
             report.preservedImageSha256 = await digest(preservedImage);

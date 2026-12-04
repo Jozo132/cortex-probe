@@ -53,9 +53,10 @@ if(PROBE_PROFILE_CONNECTED)
     target_sources(cortex_probe PRIVATE firmware/swd/master.c firmware/swd/rp2350_gpio.c
                    firmware/swd/bitbang.c firmware/swd/transfer.c firmware/swd/controller.c)
 endif()
-target_include_directories(cortex_probe PRIVATE firmware firmware/usb)
+configure_file(firmware/protocol/build_id.h.in generated/build_id.h @ONLY)
+target_include_directories(cortex_probe PRIVATE firmware firmware/usb "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(cortex_probe PRIVATE PROBE_USB_VID=${PROBE_USB_VID}
-    PROBE_USB_PID=${PROBE_USB_PID} PROBE_BUILD_ID="${PROBE_BUILD_ID}" PROBE_BLACKPILL=1 PROBE_BUTTON_ACTIVE=${PROBE_BUTTON_ACTIVE}
+    PROBE_USB_PID=${PROBE_USB_PID} PROBE_BLACKPILL=1 PROBE_BUTTON_ACTIVE=${PROBE_BUTTON_ACTIVE}
     PROBE_LED1_ACTIVE=${PROBE_LED1_ACTIVE} PROBE_LED2_ACTIVE=${PROBE_LED2_ACTIVE}
     PROBE_CAPTURE_WORDS=${PROBE_CAPTURE_WORDS} PROBE_PROFILE_CONNECTED=${PROBE_PROFILE_CONNECTED}
     PROBE_PROFILE_NAME="${PROBE_PROFILE}")

@@ -2,6 +2,9 @@
 
 #include <string.h>
 
+#ifdef PROBE_BLACKPILL
+#include "build_id.h"
+#endif
 #ifndef PROBE_BUILD_ID
 #define PROBE_BUILD_ID "native"
 #endif

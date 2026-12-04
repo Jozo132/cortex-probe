@@ -138,7 +138,7 @@ static void check_swd(void) {
     mock.input[35] = parity;
     value = 0;
     assert(probe_swd_transfer(&backend, false, true, 0, &value) == PROBE_SWD_OK);
-    assert(value == expected && mock.output_count == 9 && mock.output[8]);
+    assert(value == expected && mock.output_count == 9 && !mock.output[8]);
     assert(!memcmp(mock.output, request, sizeof(request)));
     assert(mock.turn_count == 2 && mock.directions[0] && !mock.directions[1] && mock.releases == 1);
 
@@ -150,13 +150,13 @@ static void check_swd(void) {
     const bool write_request[] = {true, true, false, true, true, true, false, true};
     assert(!memcmp(mock.output, write_request, sizeof(write_request)));
     for (unsigned index = 0; index < 32; ++index) assert(mock.output[8 + index] == (((expected >> index) & 1u) != 0));
-    assert(mock.output[40] == parity && mock.output[41]);
+    assert(mock.output[40] == parity && !mock.output[41]);
 
     for (uint8_t ack = 0; ack <= 7; ++ack) {
         if (ack == 1) continue;
         memset(&mock, 0, sizeof(mock));
         for (unsigned index = 0; index < 3; ++index) mock.input[index] = ((ack >> index) & 1u) != 0;
-        mock.input_count = 3;
+        mock.input_count = ack == 2 || ack == 4 ? 3 : 36;
         value = expected;
         probe_swd_result result = probe_swd_transfer(&backend, false, true, 0, &value);
         assert(result == (ack == 2 ? PROBE_SWD_WAIT : ack == 4 ? PROBE_SWD_FAULT : PROBE_SWD_BAD_ACK));
@@ -279,7 +279,7 @@ static void check_swd_ap_register(void) {
     assert(!memcmp(mock.output, select_request, sizeof(select_request)));
     const uint32_t select = UINT32_C(0x070000f0);
     for (unsigned index = 0; index < 32; ++index) assert(mock.output[8 + index] == (((select >> index) & 1u) != 0));
-    assert(mock.output[40] && mock.output[41]);
+    assert(mock.output[40] && !mock.output[41]);
     assert(!memcmp(mock.output + 42, ap_request, sizeof(ap_request)));
     assert(!memcmp(mock.output + 51, rdbuff_request, sizeof(rdbuff_request)));
 

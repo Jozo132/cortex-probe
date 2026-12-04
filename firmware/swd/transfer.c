@@ -32,12 +32,18 @@ probe_swd_result probe_swd_transfer(const probe_swd_backend *backend, bool ap, b
         }
         if (!backend->read_bit(backend->context, &received_parity)) goto done;
         result = parity == received_parity ? PROBE_SWD_OK : PROBE_SWD_PARITY;
-        if (!backend->turnaround(backend->context, false) || !backend->write_bit(backend->context, true)) {
+        if (!backend->turnaround(backend->context, false) || !backend->write_bit(backend->context, false)) {
             result = PROBE_SWD_IO;
             goto done;
         }
         if (result == PROBE_SWD_OK) *value = data;
         goto done;
+    }
+    if (ack != 1 && ack != 2 && ack != 4) {
+        bool ignored;
+        for (unsigned index = 0; index < 33; ++index) {
+            if (!backend->read_bit(backend->context, &ignored)) goto done;
+        }
     }
     if (!backend->turnaround(backend->context, false)) goto done;
     if (ack == 1) {
@@ -52,7 +58,7 @@ probe_swd_result probe_swd_transfer(const probe_swd_backend *backend, bool ap, b
     } else if (ack == 2) result = PROBE_SWD_WAIT;
     else if (ack == 4) result = PROBE_SWD_FAULT;
     else result = PROBE_SWD_BAD_ACK;
-    if (!backend->write_bit(backend->context, true)) result = PROBE_SWD_IO;
+    if (!backend->write_bit(backend->context, false)) result = PROBE_SWD_IO;
 done:
     backend->release(backend->context);
     return result;

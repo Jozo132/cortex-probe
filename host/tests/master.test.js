@@ -13,8 +13,62 @@ import { assessPinoutEvidence, assessPinWalk, decodeStm32F1DebugId, validateBoar
 import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, selectPicotool, validateUf2 } from "../src/install.js";
 import { readFileSync } from "node:fs";
 import { crc32, Decoder, encode } from "../src/wire.js";
+import { SwdMemory } from "../src/swd.js";
+import { createStm32Programmer } from "../src/stm32-programmer.js";
 
 /** @typedef {import('../src/wire.js').Packet} Packet */
+
+test("SWD recovery does not repeat an uncertain write", async () => {
+    let failedWrites = 0, selections = 0;
+    const probe = { safety: { keepalive: async () => {} }, request: async (/** @type {number} */ command, /** @type {Buffer} */ payload) => {
+        if (command === 0x0401) { selections++; return Buffer.alloc(5); }
+        const reply = Buffer.alloc(5);
+        if (payload[0] === 1 && payload[1] === 0 && payload[2] === 12) { failedWrites++; reply[0] = 3; }
+        if (payload[0] === 0 && payload[1] === 1 && payload[2] === 0) reply.writeUInt32LE(0x1ba01477, 1);
+        return reply;
+    } };
+    const memory = new SwdMemory(/** @type {any} */ (probe));
+    memory.lastKeepalive = performance.now();
+    await assert.rejects(memory.transfer(true, false, 12, 0x1234), /SWD transfer failed/);
+    assert.equal(failedWrites, 1);
+    assert.equal(selections, 1);
+});
+
+test("SWD flash reads restart after a recovered bad ACK", async () => {
+    let fail = true, address = 0, posted = 0, selections = 0;
+    const probe = { safety: { keepalive: async () => {} }, request: async (/** @type {number} */ command, /** @type {Buffer} */ payload) => {
+        if (command === 0x0401) { selections++; return Buffer.alloc(5); }
+        const reply = Buffer.alloc(5), ap = payload[0], read = payload[1], reg = payload[2];
+        if (ap && read && reg === 12 && fail) { fail = false; reply[0] = 3; return reply; }
+        if (ap && !read && reg === 4) address = payload.readUInt32LE(3);
+        if (ap && read && reg === 12) {
+            reply.writeUInt32LE(posted, 1);
+            posted = address === 0x08000000 ? 0x12345678 : 0xabcdef01;
+            address += 4;
+        }
+        if (!ap && read && reg === 12) reply.writeUInt32LE(posted, 1);
+        if (!ap && read && reg === 0) reply.writeUInt32LE(0x1ba01477, 1);
+        return reply;
+    } };
+    const memory = new SwdMemory(/** @type {any} */ (probe));
+    memory.lastKeepalive = performance.now();
+    assert.equal((await memory.readMemory(0x08000000, 8)).toString("hex"), "7856341201efcdab");
+    assert.equal(selections, 1);
+});
+
+test("STM32 programmer restricts writes to the observer and permitted controls", async () => {
+    const writes = [];
+    const memory = { write16: async (/** @type {number} */ address, /** @type {number} */ value) => writes.push([address, value]),
+        write32: async (/** @type {number} */ address, /** @type {number} */ value) => writes.push([address, value]) };
+    class Base { constructor(/** @type {any} */ options) { this.options = options; } }
+    const programmer = createStm32Programmer(Base, /** @type {any} */ (memory), Buffer.alloc(4), () => {});
+    const packet = Buffer.alloc(16); packet[0] = 0xf2; packet[1] = 0x48; packet.writeUInt32LE(0x08000000, 2); packet.writeUInt16LE(2, 6);
+    await programmer.out(packet); await programmer.out(Buffer.from([0x34, 0x12]));
+    assert.deepEqual(writes, [[0x08000000, 0x1234]]);
+    await assert.rejects(programmer.write32(0x4002201c, 0), /refused/);
+    packet.writeUInt32LE(0x08000004, 2);
+    await assert.rejects(programmer.out(packet), /outside/);
+});
 
 function link() {
     const decoder = new Decoder();
@@ -140,6 +194,14 @@ test("installer preserves unrelated bytes in touched erase sectors", () => {
     assert.equal(sparseOutput.readUInt32LE(16 * 512 + 12), 0x10002000);
     assert.ok(sparseOutput.subarray(17 * 512 + 32, 17 * 512 + 288).every(byte => byte === 0x7b));
     assert.ok(sparseOutput.subarray(16 * 512 + 32, 16 * 512 + 288).every(byte => byte === 0xa5));
+    const partial = Buffer.alloc(4096, 0x66);
+    const secondSector = Buffer.from(image);
+    secondSector.writeUInt32LE(0x10001200, 12);
+    const partialOutput = preserveUf2Sectors(secondSector, partial, backup.length, 0x10001000);
+    assert.equal(partialOutput.readUInt32LE(12), 0x10001000);
+    assert.ok(partialOutput.subarray(32, 288).every(byte => byte === 0x66));
+    assert.ok(partialOutput.subarray(2 * 512 + 32, 2 * 512 + 288).every(byte => byte === 0x5a));
+    assert.throws(() => preserveUf2Sectors(secondSector, partial, backup.length, 0x10002000), /does not cover/);
 });
 
 test("STM32F1 debug ID decoding preserves raw supplied evidence", () => {

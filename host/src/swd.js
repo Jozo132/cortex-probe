@@ -1,0 +1,143 @@
+// @ts-check
+"use strict";
+
+const WORD_CSW = 0x23000052;
+const HALFWORD_CSW = 0x23000051;
+
+export class SwdMemory {
+    /** @param {import('./index.js').CortexProbe} probe */
+    constructor(probe) {
+        this.probe = probe;
+        this.lastKeepalive = 0;
+        this.csw = 0;
+    }
+
+    async open() {
+        const info = await this.probe.system.info();
+        const capabilities = await this.probe.system.capabilities();
+        if (info.profile !== "blackpill-bluepill-profile-a" || !capabilities.swd) throw new Error("Connected Profile A SWD is required");
+        const timeout = Buffer.alloc(4);
+        timeout.writeUInt32LE(30000);
+        await this.probe.request(0x0400, timeout);
+        this.lastKeepalive = performance.now();
+        const selected = await this.probe.request(0x0401);
+        if (selected.length !== 5 || selected[0]) throw new Error("SWD line selection failed");
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (await this.transfer(false, true, 0) !== 0x1ba01477) throw new Error("Unexpected or unstable SWD debug port ID");
+        }
+        await this.transfer(false, false, 0, 0x1e);
+        await this.transfer(false, false, 4, 0x50000000);
+        let powered = false;
+        for (let attempt = 0; attempt < 20; attempt++) {
+            if (((await this.transfer(false, true, 4)) & 0xa0000000) >>> 0 === 0xa0000000) {
+                powered = true;
+                break;
+            }
+        }
+        if (!powered) throw new Error("SWD debug power-up did not complete");
+        await this.transfer(false, false, 8, 0xf0);
+        await this.transfer(true, true, 12);
+        if (await this.transfer(false, true, 12) !== 0x14770011) throw new Error("Unexpected STM32 memory access port ID");
+        await this.transfer(false, false, 8, 0);
+    }
+
+    /** @param {boolean} ap @param {boolean} read @param {number} address @param {number} [value] */
+    async transfer(ap, read, address, value = 0) {
+        try {
+            return await this.rawTransfer(ap, read, address, value);
+        } catch (error) {
+            this.csw = 0;
+            try { await this.recover(); }
+            catch (recovery) { throw new AggregateError([error, recovery], "SWD transfer and resynchronization failed"); }
+            throw error;
+        }
+    }
+
+    /** @param {boolean} ap @param {boolean} read @param {number} address @param {number} [value] */
+    async rawTransfer(ap, read, address, value = 0) {
+        if (performance.now() - this.lastKeepalive > 10000) {
+            await this.probe.safety.keepalive();
+            this.lastKeepalive = performance.now();
+        }
+        const payload = Buffer.alloc(7);
+        payload[0] = Number(ap); payload[1] = Number(read); payload[2] = address;
+        payload.writeUInt32LE(value >>> 0, 3);
+        const reply = await this.probe.request(0x0402, payload);
+        if (reply.length !== 5 || reply[0]) throw new Error(`SWD transfer failed: ${reply[0] ?? "invalid reply"}`);
+        return reply.readUInt32LE(1);
+    }
+
+    async recover() {
+        this.csw = 0;
+        const selected = await this.probe.request(0x0401);
+        if (selected.length !== 5 || selected[0]) throw new Error("SWD resynchronization failed");
+        if (await this.rawTransfer(false, true, 0) !== 0x1ba01477) throw new Error("SWD debug port changed during recovery");
+        await this.rawTransfer(false, false, 0, 0x1e);
+        await this.rawTransfer(false, false, 4, 0x50000000);
+        await this.rawTransfer(false, false, 8, 0);
+    }
+
+    /** @param {number} value */
+    async setCsw(value) {
+        if (this.csw === value) return;
+        await this.transfer(true, false, 0, value);
+        await this.transfer(false, true, 12);
+        this.csw = value;
+    }
+
+    /** @param {number} address @param {number} length */
+    async readMemory(address, length) {
+        if (!Number.isInteger(address) || address < 0 || address > 0xffffffff || address % 4 ||
+            !Number.isInteger(length) || length < 4 || length > 131072 || length % 4 || address + length > 0x100000000) {
+            throw new RangeError("Expected bounded word-aligned memory read");
+        }
+        const result = Buffer.alloc(length);
+        for (let offset = 0; offset < length;) {
+            const count = Math.min(length - offset, 1024 - ((address + offset) & 1023));
+            const retryable = (address + offset >= 0x08000000 && address + offset + count <= 0x08020000) ||
+                (address + offset >= 0x20000000 && address + offset + count <= 0x20005000) ||
+                (address + offset === 0x4002200c && count === 4);
+            for (let attempt = 0;; attempt++) {
+                try {
+                    await this.setCsw(WORD_CSW);
+                    await this.transfer(true, false, 4, address + offset);
+                    await this.transfer(true, true, 12);
+                    for (let index = 0; index < count / 4 - 1; index++) {
+                        result.writeUInt32LE(await this.transfer(true, true, 12), offset + index * 4);
+                    }
+                    result.writeUInt32LE(await this.transfer(false, true, 12), offset + count - 4);
+                    break;
+                } catch (error) {
+                    if (!retryable || attempt >= 2 || error instanceof AggregateError) throw error;
+                }
+            }
+            offset += count;
+        }
+        return result;
+    }
+
+    /** @param {number} address */
+    async read32(address) { return (await this.readMemory(address, 4)).readUInt32LE(); }
+
+    /** @param {number} address @param {number} value */
+    async write32(address, value) {
+        if (!Number.isInteger(address) || address < 0 || address > 0xfffffffc || address % 4 ||
+            !Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new RangeError("Invalid aligned word write");
+        await this.setCsw(WORD_CSW);
+        await this.transfer(true, false, 4, address);
+        await this.transfer(true, false, 12, value);
+        await this.transfer(false, true, 12);
+    }
+
+    /** @param {number} address @param {number} value */
+    async write16(address, value) {
+        if (!Number.isInteger(address) || address < 0x08000000 || address > 0x0801fffe || address % 2 ||
+            !Number.isInteger(value) || value < 0 || value > 0xffff) throw new RangeError("Invalid STM32 flash halfword write");
+        await this.setCsw(HALFWORD_CSW);
+        await this.transfer(true, false, 4, address);
+        await this.transfer(true, false, 12, address & 2 ? value * 65536 : value);
+        await this.transfer(false, true, 12);
+    }
+
+    async close() { await this.probe.safety.release(); }
+}
