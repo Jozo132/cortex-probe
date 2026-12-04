@@ -186,6 +186,32 @@ export class CortexProbe extends EventEmitter {
     };
 
     gpio = {
+        /** @param {number} mask */
+        receive: async mask => {
+            if (!Number.isInteger(mask) || mask < 1 || mask > 0xffff) throw new RangeError("Expected a nonzero 16-bit GPIO mask");
+            const payload = Buffer.alloc(2);
+            payload.writeUInt16LE(mask);
+            await this.request(0x0102, payload);
+        },
+        snapshot: async () => {
+            const reply = await this.request(0x0103);
+            if (reply.length !== 2) throw new Error("Invalid GPIO snapshot reply");
+            return reply.readUInt16LE(0);
+        },
+        release: async () => { await this.request(0x0104); },
+        /** @param {{mask: number, dwellUs: number, values: number[]}} config */
+        driveBatch: async ({ mask, dwellUs, values }) => {
+            if (!Number.isInteger(mask) || mask < 1 || mask > 0xffff || !Number.isInteger(dwellUs) ||
+                dwellUs < 40 || dwellUs > 2000 || !Array.isArray(values) || values.length < 2 || values.length > 64 ||
+                values.length * dwellUs > 8000 || values.some(value => !Number.isInteger(value) || value < 0 || value > 0xffff || (value & ~mask))) {
+                throw new RangeError("Invalid bounded GPIO pattern batch");
+            }
+            const payload = Buffer.alloc(4 + 2 * values.length);
+            payload.writeUInt16LE(mask);
+            payload.writeUInt16LE(dwellUs, 2);
+            for (const [index, value] of values.entries()) payload.writeUInt16LE(value, 4 + 2 * index);
+            await this.request(0x0105, payload);
+        },
         /** @param {number} pin */
         status: async pin => {
             if (!Number.isInteger(pin) || pin < 0 || pin > 28) throw new RangeError("Expected GP0-GP28");

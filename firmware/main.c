@@ -10,6 +10,61 @@
 #include "usb/dap.h"
 #if PROBE_PROFILE_CONNECTED
 #include "swd/master.h"
+#include "hardware/watchdog.h"
+
+static bool gpio_prepare_receiver(void *context, uint32_t mask) {
+    (void)context;
+    return board_data_prepare(mask) && board_data_inputs_valid(mask);
+}
+
+static bool gpio_release_receiver(void *context, uint32_t mask) {
+    (void)context;
+    return board_data_release(mask);
+}
+
+static uint32_t gpio_read_receiver(void *context) {
+    (void)context;
+    return board_data_read();
+}
+
+static const probe_gpio_io gpio_receiver = {
+    .prepare = gpio_prepare_receiver, .release = gpio_release_receiver,
+    .read = gpio_read_receiver,
+};
+
+static uint16_t gpio_drive_batch(probe_gpio_lease *lease, const probe_packet *request) {
+    if (request->size < 8 || request->size > 132 || request->size % 2) return STATUS_INVALID;
+    uint32_t mask = probe_get16(request->payload);
+    uint32_t dwell = probe_get16(request->payload + 2);
+    uint32_t count = (request->size - 4) / 2;
+    if (!mask || (mask & ~lease->mask) || dwell < 40 || dwell > 2000 || count * dwell > 8000) return STATUS_INVALID;
+    for (uint32_t index = 0; index < count; ++index) {
+        if (probe_get16(request->payload + 4 + 2 * index) & ~mask) return STATUS_INVALID;
+    }
+    if (!board_data_inputs_valid(mask) || !probe_swd_master_locked_inputs(lease->session, mask, time_us_64()) ||
+        !probe_gpio_service(lease, time_us_64())) return STATUS_DENIED;
+    for (unsigned pin = 0; pin < 16; ++pin) {
+        if (!(mask & (1u << pin))) continue;
+        gpio_set_drive_strength(pin, GPIO_DRIVE_STRENGTH_2MA);
+        gpio_set_slew_rate(pin, GPIO_SLEW_RATE_SLOW);
+    }
+    watchdog_enable(20, false);
+    uint64_t start = time_us_64();
+    bool ok = board_data_drive(mask, probe_get16(request->payload + 4));
+    for (uint32_t index = 1; ok && index <= count; ++index) {
+        uint64_t boundary = start + index * dwell;
+        while (time_us_64() < boundary) tight_loop_contents();
+        if (index == count) break;
+        if (time_us_64() - boundary >= dwell / 4) {
+            ok = false;
+        } else {
+            gpio_put_masked(mask, probe_get16(request->payload + 4 + 2 * index));
+        }
+    }
+    if (!gpio_prepare_receiver(NULL, mask)) return STATUS_CONFLICT;
+    watchdog_disable();
+    return ok ? 0 : STATUS_CONFLICT;
+}
 #endif
 
 enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3 };
@@ -19,7 +74,7 @@ static probe_state state = {.gpio_status = board_gpio_status,
     .internal_test = probe_internal_test, .platform_report = probe_platform_report,
     .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce
 #if PROBE_PROFILE_CONNECTED
-    , .swd_command = probe_swd_master_command
+    , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver, .gpio_drive_batch = gpio_drive_batch
 #endif
 };
 static probe_rx rx;

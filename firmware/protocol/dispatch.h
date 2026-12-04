@@ -2,13 +2,15 @@
 #define PROBE_DISPATCH_H
 
 #include "protocol/wire.h"
+#include "board/gpio_lease.h"
 #include "safety/session.h"
 #include "scheduler/timing.h"
 
 enum {
     CMD_INFO = 1, CMD_CAPABILITIES, CMD_SELF_TEST, CMD_DIAGNOSTICS, CMD_ECHO, CMD_NEGOTIATE,
     CMD_INTERNAL_TEST, CMD_PLATFORM_REPORT, CMD_CPU_ACTIVITY,
-    CMD_GPIO_INPUT = 0x0100, CMD_GPIO_STATUS, CMD_SWD_BEGIN = 0x0400, CMD_SWD_SELECT, CMD_SWD_TRANSFER, CMD_SWD_STATS, CMD_SWD_BATCH,
+    CMD_GPIO_INPUT = 0x0100, CMD_GPIO_STATUS, CMD_GPIO_RECEIVE, CMD_GPIO_SNAPSHOT, CMD_GPIO_RELEASE, CMD_GPIO_DRIVE_BATCH,
+    CMD_SWD_BEGIN = 0x0400, CMD_SWD_SELECT, CMD_SWD_TRANSFER, CMD_SWD_STATS, CMD_SWD_BATCH,
     CMD_TIMING_START = 0x0500, CMD_TIMING_READ, CMD_TIMING_CANCEL,
     CMD_CAPTURE_START = 0x0600, CMD_CAPTURE_STATUS, CMD_CAPTURE_READ, CMD_CAPTURE_CANCEL,
     CMD_CAPTURE_PACKED_READ, CMD_CAPTURE_LIMITS, CMD_CAPTURE_RLE_READ,
@@ -20,6 +22,9 @@ enum { STATUS_INVALID = 1, STATUS_VERSION, STATUS_UNSUPPORTED, STATUS_DENIED, ST
 typedef struct {
     probe_session session;
     probe_timing timing;
+    probe_gpio_lease gpio_lease;
+    const probe_gpio_io *gpio_io;
+    uint16_t (*gpio_drive_batch)(probe_gpio_lease *, const probe_packet *);
     uint32_t bad_frames, requests, stops, expiries, button_presses;
     bool (*gpio_status)(uint8_t pin, uint8_t *status);
     uint8_t (*internal_test)(probe_resources *resources, uint8_t test, uint32_t *detail);

@@ -4,6 +4,7 @@ _Static_assert(sizeof(uint32_t) == 4 && sizeof(void *) == 4, "Expected 32-bit Co
 
 extern uint32_t _stack_top, _data_load, _data_start, _data_end, _bss_start, _bss_end;
 int main(void);
+void Exti_Handler(void);
 
 void Default_Handler(void) {
     for (;;) {}
@@ -18,11 +19,15 @@ void Reset_Handler(void) {
     for (;;) {}
 }
 
-__attribute__((section(".isr_vector"), used)) const uintptr_t vectors[16] = {
+__attribute__((section(".isr_vector"), used)) const uintptr_t vectors[57] = {
     (uintptr_t)&_stack_top, (uintptr_t)Reset_Handler,
     (uintptr_t)Default_Handler, (uintptr_t)Default_Handler,
     (uintptr_t)Default_Handler, (uintptr_t)Default_Handler,
     (uintptr_t)Default_Handler, 0, 0, 0, 0,
     (uintptr_t)Default_Handler, (uintptr_t)Default_Handler, 0,
-    (uintptr_t)Default_Handler, (uintptr_t)Default_Handler
+    (uintptr_t)Default_Handler, (uintptr_t)Default_Handler,
+    [16 + 6] = (uintptr_t)Exti_Handler, [16 + 7] = (uintptr_t)Exti_Handler,
+    [16 + 8] = (uintptr_t)Exti_Handler, [16 + 9] = (uintptr_t)Exti_Handler,
+    [16 + 10] = (uintptr_t)Exti_Handler, [16 + 23] = (uintptr_t)Exti_Handler,
+    [16 + 40] = (uintptr_t)Exti_Handler
 };

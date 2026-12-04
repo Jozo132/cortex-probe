@@ -39,7 +39,8 @@ static const char info[] = "{\"product\":\"cortex-probe\",\"firmware\":\"0.1.0\"
 static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"onboardSelfTest\":true,"
     "\"buttonConfigured\":" BUTTON_CONFIGURED ",\"led1Configured\":" LED1_CONFIGURED
     ",\"led2Configured\":" LED2_CONFIGURED ","
-    "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":false,"
+    "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":" SWD_CONFIGURED ","
+    "\"gpioReceiveLease\":" SWD_CONFIGURED ",\"gpioDriveBatch\":" SWD_CONFIGURED ","
     "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true}";
@@ -50,6 +51,7 @@ static void put_time(uint8_t *data, uint64_t time) {
 }
 
 void probe_release_state(probe_state *state) {
+    if (state->gpio_lease.session) probe_gpio_release(&state->gpio_lease);
     if (state->quiesce) state->quiesce(&state->session.resources);
     probe_timing_cancel(&state->timing);
     probe_release(&state->session);
@@ -162,6 +164,15 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 }
                 break;
             }
+            case CMD_GPIO_DRIVE_BATCH:
+                if (!state->gpio_drive_batch) {
+                    status = STATUS_UNSUPPORTED;
+                } else if (!probe_gpio_service(&state->gpio_lease, now)) {
+                    status = STATUS_DENIED;
+                } else {
+                    status = state->gpio_drive_batch(&state->gpio_lease, request);
+                }
+                break;
             case CMD_PLATFORM_REPORT:
             case CMD_CPU_ACTIVITY: {
                 size_t (*report)(uint8_t *) = request->command == CMD_CPU_ACTIVITY ?
@@ -187,6 +198,35 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     reply->packet.size = 7;
                 }
                 break;
+            case CMD_GPIO_RECEIVE:
+            case CMD_GPIO_SNAPSHOT:
+            case CMD_GPIO_RELEASE: {
+                bool acquire = request->command == CMD_GPIO_RECEIVE;
+                uint32_t mask = acquire && request->size == 2 ? probe_get16(request->payload) : 0;
+                if ((acquire && !mask) || (!acquire && request->size)) {
+                    status = STATUS_INVALID;
+                } else if (!state->gpio_io) {
+                    status = STATUS_UNSUPPORTED;
+                } else if (session->mode != PROBE_COOPERATIVE || session->stopped || session->dap_owned ||
+                           probe_deadline_reached(session, now)) {
+                    status = STATUS_DENIED;
+                } else if (acquire) {
+                    if (!probe_gpio_acquire(&state->gpio_lease, session, state->gpio_io, mask, now)) {
+                        status = STATUS_CONFLICT;
+                    }
+                } else if (request->command == CMD_GPIO_RELEASE) {
+                    if (!probe_gpio_release(&state->gpio_lease)) status = STATUS_CONFLICT;
+                } else {
+                    uint32_t value;
+                    if (!probe_gpio_read(&state->gpio_lease, &value, now)) {
+                        status = STATUS_CONFLICT;
+                    } else {
+                        probe_put16(reply->data, (uint16_t)value);
+                        reply->packet.size = 2;
+                    }
+                }
+                break;
+            }
             case CMD_AUTHORIZE:
                 if (request->size != 5 || request->payload[0] > PROBE_ISOLATED) {
                     status = STATUS_INVALID;
@@ -279,7 +319,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_CAPTURE_RLE_READ:
                 if (!state->capture_command) {
                     status = STATUS_UNSUPPORTED;
-                } else if (session->mode != PROBE_OBSERVE) {
+                } else if (session->mode != PROBE_OBSERVE && !probe_gpio_service(&state->gpio_lease, now)) {
                     status = STATUS_DENIED;
                 } else {
                     status = state->capture_command(&session->resources, request, reply->data, &reply->packet.size);

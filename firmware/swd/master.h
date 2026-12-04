@@ -7,6 +7,7 @@
 uint16_t probe_swd_master_command(probe_session *session, const probe_packet *request,
                                   uint8_t *data, uint32_t *size, uint64_t now);
 void probe_swd_master_reset(void);
+bool probe_swd_master_locked_inputs(probe_session *session, uint32_t mask, uint64_t now);
 size_t probe_swd_dap_command(probe_session *session, uint8_t packet[PROBE_DAP_SIZE], size_t size,
                              const char *serial, uint64_t now);
 

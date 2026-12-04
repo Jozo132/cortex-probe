@@ -13,12 +13,14 @@ import { openSerial, waitForBootsel } from "../src/serial.js";
 import { assessPinoutEvidence, assessPinWalk } from "../src/targets.js";
 import { captureVcd } from "../src/vcd.js";
 import { captureResult, checkPackedCapture } from "./capture-check.js";
+import { characterize } from "./characterize.js";
 
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
 Commands: list, info, capabilities, self-test, diagnostics, gpio D0..D15,
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
           stop, recover, bootsel --yes, capture [self-test | packed-self-test] [--vcd PATH],
-          pinout-evidence PATH, pinout-walk PATH, program, debug, hil`;
+          pinout-evidence PATH, pinout-walk PATH, characterize --suite all|gpio|exti|timers|uart|spi|adc|dma|cpu|system,
+          program, debug, hil`;
 
 /** @param {import('../src/index.js').Transport} tunnel */
 async function checkLoopback(tunnel) {
@@ -49,12 +51,15 @@ async function main() {
     const { positionals, values } = parseArgs({ allowPositionals: true, options: {
         help: { type: "boolean", short: "h" }, port: { type: "string" }, serial: { type: "string" },
         vid: { type: "string" }, pid: { type: "string" }, "tunnel-port": { type: "string" },
-        human: { type: "boolean" }, yes: { type: "boolean" }, vcd: { type: "string" }
+        human: { type: "boolean" }, yes: { type: "boolean" }, vcd: { type: "string" },
+        suite: { type: "string" }, seed: { type: "string" }, repeat: { type: "string" }, evidence: { type: "string" },
+        direction: { type: "string" }
     } });
     const [command, argument, ...extra] = positionals;
     if (values.help || !command) return console.log(usage);
     if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence", "pinout-walk"].includes(command))) throw new Error(usage);
     if (values.port && values.serial) throw new Error("Choose either --serial or --port");
+    if (command === "characterize") return characterize(values);
     if (values.vcd !== undefined && (command !== "capture" || !values.vcd || argument === "packed-self-test")) throw new Error(usage);
     if (command === "list") return console.log(JSON.stringify(await listProbes(values), null, 2));
     if (command === "pinout-evidence" || command === "pinout-walk") {

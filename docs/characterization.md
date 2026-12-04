@@ -1,4 +1,16 @@
-# STM32F103 characterization
+# Profile A Runtime Milestone
+
+Run the installed platform with `node host/cli/cortex-probe.js --serial SERIAL characterize --suite all --evidence build/characterization.json`. Individual suites are `gpio`, `exti`, `timers`, `uart`, `spi`, `adc`, `dma`, `cpu`, and `system`. GPIO accepts `--direction forward|reverse|both`; `--seed` and `--repeat` control deterministic stimulus and repeated runs. `all` reports I2C as unsupported. Keep other SWD/DAP clients disconnected for the duration.
+
+The [compressed physical fixture](../evidence/stm32f103/characterization-profile-a-20261204.json.gz) holds the exact target image, initial modes, stimuli, and observations from the complete run. It records both GPIO directions (16 lines and 292 bus patterns each), 48 external EXTI edge/port cases, 48 PWM cases on TIM1-TIM4 CH1, 64 USART cases, 48 SPI1 slave RX cases, 62 ADC endpoint/VREFINT cases, 84 DMA memory copies, 428 Cortex-M3 ALU operands, and 32 TIM3/ADC1/DMA1 interactions. Repeated samples within a case are not counted as coverage. Decode with `gzip -dc`. The ALU replay compares all recorded result and flag words under the STM32F103 profile; the F103 lock regression uses a separate silicon register vector (`CRL 0x44444444`, attempted `0x44444488`, observed `0x44444484`, lock clears on reset).
+
+The setup uses verified input modes and break-before-make handoffs. Reverse drive requires fresh SWD readback of hardware-locked STM32 receivers; its unlocked-receiver negative case is in the fixture. The probe preloads output levels, uses 2 mA slow slew, and limits drive to 8 ms with a 20 ms watchdog fallback. Target commands limit drive to 20 ms with an independent watchdog fallback. Watchdog forced-stall release has not been measured on silicon. The 467-481 ohm operator-reported series paths do not make a bus-wide conflict acceptable: at 3.3 V, a theoretical short across all 16 minimum resistors would be about 113 mA, excluding pad impedance. No contention was intentionally induced. Neither GPIO timing nor ADC applied levels were calibrated.
+
+Remaining coverage includes the exhaustive GPIO sweep, open-drain/I2C qualification, general experiment upload/execution, EXTI priorities and simultaneous inputs, timer capture/encoder and other timer modes, UART full duplex and Tunnel VCP, SPI transmit/master, and broader ADC, DMA, CPU and system interaction modes. Electronic observations other than the ALU and lock vectors do not yet have exact-image replay parity.
+
+The archived run completed 476 frames with 57,883 successful SWD transfers, no SWD errors, retries or recoveries, and both sides returned to passive inputs. Earlier iterations caught a cross-port waveform alignment error, a flash erase verification failure while a previous image had armed the IWDG (recovered after idle reset and verified programming), and a DMA channel reuse failure (fixed by disabling the channel before clearing its configuration). Superseded raw runs stay under the ignored build directory.
+
+## Earlier STM32F103 Characterization
 
 These observations are from one connected Profile A assembly, not a population study. The target reports DP ID `1ba01477`, MEM-AP ID `14770011`, CPUID `411fc231`, DBGMCU ID `20036410` and UID `0037001f3034310842313039`. Its flash-size word reports 128 KiB although the board is nominally an STM32F103C8 (64 KiB); this does not establish device authenticity or usable capacity beyond the tested region.
 

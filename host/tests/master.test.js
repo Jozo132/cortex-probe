@@ -16,8 +16,31 @@ import { readFileSync } from "node:fs";
 import { crc32, Decoder, encode } from "../src/wire.js";
 import { SwdMemory } from "../src/swd.js";
 import { createStm32Programmer } from "../src/stm32-programmer.js";
+import { busPatterns, checkWaveform, expectedAlu } from "../cli/characterize.js";
 
 /** @typedef {import('../src/wire.js').Packet} Packet */
+
+test("characterization patterns are distinct and waveform checks reject unstable settled values", () => {
+    const seed = 0x6d2b79f5;
+    const { fixed, random } = busPatterns(seed);
+    assert.equal(fixed.length, 36);
+    assert.equal(random.length, 256);
+    assert.equal(new Set([...fixed, ...random]).size, 292);
+    assert.deepEqual(busPatterns(seed), { fixed, random });
+    assert.throws(() => busPatterns(0), RangeError);
+    const values = [0x69c3, 0x69c2, 0x69c3, 0, 0xffff];
+    const samples = values.flatMap(value => Array(20).fill(value));
+    assert.equal(checkWaveform(samples, values, 20).failures, 0);
+    samples[90] = 0xfffe;
+    assert.equal(checkWaveform(samples, values, 20).failures, 1);
+});
+
+test("ALU oracle covers signed overflow, borrow and shift boundary carry", () => {
+    assert.deepEqual(expectedAlu(0, 0x7fffffff, 1), [0x80000000, 0x90000000]);
+    assert.deepEqual(expectedAlu(3, 0, 0), [0xffffffff, 0x80000000]);
+    assert.deepEqual(expectedAlu(4, 1, 32), [0, 0x60000000]);
+    assert.deepEqual(expectedAlu(7, 0x80000001, 32), [0x80000001, 0xa0000000]);
+});
 
 test("SWD recovery does not repeat an uncertain write", async () => {
     let failedWrites = 0, selections = 0;

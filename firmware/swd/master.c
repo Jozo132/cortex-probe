@@ -1,5 +1,6 @@
 #include "master.h"
 
+#include "board/profile_a_input.h"
 #include "bitbang.h"
 #include "controller.h"
 #include "rp2350_gpio.h"
@@ -107,6 +108,26 @@ static probe_swd_result transfer(const uint8_t *item, uint32_t *value) {
 
 void probe_swd_master_reset(void) {
     probe_swd_lease_reset(&lease);
+}
+
+static bool memory_read32(uint32_t address, uint32_t *value) {
+    return transfer((uint8_t[]){1, 0, 4}, &address) == PROBE_SWD_OK &&
+           transfer((uint8_t[]){1, 1, 12}, value) == PROBE_SWD_OK &&
+           transfer((uint8_t[]){0, 1, 12}, value) == PROBE_SWD_OK;
+}
+
+bool probe_swd_master_locked_inputs(probe_session *session, uint32_t mask, uint64_t now) {
+    if (lease.session != session || lease.owner != PROBE_SWD_OWNER_MASTER || session->stopped ||
+        session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now)) return false;
+    uint32_t select = 0, csw = 0x23000052u, value, lock_a, lock_b, modes[4];
+    if (transfer((uint8_t[]){0, 0, 8}, &select) != PROBE_SWD_OK ||
+        transfer((uint8_t[]){1, 0, 0}, &csw) != PROBE_SWD_OK ||
+        transfer((uint8_t[]){0, 1, 12}, &value) != PROBE_SWD_OK) return false;
+    return memory_read32(0x40010818u, &lock_a) && (lock_a & 0x107ffu) == 0x107ffu &&
+           memory_read32(0x40010c18u, &lock_b) && (lock_b & 0x103c1u) == 0x103c1u &&
+           memory_read32(0x40010800u, &modes[0]) && memory_read32(0x40010804u, &modes[1]) &&
+           memory_read32(0x40010c00u, &modes[2]) && memory_read32(0x40010c04u, &modes[3]) &&
+           probe_profile_a_receivers_valid(mask, modes[0], modes[1], modes[2], modes[3], true);
 }
 
 uint16_t probe_swd_master_command(probe_session *session, const probe_packet *request,

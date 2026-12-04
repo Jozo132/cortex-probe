@@ -27,7 +27,7 @@ bool probe_gpio_acquire(probe_gpio_lease *lease, probe_session *session, const p
                         uint32_t mask, uint64_t now) {
     if (!lease || lease->session || !session || session->stopped || session->dap_owned ||
         session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now) ||
-        !io || !io->prepare || !io->drive || !io->release || !io->verify_receiver || !io->read ||
+        !io || !io->prepare || !io->release || !io->read ||
         !mask || (mask & ~UINT32_C(0xffff))) return false;
     for (size_t slot = 0; slot < PROBE_RESOURCE_SLOTS; ++slot) {
         if (session->resources.driver[slot] == GPIO_OWNER) return false;
@@ -53,7 +53,8 @@ bool probe_gpio_configure(probe_gpio_lease *lease, uint32_t outputs, uint32_t va
     uint32_t added = outputs & ~lease->outputs;
     if ((removed && !lease->io->release(lease->io->context, removed)) ||
         (added && !lease->io->prepare(lease->io->context, added)) ||
-        (outputs && (!lease->io->verify_receiver(lease->io->context, outputs) ||
+        (outputs && (!lease->io->drive || !lease->io->verify_receiver ||
+                 !lease->io->verify_receiver(lease->io->context, outputs) ||
                      !lease->io->drive(lease->io->context, outputs, values)))) {
         probe_gpio_release(lease);
         return false;

@@ -11,13 +11,13 @@ else()
 	set(PROBE_TEST_OPTIONS -Wall -Wextra -Werror -pedantic -UNDEBUG)
 endif()
 add_executable(probe_tests test_core.c ../firmware/swd/transfer.c ../firmware/swd/controller.c ../firmware/swd/bitbang.c ../firmware/protocol/wire.c
-			   ../firmware/protocol/dispatch.c ../firmware/resource/manager.c
+						   ../firmware/protocol/dispatch.c ../firmware/resource/manager.c ../firmware/board/gpio_lease.c
 			   ../firmware/safety/session.c ../firmware/usb/dap.c ../firmware/scheduler/timing.c)
 target_include_directories(probe_tests PRIVATE ../firmware)
 target_compile_options(probe_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_core COMMAND probe_tests)
 add_executable(probe_connected_tests test_core.c ../firmware/swd/transfer.c ../firmware/swd/controller.c ../firmware/swd/bitbang.c ../firmware/protocol/wire.c
-			   ../firmware/protocol/dispatch.c ../firmware/resource/manager.c
+						   ../firmware/protocol/dispatch.c ../firmware/resource/manager.c ../firmware/board/gpio_lease.c
 			   ../firmware/safety/session.c ../firmware/usb/dap.c ../firmware/scheduler/timing.c)
 target_include_directories(probe_connected_tests PRIVATE ../firmware)
 target_compile_definitions(probe_connected_tests PRIVATE PROBE_PROFILE_CONNECTED=1 PROBE_PROFILE_NAME="blackpill-bluepill-profile-a")
@@ -36,7 +36,7 @@ target_include_directories(probe_gpio_lease_tests PRIVATE ../firmware)
 target_compile_options(probe_gpio_lease_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_gpio_lease COMMAND probe_gpio_lease_tests)
 
-add_executable(probe_swd_gpio_tests test_swd_gpio.c ../firmware/swd/master.c ../firmware/swd/rp2350_gpio.c ../firmware/swd/controller.c ../firmware/swd/bitbang.c ../firmware/swd/transfer.c ../firmware/resource/manager.c ../firmware/safety/session.c ../firmware/protocol/wire.c ../firmware/usb/dap.c)
+add_executable(probe_swd_gpio_tests test_swd_gpio.c ../firmware/swd/master.c ../firmware/swd/rp2350_gpio.c ../firmware/swd/controller.c ../firmware/swd/bitbang.c ../firmware/swd/transfer.c ../firmware/resource/manager.c ../firmware/safety/session.c ../firmware/protocol/wire.c ../firmware/usb/dap.c ../firmware/board/profile_a_input.c)
 target_include_directories(probe_swd_gpio_tests PRIVATE mocks ../firmware)
 target_compile_options(probe_swd_gpio_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_swd_gpio COMMAND probe_swd_gpio_tests)
@@ -70,6 +70,13 @@ if(PROBE_PINOUT_OBSERVER_IMAGE)
 		message(FATAL_ERROR "Observer test requires a Wicro-built image")
 	endif()
 	add_emulated_probe_test(probe_pinout_observer test_pinout_observer.c "${PROBE_PINOUT_OBSERVER_IMAGE}")
+	find_program(PROBE_NODE_EXECUTABLE node)
+	if(PROBE_NODE_EXECUTABLE)
+		add_test(NAME probe_physical_alu_replay COMMAND "${PROBE_NODE_EXECUTABLE}"
+			"${CMAKE_CURRENT_LIST_DIR}/../host/cli/replay-characterization.js"
+			"${CMAKE_CURRENT_LIST_DIR}/../evidence/stm32f103/characterization-profile-a-20261204.json.gz"
+			"$<TARGET_FILE:probe_pinout_observer_tests>")
+	endif()
 endif()
 
 set(PROBE_CPU_BASIC_IMAGE "" CACHE FILEPATH "Locally built Cortex-M3 SRAM instruction probe")
