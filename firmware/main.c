@@ -63,8 +63,8 @@ static void signal_event(unsigned event, uint64_t now) {
     event_times[event - 1] = now;
 }
 
-static void master_closed(void) {
-    probe_release_state(&state);
+static void master_closed(bool usb_unmounted) {
+    if (usb_unmounted || !state.session.dap_owned) probe_release_state(&state);
     tud_cdc_n_read_flush(MASTER);
     tud_cdc_n_write_clear(MASTER);
     rx.used = 0;
@@ -78,14 +78,14 @@ static void master_closed(void) {
 }
 
 void tud_umount_cb(void) {
-    master_closed();
+    master_closed(true);
     master_was_connected = false;
 }
 
 void tud_cdc_line_state_cb(uint8_t interface, bool dtr, bool rts) {
     (void)rts;
     if (!dtr && interface == MASTER) {
-        master_closed();
+        master_closed(false);
         master_was_connected = false;
     } else if (!dtr && interface == TUNNEL) {
         discard_tunnel();
@@ -176,7 +176,11 @@ static void dap_service(void) {
     if (tud_vendor_write_available() >= PROBE_DAP_SIZE && tud_vendor_available()) {
         uint8_t packet[PROBE_DAP_SIZE];
         uint32_t size = tud_vendor_read(packet, sizeof(packet));
-        size_t reply = probe_dap_reply(packet, size, serial);
+    #if PROBE_PROFILE_CONNECTED
+        size_t reply = probe_swd_dap_command(&state.session, packet, size, serial, time_us_64());
+    #else
+        size_t reply = probe_dap_reply(packet, size, serial, NULL);
+    #endif
         if (reply) {
             tud_vendor_write(packet, (uint32_t)reply);
             tud_vendor_write_flush();
@@ -203,11 +207,11 @@ int main(void) {
         }
         uint64_t now = time_us_64();
         if (bootsel_deadline && now >= bootsel_deadline) {
-            master_closed();
+            master_closed(false);
         }
         bool connected = tud_cdc_n_connected(MASTER);
         if (master_was_connected && !connected) {
-            master_closed();
+            master_closed(false);
         }
         master_was_connected = connected;
         if (probe_expire_state(&state, now)) {

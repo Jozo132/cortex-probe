@@ -81,6 +81,9 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
         status = STATUS_INVALID;
     } else if (request->version != PROBE_VERSION) {
         status = STATUS_VERSION;
+    } else if (session->dap_owned && (request->command == CMD_BOOTSEL || request->command == CMD_RELEASE ||
+                request->command == CMD_RECOVER || request->command == CMD_KEEPALIVE)) {
+        status = STATUS_CONFLICT;
     } else {
         ++state->requests;
         switch (request->command) {

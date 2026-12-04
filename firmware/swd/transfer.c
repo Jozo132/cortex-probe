@@ -2,6 +2,15 @@
 
 #include <stddef.h>
 
+enum { SWD_RESET_CLOCKS = 64 };
+
+static bool idle_before_stop(const probe_swd_backend *backend) {
+    for (unsigned cycle = 0; cycle < 8; ++cycle) {
+        if (!backend->write_bit(backend->context, false)) return false;
+    }
+    return true;
+}
+
 probe_swd_result probe_swd_transfer(const probe_swd_backend *backend, bool ap, bool read,
                                     uint8_t address, uint32_t *value) {
     if (!backend || !backend->write_bit || !backend->read_bit || !backend->turnaround ||
@@ -32,7 +41,7 @@ probe_swd_result probe_swd_transfer(const probe_swd_backend *backend, bool ap, b
         }
         if (!backend->read_bit(backend->context, &received_parity)) goto done;
         result = parity == received_parity ? PROBE_SWD_OK : PROBE_SWD_PARITY;
-        if (!backend->turnaround(backend->context, false) || !backend->write_bit(backend->context, false)) {
+        if (!backend->turnaround(backend->context, false) || !idle_before_stop(backend)) {
             result = PROBE_SWD_IO;
             goto done;
         }
@@ -58,7 +67,7 @@ probe_swd_result probe_swd_transfer(const probe_swd_backend *backend, bool ap, b
     } else if (ack == 2) result = PROBE_SWD_WAIT;
     else if (ack == 4) result = PROBE_SWD_FAULT;
     else result = PROBE_SWD_BAD_ACK;
-    if (!backend->write_bit(backend->context, false)) result = PROBE_SWD_IO;
+    if (!idle_before_stop(backend)) result = PROBE_SWD_IO;
 done:
     backend->release(backend->context);
     return result;
@@ -91,16 +100,16 @@ probe_swd_result probe_swd_read_ap_retry(const probe_swd_backend *backend, uint8
 probe_swd_result probe_swd_select(const probe_swd_backend *backend) {
     if (!backend || !backend->write_bit || !backend->release) return PROBE_SWD_INVALID;
     probe_swd_result result = PROBE_SWD_IO;
-    for (unsigned index = 0; index < 50; ++index) {
+    for (unsigned index = 0; index < SWD_RESET_CLOCKS; ++index) {
         if (!backend->write_bit(backend->context, true)) goto done;
     }
     for (unsigned index = 0; index < 16; ++index) {
         if (!backend->write_bit(backend->context, ((UINT16_C(0xe79e) >> index) & 1u) != 0)) goto done;
     }
-    for (unsigned index = 0; index < 50; ++index) {
+    for (unsigned index = 0; index < SWD_RESET_CLOCKS; ++index) {
         if (!backend->write_bit(backend->context, true)) goto done;
     }
-    if (!backend->write_bit(backend->context, false) || !backend->write_bit(backend->context, false)) goto done;
+    if (!idle_before_stop(backend)) goto done;
     result = PROBE_SWD_OK;
 done:
     backend->release(backend->context);

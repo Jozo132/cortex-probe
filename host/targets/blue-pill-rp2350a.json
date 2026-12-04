@@ -9,6 +9,9 @@
     "targetPoweredWhileProbeUsbPowered": true,
     "voltageSenseAvailable": false,
     "isolationAvailable": false,
+    "signalSeriesResistanceOhms": 470,
+    "seriesResistorSignalCount": 21,
+    "powerAndGroundDirect": true,
     "controlledPowerAvailable": false,
     "independentPowerCycleAvailable": false,
     "targetResetWired": true,
@@ -30,5 +33,5 @@
   "ground": { "probe": "GND", "target": "GND" },
   "protectedResources": ["probe.GP20", "probe.GP21", "probe.GP23", "probe.GP24", "probe.GP25", "probe.GP26", "probe.GP27", "probe.GP28", "probe.GP29"],
   "allowedOperations": [],
-  "notes": ["Specified wiring and supply; physical assembly and electrical behavior have not been verified.", "GP22 must only pull NRST low or release it, never drive high.", "NRST reset is not a power cycle; independent power cycling is unavailable.", "Characterization is authorized but target operations are not implemented."]
+  "notes": ["Operator reports one 470-ohm series resistor on each of the 21 listed signal connections; values and continuity have not been independently measured.", "3.3 V and GND are direct. Series resistors do not isolate the boards or resolve RP2350 A2 input leakage.", "GP22 must only pull NRST low or release it, never drive high.", "NRST reset is not a power cycle; independent power cycling is unavailable.", "Characterization is authorized but target operations are not implemented."]
 }

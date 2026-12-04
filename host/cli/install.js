@@ -99,7 +99,8 @@ async function checkDap() {
             const out = dap.endpoint(0x05), input = dap.endpoint(0x85);
             assert.ok(out instanceof OutEndpoint && input instanceof InEndpoint);
             out.timeout = input.timeout = 2000;
-            for (const [command, expected] of [[[0, 255], [0, 2, 64, 0]], [[2, 1], [2, 0]]]) {
+            const swd = profile === "blackpill-bluepill-profile-a" ? 1 : 0;
+            for (const [command, expected] of [[[0, 255], [0, 2, 64, 0]], [[0, 240], [0, 1, swd]], [[2, 1], [2, swd]], [[3], [3, 0]]]) {
                 await new Promise((resolve, reject) => out.transfer(Buffer.from(command), error => error ? reject(error) : resolve(undefined)));
                 const response = await new Promise((resolve, reject) => input.transfer(64, (error, data) => error ? reject(error) : resolve(data)));
                 assert.deepEqual(response, Buffer.from(expected));
@@ -201,7 +202,7 @@ try {
             assert.equal(report.tunnel.softwareLoopback, true);
             await checkDap();
             report.verification.cdcInterfaces = [0, 2];
-            report.verification.dapIdentificationAndConnectRefusal = true;
+            report.verification.dapIdentificationAndProfileConnect = true;
         },
         promote: async () => {
             stage = "promote";

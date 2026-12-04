@@ -31,6 +31,7 @@ void probe_release(probe_session *session) {
     memset(&session->resources, 0, sizeof(session->resources));
     session->mode = PROBE_REPLAY;
     session->loopback = false;
+    session->dap_owned = false;
     session->deadline_us = 0;
 }
 

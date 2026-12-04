@@ -6,9 +6,25 @@ The probe and target share 3.3 V; there is no isolation, voltage sensing or inde
 
 ## Physical evidence
 
+### 470-ohm series harness
+
+The [session metadata](../evidence/stm32f103/profile-a-series470-20261204.json) records one 470-ohm series resistor on each of the 21 signal connections, with direct power and ground. The first sweep passed 400/400 reads, but two independent identity snapshots and a repeat sweep then failed with bad SWD acknowledgements. Slowing the nominal clock did not recover that session. These failures preceded the firmware fix and do not establish that the resistors caused them.
+
+The SWD GPIO backend now uses 64-clock reset bursts, eight clocks with SWDIO low before stopping a transaction, and parks SWCLK low before releasing the pins. After that change, three independent Master sweeps passed 1,200/1,200 samples at 1, 2, 5, 10 and 20 us minimum half-periods, with no mismatches or recoveries. A separate sweep after GDB released SWD passed another 400/400 samples across the same settings. These are functional results, not measured edge rates or an electrical timing limit.
+
+The running-state register snapshot, TIM2 internal counter, ADC1 VREFINT conversions and software-triggered EXTI0-10 passed on this harness. Software-triggered EXTI checks internal pending bits, not GPIO edges or ISR delivery. All 16 data pins were checked as inputs at both ends; there was no driven pin walk, walking-bit or randomized bus test. External tests still need continuity and input-bias checks, exclusive driver ownership, and receiver-side measurements before assigning a timing limit.
+
+### Debugger bench results
+
+Connected Profile A supports exclusive SWD access through either Master or CMSIS-DAP v2. On the STM32F103, OpenOCD 0.12.0 and GDB verified attach, halt/resume, software reset-and-halt, core register access, reversible SRAM writes, single-step, hardware breakpoints and watchpoints, detach, and reconnect. Opening and closing Master CDC during debugging did not interrupt GDB. The observer was independently confirmed running after explicit resume and detach. The probe install and its 8 native and 28 host tests passed; the [OpenOCD launch commands](../README.md#debug-with-openocd-and-gdb) reproduce the setup.
+
+Target flash was identified and sampled, not programmed through GDB. Long-idle GDB behavior was not bench-tested. Physical NRST drive, JTAG and SWO are not implemented. Standalone firmware offers DAP identification only.
+
+### Earlier harness results
+
 | Area | Evidence | Scope and limitations |
 | --- | --- | --- |
-| SWD | [Sweep](../evidence/stm32f103/swd-sweep-20261204.json), [WAIT attribution](../evidence/stm32f103/swd-wait-attribution-20261204.json) | At 1, 2, 5, 10 and 20 us minimum half-periods, 20 repetitions of four sample types produced no failed or mismatched samples, bad ACKs, FAULTs, parity errors or recoveries. Each setting recorded 101 WAIT attempts. A separate three-repeat run observed no WAITs on DP-ID samples and consistent WAITs on memory-read samples. This does not identify the precise AP transaction or prove a timing limit. |
+| SWD | Archived sweep and WAIT attribution (see Evidence retention) | At 1, 2, 5, 10 and 20 us minimum half-periods, 20 repetitions of four sample types produced no failed or mismatched samples, bad ACKs, FAULTs, parity errors or recoveries. Each setting recorded 101 WAIT attempts. A separate three-repeat run observed no WAITs on DP-ID samples and consistent WAITs on memory-read samples. This does not identify the precise AP transaction or prove a timing limit. |
 | Registers | [Verified snapshot](../evidence/stm32f103/register-snapshot-verified-20261204.json) | 41 running-state registers, three reads each, all stable in this capture; includes 134 WAITs. GPIO IDR samples do not demonstrate wiring or bias. These are not independently measured reset values. |
 | CPU | [Verified CPU fixture](../evidence/stm32f103/cpu-basic-verified-20261204.json) | Two identical captures of 15 instruction-result words. Scratch SRAM and core registers were restored and read back; observer liveness was confirmed by a new mailbox acknowledgement. |
 | SRAM | [Verified patterns](../evidence/stm32f103/sram-patterns-verified-20261204.json) | Eight data and address patterns on 64 bytes of linked-unused SRAM, restored and verified afterward. No retention, timing or full-memory coverage. |
@@ -41,5 +57,17 @@ The ADC differential executable `build-tests/probe_adc_f103_tests` intentionally
 | SRAM | Small reversible physical scratch test only |
 | ADC1 internal reference | Raw regular-conversion/status observations; generic-emulator status mismatch remains open |
 | GPIO pinout and electrical safety | Blocked pending independent continuity review and documented stable bias; no pinout pass claimed |
-| GPIO output, EXTI, external timing, communication, external ADC inputs, DMA and reset characterization | Not physically characterized |
+| EXTI and reset | EXTI0-10 software-pending checks and GDB software reset verified; no external edge tests or physical reset drive |
+| GPIO output, external timing, communication, external ADC inputs and target DMA | Not physically characterized |
 | Versioned resident characterization agent and broader experiment framework | Observer v1 and limited runners only; independent target-side leases for pin driving are not implemented |
+
+## Evidence retention
+
+At `eb91bb5`, this repository tracked about 652 kB of uncompressed file contents, including 187 kB of evidence. Retiring two raw SWD traces and five superseded captures removes about 162 kB from the current tree. Four additional series-harness captures (~124 kB) were archived without entering Git. These figures are file sizes, not GitHub's compressed storage. Cortex-emu is a pinned submodule. Build trees, observer binaries, install backups and logs, browser bundles, and `node_modules` are ignored.
+
+| Keep in Git | Archive outside Git or omit from new commits |
+| --- | --- |
+| Test source, runners, target source and descriptors, and compact fixture inputs. The host test suite reads the [verified CPU fixture](../evidence/stm32f103/cpu-basic-verified-20261204.json) directly. | Superseded non-verified CPU, register, SRAM, TIM2 and ADC captures. They are not test inputs; retain the verified versions and record that they came from the earlier harness. |
+| Harness metadata and one compact result per distinct setup or regression: probe/target revision or image hash, wiring, runner options, sample counts, errors and recovery totals. Keep a short record of the intermittent bad-ACK failure as well as the final pass. | Repeated per-sample SWD sweeps, raw USB/GDB logs, waveform dumps, installer reports and firmware backups. Keep important or hard-to-reproduce traces in a checksummed external archive; reference the archive from the summary. |
+
+The seven previously tracked captures remain recoverable from `eb91bb5`; the two SWD trace basenames start with `swd-sweep-` and `swd-wait-attribution-`. All 11 retired captures were also checked against a local compressed archive (`stm32f103-20261204-raw.tar.gz`, SHA-256 `d29738bb54448551194b87764636071631a5856f0de51752e3ef723f4ab1037e`). The archive is not required by tests or published in Git. A normal deletion trims the current tree but does not remove historical blobs from clones; a history rewrite or Git LFS migration is not warranted here.

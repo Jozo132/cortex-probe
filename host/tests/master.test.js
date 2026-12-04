@@ -368,6 +368,7 @@ test("target metadata remains offline and board policies deny target operations"
     assert.deepEqual(policy.protectedResources, [20, 21, 23, 24, 25, 26, 27, 28, 29].map(pin => `probe.GP${pin}`));
     assert.deepEqual(policy.electrical, { logicVolts: 3.3, targetSupply: "probe-3v3", sharedPowerSupply: true,
         targetPoweredWhileProbeUsbPowered: true, voltageSenseAvailable: false, isolationAvailable: false,
+        signalSeriesResistanceOhms: 470, seriesResistorSignalCount: Object.keys(policy.pins).length, powerAndGroundDirect: true,
         controlledPowerAvailable: false, independentPowerCycleAvailable: false, targetResetWired: true,
         targetResetControlImplemented: false });
     assert.throws(() => validateBoardPolicy({ ...policy, allowedOperations: ["read"] }), /unsafe/);

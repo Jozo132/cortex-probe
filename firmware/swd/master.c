@@ -11,6 +11,88 @@ static probe_swd_backend backend;
 static probe_swd_controller controller;
 static probe_swd_lease lease;
 static uint32_t transfer_counts[8];
+static probe_dap_config dap_config = {.wait_retries = 2};
+static uint32_t dap_half_period_us = 2;
+
+static bool begin(probe_session *session, probe_swd_owner owner, uint64_t now, uint32_t half_period_us) {
+    if (lease.controller || !probe_swd_rp2350_gpio_init(&gpio, half_period_us, &io) ||
+        !probe_swd_bitbang_init(&bitbang, &io, &backend)) return false;
+    controller.backend = &backend;
+    if (!probe_swd_lease_acquire(&lease, &controller, session, owner, now)) return false;
+    probe_swd_rp2350_gpio_prepare(&gpio);
+    return true;
+}
+
+typedef struct {
+    probe_session *session;
+    uint64_t now;
+} dap_context;
+
+static bool dap_active(dap_context *context) {
+    return lease.session == context->session && lease.owner == PROBE_SWD_OWNER_DAP &&
+        !context->session->stopped && !probe_deadline_reached(context->session, context->now);
+}
+
+static bool dap_connect(void *opaque) {
+    dap_context *context = opaque;
+    if (dap_active(context)) {
+        probe_renew(context->session, context->now);
+        return true;
+    }
+    if (lease.controller || !probe_authorize_swd(context->session, 30000, context->now)) return false;
+    if (!begin(context->session, PROBE_SWD_OWNER_DAP, context->now, dap_half_period_us)) {
+        probe_release(context->session);
+        return false;
+    }
+    dap_config.match_mask = 0;
+    context->session->dap_owned = true;
+    return true;
+}
+
+static void dap_disconnect(void *opaque) {
+    dap_context *context = opaque;
+    if (lease.session == context->session && probe_swd_lease_release(&lease, PROBE_SWD_OWNER_DAP))
+        probe_release(context->session);
+}
+
+static bool dap_clock(void *opaque, uint32_t hz) {
+    dap_context *context = opaque;
+    if (hz < 1000) return false;
+    dap_half_period_us = hz >= 500000u ? 1u : (499999u / hz) + 1u;
+    if (dap_active(context)) gpio.half_period_us = dap_half_period_us;
+    return true;
+}
+
+static bool dap_sequence(void *opaque, const uint8_t *bits, unsigned count) {
+    dap_context *context = opaque;
+    if (!dap_active(context)) return false;
+    probe_renew(context->session, context->now);
+    bool ok = true;
+    for (unsigned index = 0; index < count && ok; ++index)
+        ok = backend.write_bit(backend.context, ((bits[index / 8] >> (index % 8)) & 1u) != 0);
+    backend.release(backend.context);
+    return ok;
+}
+
+static probe_swd_result dap_transfer(void *opaque, bool ap, bool read, uint8_t address, uint32_t *value, unsigned attempts) {
+    dap_context *context = opaque;
+    if (!dap_active(context)) return PROBE_SWD_DENIED;
+    probe_renew(context->session, context->now);
+    return probe_swd_controller_transfer(&controller, PROBE_SWD_OWNER_DAP, ap, read, address, value, attempts);
+}
+
+static uint8_t dap_pins(void *opaque) {
+    (void)opaque;
+    return probe_swd_rp2350_pin_levels();
+}
+
+size_t probe_swd_dap_command(probe_session *session, uint8_t packet[PROBE_DAP_SIZE], size_t size,
+                             const char *serial, uint64_t now) {
+    dap_context context = {session, now};
+    const probe_dap_io dap = {&context, dap_connect, dap_disconnect, dap_clock, dap_sequence,
+                              dap_transfer, dap_pins, &dap_config};
+    return probe_dap_reply(packet, size, serial, &dap);
+}
 
 static probe_swd_result transfer(const uint8_t *item, uint32_t *value) {
     unsigned attempts = 3;
@@ -31,12 +113,8 @@ uint16_t probe_swd_master_command(probe_session *session, const probe_packet *re
                                   uint8_t *data, uint32_t *size, uint64_t now) {
     if (request->command == CMD_SWD_BEGIN) {
         uint32_t half_period_us = request->size == 8 ? probe_get32(request->payload + 4) : 2;
-        if (!probe_swd_rp2350_gpio_init(&gpio, half_period_us, &io) || !probe_swd_bitbang_init(&bitbang, &io, &backend))
-            return STATUS_UNSUPPORTED;
-        controller.backend = &backend;
-        if (!probe_swd_lease_acquire(&lease, &controller, session, PROBE_SWD_OWNER_MASTER, now)) return STATUS_CONFLICT;
+        if (!begin(session, PROBE_SWD_OWNER_MASTER, now, half_period_us)) return STATUS_CONFLICT;
         for (unsigned index = 0; index < 8; ++index) transfer_counts[index] = 0;
-        probe_swd_rp2350_gpio_prepare(&gpio);
         return 0;
     }
     if (lease.session != session || lease.owner != PROBE_SWD_OWNER_MASTER ||

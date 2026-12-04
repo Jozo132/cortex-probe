@@ -1,6 +1,6 @@
 # Cortex-probe
 
-Cortex-probe is an open-source RP2350A instrument for embedded development and reproducible silicon characterization. It implements a Master USB protocol, software Tunnel loopback, a CMSIS-DAP v2 identification endpoint, finite passive PIO/DMA capture, and a connected-profile Master SWD transport.
+Cortex-probe is an open-source RP2350A instrument for embedded development and reproducible silicon characterization. It implements a Master USB protocol, software Tunnel loopback, finite passive PIO/DMA capture, and connected-profile SWD through Master or CMSIS-DAP v2.
 
 ## Build and install
 
@@ -19,6 +19,8 @@ cmake --build build
 For the connected Blue Pill Profile A, configure with `-DPROBE_PROFILE=blackpill-bluepill-profile-a` instead. The profile denies unreviewed internal peripheral diagnostics and exposes explicitly authorized Master SWD. Select `blackpill-standalone` only when no target harness is attached. See [architecture and electrical limits](docs/architecture.md).
 
 Profile A specifies a shared probe-to-target 3.3 V rail and common ground. The target stays powered while the probe has USB power, including BOOTSEL and probe resets. There is no voltage monitor, external isolation, software-controlled target power or independent target power cycle. GP22 is wired to NRST, but reset control is not implemented and must never be treated as power cycling. Verify the shared rail, regulator capacity and backfeeding constraints before use.
+
+The current Profile A harness is reported to have one 470-ohm series resistor on each of its 21 signal connections, with direct 3.3 V and ground. Series resistance does not provide isolation or fix RP2350 A2 leakage. See the [post-change physical evidence](docs/characterization.md#470-ohm-series-harness) before attempting target writes or driven tests.
 
 The Black Pill profile uses the RP2350A Arm build with a conservative 2 MiB flash configuration. Confirm the flash part and board startup wiring before flashing. GPIO23/24/25 are reserved, but all three controls are disabled by default until the active levels are known. Once confirmed, set `PROBE_BUTTON_ACTIVE`, `PROBE_LED1_ACTIVE`, and `PROBE_LED2_ACTIVE` to `0` (active-low) or `1` (active-high) at CMake configure time. `-1` disables each control independently. The button uses the pull opposite its configured active level; verify that this is appropriate for the board.
 
@@ -100,6 +102,18 @@ VCD export writes a new file and starts at the first stored sample, with timesta
 Set `PROBE_CAPTURE_WORDS` at CMake configure time to allocate 4,096 to 32,768 32-bit words for finite capture (default 4,096, or 16 KiB). The host SDK exposes packed 1/2/4/8/16-channel capture via `capture.start({ width, hz, count })`, `capture.limits()`, and chunked `capture.readPacked()`.
 
 Applications can import `CortexProbe` from [host/src/index.js](host/src/index.js) or install the local package. Use `safety.observe()` before passive GPIO reservations or software loopback, `safety.keepalive()` to extend that lease, and `close()` in `finally`. A short CLI invocation cannot leave a lease active after closing the Master port.
+
+## Debug with OpenOCD and GDB
+
+With connected Profile A firmware and the verified STM32F103 wiring, run:
+
+```sh
+openocd -f host/openocd/cortex-probe.cfg -c 'adapter serial PROBE_SERIAL' \
+	-f target/stm32f1x.cfg -c 'reset_config none' -c 'adapter speed 250'
+gdb-multiarch path/to/target.elf -ex 'target extended-remote localhost:3333'
+```
+
+Use the ELF for the firmware running on the target. For STM32F103, `monitor reset halt` uses a software reset; Cortex-probe does not drive NRST. To leave the target running, use `monitor resume` before `detach`, then stop OpenOCD to release SWD. Close any Master SWD session before connecting OpenOCD. Standalone firmware exposes identification only. JTAG and SWO are not supported.
 
 ## Browser use
 

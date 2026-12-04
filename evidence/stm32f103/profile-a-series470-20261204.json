@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "scenarioId": "profile-a-series470-session-v1",
+  "wiring": {
+    "profile": "blackpill-bluepill-profile-a",
+    "provenance": "operator-reported; resistance, continuity and voltage not independently measured",
+    "nominalSeriesResistanceOhms": 470,
+    "resistorsPerSignal": 1,
+    "signals": ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13", "D14", "D15", "SWDIO", "SWCLK", "TDI", "TDO", "NRST"],
+    "powerAndGroundDirect": true,
+    "isolationAvailable": false,
+    "rp2350A2LeakageStillApplies": true
+  },
+  "baseline": "swd-sweep-20261204.json",
+  "captures": [
+    { "file": "register-snapshot-series470-20261204.json", "outcome": "aborted", "failure": "Bad ACK at transaction 2 during observer mailbox read; SWD resynchronization also returned bad ACK." },
+    { "file": "swd-sweep-series470-20261204.json", "outcome": "400 of 400 samples passed across five settings; protocol counters match baseline." },
+    { "file": "register-snapshot-series470-retry-20261204.json", "outcome": "aborted", "failure": "Bad ACK during SWD setup; resynchronization also returned bad ACK." },
+    { "file": "swd-sweep-series470-repeat-20261204.json", "outcome": "aborted at each setting before sampling; two bad ACKs per setting" }
+  ],
+  "blockedTests": {
+    "gpioAndPatterns": "No verified exclusive direction handoff, independently checked continuity, or known receive-side bias.",
+    "extiAndExternalPeripherals": "Depends on verified GPIO ownership and wiring.",
+    "internalTim2AndAdc1": "Read-only identity preflight did not pass reliably.",
+    "electricalTiming": "No calibrated receiver-side waveform captured. SWD delay settings are not measured frequencies or edge times."
+  },
+  "externalGpioDriven": false,
+  "targetWritesAttempted": false
+}

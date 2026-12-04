@@ -18,7 +18,7 @@ static probe_rx_result receive_frame(probe_rx *rx, const uint8_t *frame, size_t 
 }
 
 typedef struct {
-    bool input[108], output[128], directions[8];
+    bool input[108], output[160], directions[8];
     unsigned input_count, input_index, output_count, turn_count, releases;
     bool fail_read;
 } swd_mock;
@@ -138,7 +138,8 @@ static void check_swd(void) {
     mock.input[35] = parity;
     value = 0;
     assert(probe_swd_transfer(&backend, false, true, 0, &value) == PROBE_SWD_OK);
-    assert(value == expected && mock.output_count == 9 && !mock.output[8]);
+    assert(value == expected && mock.output_count == 16);
+    for (unsigned index = 8; index < 16; ++index) assert(!mock.output[index]);
     assert(!memcmp(mock.output, request, sizeof(request)));
     assert(mock.turn_count == 2 && mock.directions[0] && !mock.directions[1] && mock.releases == 1);
 
@@ -146,11 +147,12 @@ static void check_swd(void) {
     mock.input[0] = true; mock.input_count = 3;
     value = expected;
     assert(probe_swd_transfer(&backend, true, false, 12, &value) == PROBE_SWD_OK);
-    assert(mock.output_count == 42 && mock.releases == 1);
+    assert(mock.output_count == 49 && mock.releases == 1);
     const bool write_request[] = {true, true, false, true, true, true, false, true};
     assert(!memcmp(mock.output, write_request, sizeof(write_request)));
     for (unsigned index = 0; index < 32; ++index) assert(mock.output[8 + index] == (((expected >> index) & 1u) != 0));
-    assert(mock.output[40] == parity && !mock.output[41]);
+    assert(mock.output[40] == parity);
+    for (unsigned index = 41; index < 49; ++index) assert(!mock.output[index]);
 
     for (uint8_t ack = 0; ack <= 7; ++ack) {
         if (ack == 1) continue;
@@ -160,7 +162,8 @@ static void check_swd(void) {
         value = expected;
         probe_swd_result result = probe_swd_transfer(&backend, false, true, 0, &value);
         assert(result == (ack == 2 ? PROBE_SWD_WAIT : ack == 4 ? PROBE_SWD_FAULT : PROBE_SWD_BAD_ACK));
-        assert(value == expected && mock.output_count == 9 && mock.releases == 1);
+        assert(value == expected && mock.output_count == 16 && mock.releases == 1);
+        for (unsigned index = 8; index < 16; ++index) assert(!mock.output[index]);
     }
     memset(&mock, 0, sizeof(mock));
     mock.input[0] = true; mock.input_count = 36; mock.input[35] = true;
@@ -183,7 +186,7 @@ static void check_swd(void) {
     assert(probe_swd_read_ap(&backend, 4, &value) == PROBE_SWD_OK && value == expected);
     assert(mock.releases == 2 && mock.input_index == 72 && mock.turn_count == 4);
     assert(mock.output[1] && mock.output[2] && mock.output[3]);
-    assert(!mock.output[10] && mock.output[11] && mock.output[12] && mock.output[13]);
+    assert(!mock.output[17] && mock.output[18] && mock.output[19] && mock.output[20]);
     memset(&mock, 0, sizeof(mock));
     mock.input[1] = true; mock.input_count = 3;
     value = expected;
@@ -194,10 +197,10 @@ static void check_swd(void) {
     assert(probe_swd_read_ap(&backend, 4, &value) == PROBE_SWD_FAULT && value == expected && mock.releases == 2);
 
     memset(&mock, 0, sizeof(mock));
-    assert(probe_swd_select(&backend) == PROBE_SWD_OK && mock.output_count == 118 && mock.releases == 1);
-    for (unsigned index = 0; index < 50; ++index) assert(mock.output[index] && mock.output[66 + index]);
-    for (unsigned index = 0; index < 16; ++index) assert(mock.output[50 + index] == (((UINT16_C(0xe79e) >> index) & 1u) != 0));
-    assert(!mock.output[116] && !mock.output[117]);
+    assert(probe_swd_select(&backend) == PROBE_SWD_OK && mock.output_count == 152 && mock.releases == 1);
+    for (unsigned index = 0; index < 64; ++index) assert(mock.output[index] && mock.output[80 + index]);
+    for (unsigned index = 0; index < 16; ++index) assert(mock.output[64 + index] == (((UINT16_C(0xe79e) >> index) & 1u) != 0));
+    for (unsigned index = 144; index < 152; ++index) assert(!mock.output[index]);
 
     memset(&mock, 0, sizeof(mock));
     mock.input[1] = true; mock.input[4] = true; mock.input[6] = true; mock.input_count = 42;
@@ -222,8 +225,8 @@ static void check_swd(void) {
     mock.input[74] = parity;
     value = 0;
     assert(probe_swd_read_ap_retry(&backend, 4, &value, 2) == PROBE_SWD_OK && value == expected);
-    assert(mock.releases == 3 && mock.input_index == 75 && mock.output_count == 27);
-    assert(mock.output[1] && !mock.output[10] && !mock.output[19]);
+    assert(mock.releases == 3 && mock.input_index == 75 && mock.output_count == 48);
+    assert(mock.output[1] && !mock.output[17] && !mock.output[33]);
 }
 
 static void check_swd_ownership(void) {
@@ -280,24 +283,24 @@ static void check_swd_ap_register(void) {
     const uint32_t select = UINT32_C(0x070000f0);
     for (unsigned index = 0; index < 32; ++index) assert(mock.output[8 + index] == (((select >> index) & 1u) != 0));
     assert(mock.output[40] && !mock.output[41]);
-    assert(!memcmp(mock.output + 42, ap_request, sizeof(ap_request)));
-    assert(!memcmp(mock.output + 51, rdbuff_request, sizeof(rdbuff_request)));
+    assert(!memcmp(mock.output + 49, ap_request, sizeof(ap_request)));
+    assert(!memcmp(mock.output + 65, rdbuff_request, sizeof(rdbuff_request)));
 
     memset(&mock, 0, sizeof(mock));
     mock.input[2] = true; mock.input_count = 3;
     value = expected;
     assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 0, 0xfc, &value, 1) == PROBE_SWD_FAULT);
-    assert(value == expected && mock.releases == 1 && mock.output_count == 9);
+    assert(value == expected && mock.releases == 1 && mock.output_count == 16);
 
     memset(&mock, 0, sizeof(mock));
     mock.input[0] = true; mock.input[5] = true; mock.input_count = 6;
     assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 0, 0xfc, &value, 1) == PROBE_SWD_FAULT);
-    assert(value == expected && mock.releases == 2 && mock.output_count == 51);
+    assert(value == expected && mock.releases == 2 && mock.output_count == 65);
 
     memset(&mock, 0, sizeof(mock));
     mock.input[0] = true; mock.input[3] = true; mock.input[41] = true; mock.input_count = 42;
     assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 0, 0xfc, &value, 1) == PROBE_SWD_FAULT);
-    assert(value == expected && mock.releases == 3 && mock.output_count == 60);
+    assert(value == expected && mock.releases == 3 && mock.output_count == 81);
 
     memset(&mock, 0, sizeof(mock));
     mock.input[1] = true; mock.input[3] = true; mock.input[6] = true; mock.input[42] = true; mock.input_count = 78;
@@ -497,20 +500,68 @@ static void check_dispatch(void) {
     assert(dispatch(&state, 0x0300, NULL, 0) == STATUS_UNSUPPORTED);
 }
 
+static bool dap_connect(void *context) { return !(*(unsigned *)context)++; }
+static void dap_disconnect(void *context) { *(unsigned *)context = 0; }
+static probe_swd_result dap_transfer_mock(void *context, bool ap, bool read, uint8_t address,
+                                         uint32_t *value, unsigned attempts) {
+    unsigned *calls = context;
+    ++*calls;
+    assert(attempts == 3);
+    if (ap) return PROBE_SWD_OK;
+    if (!read) return *value == UINT32_C(0x12345678) ? PROBE_SWD_OK : PROBE_SWD_FAULT;
+    *value = address == 12 ? UINT32_C(0xaabbccdd) : UINT32_C(0x1ba01477);
+    return PROBE_SWD_OK;
+}
+
 static void check_dap(void) {
     uint8_t data[PROBE_DAP_SIZE] = {0, 0xf0};
-    assert(probe_dap_reply(data, 2, "TEST") == 3 && data[1] == 1 && data[2] == 0);
+    assert(probe_dap_reply(data, 2, "TEST", NULL) == 3 && data[1] == 1 && data[2] == 0);
     data[0] = 0;
     data[1] = 0xff;
-    assert(probe_dap_reply(data, 2, "TEST") == 4 && probe_get16(data + 2) == PROBE_DAP_SIZE);
+    assert(probe_dap_reply(data, 2, "TEST", NULL) == 4 && probe_get16(data + 2) == PROBE_DAP_SIZE);
     data[0] = 0x02;
     data[1] = 1;
-    assert(probe_dap_reply(data, 2, "TEST") == 2 && data[1] == 0);
+    assert(probe_dap_reply(data, 2, "TEST", NULL) == 2 && data[1] == 0);
+    unsigned claims = 0;
+    const probe_dap_io io = {.context = &claims, .connect = dap_connect, .disconnect = dap_disconnect};
+    data[1] = 2;
+    assert(probe_dap_reply(data, 2, "TEST", &io) == 2 && data[1] == 0 && claims == 0);
+    data[1] = 1;
+    assert(probe_dap_reply(data, 2, "TEST", &io) == 2 && data[1] == 1 && claims == 1);
+    assert(probe_dap_reply(data, 2, "TEST", &io) == 2 && data[1] == 0 && claims == 2);
+    data[0] = 3;
+    assert(probe_dap_reply(data, 1, "TEST", &io) == 2 && data[1] == 0 && claims == 0);
     data[0] = 0x05;
-    assert(probe_dap_reply(data, 7, "TEST") == 1 && data[0] == 0xff);
+    assert(probe_dap_reply(data, 7, "TEST", NULL) == 1 && data[0] == 0xff);
+    probe_dap_config config = {.wait_retries = 2};
+    const probe_dap_io transfers = {.context = &claims, .transfer = dap_transfer_mock, .config = &config};
+    const uint8_t mixed[] = {5, 0, 3, 0, 0x78, 0x56, 0x34, 0x12, 2, 3};
+    memcpy(data, mixed, sizeof(mixed));
+    assert(probe_dap_reply(data, sizeof(mixed), "TEST", &transfers) == 11);
+    assert(data[1] == 3 && data[2] == 1 && claims == 4);
+    assert(probe_get32(data + 3) == UINT32_C(0x1ba01477) && probe_get32(data + 7) == UINT32_C(0xaabbccdd));
+    const uint8_t block[] = {6, 0, 2, 0, 3};
+    memcpy(data, block, sizeof(block));
+    assert(probe_dap_reply(data, sizeof(block), "TEST", &transfers) == 12);
+    assert(probe_get16(data + 1) == 2 && data[3] == 1 && claims == 8);
+    assert(probe_get32(data + 4) == UINT32_C(0xaabbccdd) && probe_get32(data + 8) == UINT32_C(0xaabbccdd));
+    memcpy(data, mixed, 5);
+    assert(probe_dap_reply(data, 5, "TEST", &transfers) == 3 && !data[1] && data[2] == 8 && claims == 8);
+    memcpy(data, mixed, sizeof(mixed) - 1);
+    assert(probe_dap_reply(data, sizeof(mixed) - 1, "TEST", &transfers) == 3 && !data[1] && data[2] == 8 && claims == 8);
+    memcpy(data, block, sizeof(block));
+    data[2] = 16;
+    assert(probe_dap_reply(data, sizeof(block), "TEST", &transfers) == 4 && !probe_get16(data + 1) && data[3] == 8 && claims == 8);
 }
 
 static void check_bootsel(void) {
+    probe_state debugger = {0};
+    debugger.session.dap_owned = true;
+    assert(dispatch(&debugger, CMD_BOOTSEL, (const uint8_t *)"BOOTSEL", 7) == STATUS_CONFLICT);
+    assert(dispatch(&debugger, CMD_RELEASE, NULL, 0) == STATUS_CONFLICT && debugger.session.dap_owned);
+    assert(dispatch(&debugger, CMD_KEEPALIVE, NULL, 0) == STATUS_CONFLICT);
+    assert(dispatch(&debugger, CMD_RECOVER, NULL, 0) == STATUS_CONFLICT);
+    assert(!dispatch(&debugger, CMD_STOP, NULL, 0) && !debugger.session.dap_owned && debugger.session.stopped);
     probe_state state = {0};
     const uint8_t lease[] = {PROBE_OBSERVE, 250, 0, 0, 0};
     const uint8_t enable[] = {1}, pin[] = {0}, offsets[] = {0, 0, 0, 0};

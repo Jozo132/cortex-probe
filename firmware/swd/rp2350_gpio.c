@@ -3,7 +3,12 @@
 #include "pico/stdlib.h"
 #include "pico/time.h"
 
-enum { SWDIO_PIN = 16, SWCLK_PIN = 17 };
+enum { SWDIO_PIN = 16, SWCLK_PIN = 17, NRST_PIN = 22 };
+
+uint8_t probe_swd_rp2350_pin_levels(void) {
+    return (uint8_t)((gpio_get(SWCLK_PIN) ? 1u : 0u) | (gpio_get(SWDIO_PIN) ? 2u : 0u) |
+                     (gpio_get(NRST_PIN) ? 0x80u : 0u));
+}
 
 static bool clock_bit(void *context, bool high) {
     (void)context;
@@ -40,6 +45,7 @@ static void delay(void *context) {
 
 static void release(void *context) {
     (void)context;
+    gpio_put(SWCLK_PIN, false);
     gpio_set_oeover(SWDIO_PIN, GPIO_OVERRIDE_LOW);
     gpio_set_oeover(SWCLK_PIN, GPIO_OVERRIDE_LOW);
     gpio_disable_pulls(SWDIO_PIN);
