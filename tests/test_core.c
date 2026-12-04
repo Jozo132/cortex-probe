@@ -4,6 +4,7 @@
 #include "usb/dap.h"
 #include "swd/transfer.h"
 #include "swd/controller.h"
+#include "swd/bitbang.h"
 
 #include <assert.h>
 #include <string.h>
@@ -45,6 +46,82 @@ static bool swd_turn(void *context, bool target_drives) {
 }
 
 static void swd_release(void *context) { ++((swd_mock *)context)->releases; }
+
+typedef struct {
+    char events[512];
+    unsigned count, sample_count, sample_index;
+    bool sample, samples[36], fail_sample;
+} bitbang_mock;
+
+static void bitbang_event(bitbang_mock *mock, char event) {
+    assert(mock->count < sizeof(mock->events));
+    mock->events[mock->count++] = event;
+}
+static bool bitbang_clock(void *context, bool high) { bitbang_event(context, high ? 'C' : 'c'); return true; }
+static bool bitbang_data(void *context, bool high) { bitbang_event(context, high ? 'D' : 'd'); return true; }
+static bool bitbang_direction(void *context, bool output) { bitbang_event(context, output ? 'O' : 'I'); return true; }
+static bool bitbang_sample(void *context, bool *high) {
+    bitbang_mock *mock = context;
+    bitbang_event(mock, 'S');
+    if (mock->fail_sample) return false;
+    if (mock->sample_count) {
+        assert(mock->sample_index < mock->sample_count && mock->sample_count <= sizeof(mock->samples) / sizeof(mock->samples[0]));
+        *high = mock->samples[mock->sample_index++];
+    } else {
+        *high = mock->sample;
+    }
+    return true;
+}
+static void bitbang_delay(void *context) { bitbang_event(context, '.'); }
+static void bitbang_release(void *context) { bitbang_event(context, 'R'); }
+
+static void check_swd_bitbang(void) {
+    bitbang_mock mock = {0};
+    const probe_swd_bitbang_io io = {&mock, bitbang_clock, bitbang_data, bitbang_direction, bitbang_sample, bitbang_delay, bitbang_release};
+    probe_swd_bitbang state;
+    probe_swd_backend backend;
+    assert(probe_swd_bitbang_init(&state, &io, &backend) && mock.count == 0);
+    assert(backend.write_bit(backend.context, true));
+    assert(mock.count == 6 && !memcmp(mock.events, "cDO.C.", 6));
+    assert(backend.turnaround(backend.context, true));
+    assert(mock.count == 11 && !memcmp(mock.events + 6, "cI.C.", 5));
+    bool value = false;
+    mock.sample = true;
+    assert(backend.read_bit(backend.context, &value) && value);
+    assert(mock.count == 16 && !memcmp(mock.events + 11, "c.CS.", 5));
+    assert(!backend.write_bit(backend.context, false) && mock.count == 16);
+    assert(backend.turnaround(backend.context, false));
+    assert(mock.count == 20 && !memcmp(mock.events + 16, "c.C.", 4));
+    assert(backend.write_bit(backend.context, false));
+    assert(mock.count == 26 && !memcmp(mock.events + 20, "cdO.C.", 6));
+    backend.release(backend.context);
+    assert(mock.events[26] == 'R' && !state.target_drives && !state.data_output);
+    probe_swd_bitbang_io invalid = io;
+    invalid.release = NULL;
+    assert(!probe_swd_bitbang_init(&state, &invalid, &backend));
+
+    memset(&mock, 0, sizeof(mock));
+    assert(probe_swd_bitbang_init(&state, &io, &backend));
+    mock.sample_count = 36;
+    mock.samples[0] = true;
+    const uint32_t expected = UINT32_C(0xa55ac33c);
+    bool parity = false;
+    for (unsigned index = 0; index < 32; ++index) {
+        mock.samples[3 + index] = ((expected >> index) & 1u) != 0;
+        parity ^= mock.samples[3 + index];
+    }
+    mock.samples[35] = parity;
+    uint32_t result = 0;
+    assert(probe_swd_transfer(&backend, false, true, 0, &result) == PROBE_SWD_OK);
+    assert(result == expected && mock.sample_index == 36 && mock.events[mock.count - 1] == 'R');
+    assert(!state.target_drives && !state.data_output);
+
+    memset(&mock, 0, sizeof(mock));
+    mock.fail_sample = true;
+    result = expected;
+    assert(probe_swd_transfer(&backend, false, true, 0, &result) == PROBE_SWD_IO);
+    assert(result == expected && mock.events[mock.count - 1] == 'R' && !state.target_drives && !state.data_output);
+}
 
 static void check_swd(void) {
     swd_mock mock = {0};
@@ -412,6 +489,7 @@ static void check_bootsel(void) {
 
 int main(void) {
     check_swd();
+    check_swd_bitbang();
     check_swd_ownership();
     check_swd_ap_register();
     check_swd_lease();
