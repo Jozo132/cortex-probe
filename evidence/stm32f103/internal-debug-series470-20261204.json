@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "source": "physical",
+  "scenarioId": "profile-a-series470-internal-debug-followup-v1",
+  "recordedAt": "2026-12-04T22:21:23.260Z",
+  "probeSerial": "06CA3118C2203560",
+  "probeBuildId": "7a21653e7703bf5a1797ebf2",
+  "targetUid": "0037001f3034310842313039",
+  "observerSha256": "27efa14333d33af227636d0f268a8b624d9a34fa9ebf65c614a1a50a7abcbc4c",
+  "harness": "profile-a-series470-20261204.json",
+  "cpu": { "captures": 2, "cleanup": "scratch-and-core-restored-observer-acknowledged", "swdOk": 1407 },
+  "sram": { "bytes": 64, "patterns": 8, "cleanup": "original-sram-restored-observer-acknowledged", "swdOk": 775 },
+  "adc1": { "channel": 17, "beforeTrigger": 0, "status": 18, "statusAfterRead": 16, "samples": [1502, 1504, 1504, 1504, 1504, 1502, 1502, 1503, 1504, 1502], "cleanup": "adc1-reset-gates-restored-observer-acknowledged", "swdOk": 352 },
+  "tim2": { "runningCnt": [26627, 27721], "runningStatus": 31, "stoppedCnt": [30142, 30142], "clearedStatus": 0, "cleanup": "tim2-reset-gates-restored-observer-acknowledged", "swdOk": 268 },
+  "debug": {
+    "openocdVersion": "0.12.0",
+    "gdbAttachedIdleSecondsAtLeast": 46,
+    "abruptGdbReconnect": true,
+    "postIdleMasterSamples": 400,
+    "postIdleMasterMismatches": 0,
+    "postIdleMasterRecoveries": 0,
+    "flashSectorAddress": "0x08000000",
+    "flashSectorBytes": 4096,
+    "flashSectorSha256BeforeAndAfter": "35a78795f4e2010c0c052a1bc3747cefbfc52bd0d3920a9d94b577733b8be84f",
+    "flashOperation": "OpenOCD erased and rewrote two-times-read original sector; verify and complete reread matched; observer resumed and SRAM test passed"
+  },
+  "limitations": "Single board, shared supply and no voltage measurements. No data GPIOs driven; no electrical timing, analog accuracy, full flash, physical reset, or GDB load claim. TIM2 and ADC1 were reset rather than restoring dormant peripheral state."
+}

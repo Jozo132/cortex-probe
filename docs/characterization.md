@@ -18,7 +18,7 @@ The running-state register snapshot, TIM2 internal counter, ADC1 VREFINT convers
 
 Connected Profile A supports exclusive SWD access through either Master or CMSIS-DAP v2. On the STM32F103, OpenOCD 0.12.0 and GDB verified attach, halt/resume, software reset-and-halt, core register access, reversible SRAM writes, single-step, hardware breakpoints and watchpoints, detach, and reconnect. Opening and closing Master CDC during debugging did not interrupt GDB. The observer was independently confirmed running after explicit resume and detach. The probe install and its 8 native and 28 host tests passed; the [OpenOCD launch commands](../README.md#debug-with-openocd-and-gdb) reproduce the setup.
 
-Target flash was identified and sampled, not programmed through GDB. Long-idle GDB behavior was not bench-tested. Physical NRST drive, JTAG and SWO are not implemented. Standalone firmware offers DAP identification only.
+An attached GDB session remained usable after at least 46 seconds idle; halt and CPUID read succeeded. After an abrupt GDB client termination, another GDB client reattached through the same OpenOCD server. Master completed a subsequent 400-sample SWD sweep without mismatch or recovery. OpenOCD also erased and rewrote the original first 4 KiB flash sector after two matching backups, verified all 4096 bytes, reset the target, and confirmed the observer and reversible SRAM test still ran. This was an OpenOCD flash command, not GDB `load`; it does not validate all flash regions. See the [compact bench record](../evidence/stm32f103/internal-debug-series470-20261204.json). Physical NRST drive, JTAG and SWO are not implemented. Standalone firmware offers DAP identification only.
 
 ### Earlier harness results
 
@@ -31,7 +31,7 @@ Target flash was identified and sampled, not programmed through GDB. Long-idle G
 | TIM2 | [Internal counter](../evidence/stm32f103/tim2-internal-verified-20261204.json) | With channels and interrupts disabled, the counter advanced, status became `0x1f`, stopped reads agreed, and status cleared to zero. TIM2 was reset before and after the test; prior dormant TIM2 state is not restored. RCC gate state and observer liveness were verified afterward. No output, frequency or timing claim. |
 | ADC1 | [Internal reference](../evidence/stm32f103/adc-vrefint-verified-20261204.json) | Ten regular software-triggered channel 17 conversions returned raw code 1501; EOC was initially clear, then set on conversion and cleared on DR read. ADC1 was reset before and after, its prior dormant state is not restored, and its RCC gate and observer liveness were verified afterward. No voltage, accuracy or external input claim; injected conversions were not used. |
 
-The aborted TIM2 prerequisite check and earlier captures are also retained in the evidence directory. Software half-periods are minimum delays, not independently measured SWCLK frequencies; host wall-clock throughput includes USB, software and retries. The WAIT-attribution mode adds statistics requests to each sample and its elapsed times are not directly comparable to the original sweep.
+Software half-periods are minimum delays, not independently measured SWCLK frequencies; host wall-clock throughput includes USB, software and retries. The WAIT-attribution mode adds statistics requests to each sample and its elapsed times are not directly comparable to the original sweep.
 
 ## CPU differential replay
 
@@ -46,7 +46,7 @@ The binary SHA-256 is `b909df9211c92a3385ebef75eb47861025781e8db0a564b85e8234afd
 
 The original CPU replay exposed an emulator bug: `MRS APSR` included the Thumb execution-state bit. After correction, all 15 measured words match. This covers only the instructions and initial state in the fixture, not the complete Cortex-M3 architecture. The observer v1 image is fixed to SHA-256 `27efa14333d33af227636d0f268a8b624d9a34fa9ebf65c614a1a50a7abcbc4c`; its linked mailbox ends at `0x20000018` and stack top is `0x20005000`. Scratch addresses are unused by that exact image but are not allocator-reserved. Capture runners verify the exact observer and selected target before use.
 
-The ADC differential executable `build-tests/probe_adc_f103_tests` intentionally exits nonzero with the current generic emulator: before the first trigger, silicon SR was `0x00` and emulator SR was `0x07`; after conversion they were `0x12` and `0x07`, and after DR read `0x10` and `0x05`. Its analog code is supplied to the emulator, not predicted by it. This executable is not registered as a passing CTest: changing the generic M3 ADC behavior breaks an existing compatibility test, and an explicit F103 peripheral profile is not yet implemented.
+The ADC differential test selects the experimental F103 emulator profile and checks the physical ADC1 single-channel software-trigger sequence: before trigger SR `0x00`, after conversion `0x12`, and after DR read `0x10`. The test is registered in CTest. The generic M3 ADC behavior remains unchanged. Input codes are supplied to the emulator, not predicted; ADC2, conversion timing, scan, injected and DMA behavior are not yet modeled as F103-specific features. Other F103 peripherals still use generic models.
 
 ## Coverage status
 
@@ -55,8 +55,9 @@ The ADC differential executable `build-tests/probe_adc_f103_tests` intentionally
 | SWD functional transfer and retry accounting | Physical samples captured; no external waveform or voltage measurements |
 | CPU instruction subset and generic timer behavior | Physical observations and focused emulator comparisons |
 | SRAM | Small reversible physical scratch test only |
-| ADC1 internal reference | Raw regular-conversion/status observations; generic-emulator status mismatch remains open |
+| ADC1 internal reference | Raw regular-conversion/status observations; explicit F103 single-channel emulator regression passes |
 | GPIO pinout and electrical safety | Blocked pending independent continuity review and documented stable bias; no pinout pass claimed |
+| GPIO output engine | Masked RP2350 primitives and software lease tested with mocks only; not exposed to hosts. Hardware receiver verification and independent target watchdog are not implemented |
 | EXTI and reset | EXTI0-10 software-pending checks and GDB software reset verified; no external edge tests or physical reset drive |
 | GPIO output, external timing, communication, external ADC inputs and target DMA | Not physically characterized |
 | Versioned resident characterization agent and broader experiment framework | Observer v1 and limited runners only; independent target-side leases for pin driving are not implemented |

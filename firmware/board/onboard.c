@@ -5,6 +5,7 @@
 
 static uint64_t test_until, changed_at, pressed_at;
 static bool sample, stable, long_sent;
+static uint32_t data_prepared;
 
 bool board_gpio_status(uint8_t pin, uint8_t *status) {
     if (pin > 28) {
@@ -29,7 +30,45 @@ static void passive(unsigned pin) {
     gpio_init(pin);
 }
 
+bool board_data_prepare(uint32_t mask) {
+    if (!mask || (mask & ~UINT32_C(0xffff))) return false;
+    data_prepared &= ~mask;
+    for (unsigned pin = 0; pin < 16; ++pin) {
+        if (mask & (UINT32_C(1) << pin)) {
+            passive(pin);
+            gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
+        }
+    }
+    data_prepared |= mask;
+    return true;
+}
+
+bool board_data_drive(uint32_t mask, uint32_t values) {
+    if (!mask || (mask & ~data_prepared) || (values & ~mask)) return false;
+    gpio_put_masked(mask, values);
+    gpio_set_dir_out_masked(mask);
+    for (unsigned pin = 0; pin < 16; ++pin) {
+        if (mask & (UINT32_C(1) << pin)) gpio_set_oeover(pin, GPIO_OVERRIDE_NORMAL);
+    }
+    return true;
+}
+
+bool board_data_release(uint32_t mask) {
+    if (!mask || (mask & ~UINT32_C(0xffff))) return false;
+    data_prepared &= ~mask;
+    gpio_set_dir_in_masked(mask);
+    for (unsigned pin = 0; pin < 16; ++pin) {
+        if (mask & (UINT32_C(1) << pin)) passive(pin);
+    }
+    return true;
+}
+
+uint32_t board_data_read(void) {
+    return gpio_get_all() & UINT32_C(0xffff);
+}
+
 void board_release_external(void) {
+    data_prepared = 0;
     for (unsigned pin = 0; pin <= 28; ++pin) {
         if (pin != PROBE_BUTTON_PIN && pin != PROBE_LED1_PIN && pin != PROBE_LED2_PIN) {
             passive(pin);

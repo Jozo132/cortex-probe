@@ -30,6 +30,11 @@ target_compile_definitions(probe_board_tests PRIVATE PROBE_BUTTON_PIN=23 PROBE_L
 target_compile_options(probe_board_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_board_release COMMAND probe_board_tests)
 
+add_executable(probe_gpio_lease_tests test_gpio_lease.c ../firmware/board/gpio_lease.c ../firmware/resource/manager.c ../firmware/safety/session.c)
+target_include_directories(probe_gpio_lease_tests PRIVATE ../firmware)
+target_compile_options(probe_gpio_lease_tests PRIVATE ${PROBE_TEST_OPTIONS})
+add_test(NAME probe_gpio_lease COMMAND probe_gpio_lease_tests)
+
 add_executable(probe_swd_gpio_tests test_swd_gpio.c ../firmware/swd/master.c ../firmware/swd/rp2350_gpio.c ../firmware/swd/controller.c ../firmware/swd/bitbang.c ../firmware/swd/transfer.c ../firmware/resource/manager.c ../firmware/safety/session.c ../firmware/protocol/wire.c ../firmware/usb/dap.c)
 target_include_directories(probe_swd_gpio_tests PRIVATE mocks ../firmware)
 target_compile_options(probe_swd_gpio_tests PRIVATE ${PROBE_TEST_OPTIONS})
@@ -56,7 +61,7 @@ function(add_emulated_probe_test name source)
 endfunction()
 
 add_emulated_probe_test(probe_tim2 test_tim2.c)
-add_emulated_probe_executable(probe_adc_f103 test_adc_f103.c)
+add_emulated_probe_test(probe_adc_f103 test_adc_f103.c)
 
 set(PROBE_PINOUT_OBSERVER_IMAGE "" CACHE FILEPATH "Wicro-built observer binary for optional observer test")
 if(PROBE_PINOUT_OBSERVER_IMAGE)

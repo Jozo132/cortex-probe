@@ -18,5 +18,9 @@ void gpio_init(unsigned pin);
 void gpio_set_pulls(unsigned pin, bool up, bool down);
 void gpio_put(unsigned pin, bool value);
 void gpio_set_dir(unsigned pin, bool output);
+void gpio_put_masked(uint32_t mask, uint32_t values);
+void gpio_set_dir_out_masked(uint32_t mask);
+void gpio_set_dir_in_masked(uint32_t mask);
+uint32_t gpio_get_all(void);
 
 #endif
