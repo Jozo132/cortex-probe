@@ -104,7 +104,10 @@ export function assessPinoutEvidence(policy, evidence) {
 export function assessPinWalk(policy, walk) {
     validateBoardPolicy(policy);
     if (!object(walk) || walk.schemaVersion !== 1 || !["physical", "synthetic"].includes(walk.source) ||
-        walk.profile !== policy.id || !Array.isArray(walk.observations)) throw new Error("Invalid pin-walk metadata");
+        walk.profile !== policy.id || !Array.isArray(walk.observations) ||
+        (walk.idle !== undefined && !["floating", "driven"].includes(walk.idle))) throw new Error("Invalid pin-walk metadata");
+    const floating = walk.idle === "floating";
+    const driven = walk.idle === "driven";
     const pins = Array.from({ length: 16 }, (_, index) => {
         const signal = `D${index}`, pin = policy.pins[signal];
         const match = typeof pin?.target === "string" && /^P([AB])([0-9]|1[0-5])$/.exec(pin.target);
@@ -137,11 +140,37 @@ export function assessPinWalk(policy, walk) {
         const low = { A: observation.low.gpioA, B: observation.low.gpioB };
         const high = { A: observation.high.gpioA, B: observation.high.gpioB };
         const bit = 1 << pin.bit;
+        if (driven) {
+            const snapshots = [observation.low, observation.high];
+            const channelBit = 1 << pins.indexOf(pin);
+            if (snapshots.some(snapshot => snapshot.driveMask !== 0xffff || !integer(snapshot.driveValues) || snapshot.driveValues > 0xffff) ||
+                (snapshots[0].driveValues & channelBit) || !(snapshots[1].driveValues & channelBit) ||
+                (snapshots[0].driveValues ^ snapshots[1].driveValues) !== channelBit) {
+                issues.push(`${pin.signal}: invalid fully driven patterns`);
+                continue;
+            }
+            for (const snapshot of snapshots) {
+                const expected = { A: 0, B: 0 };
+                for (const [index, mapped] of pins.entries()) {
+                    if (snapshot.driveValues & (1 << index)) expected[mapped.port] |= 1 << mapped.bit;
+                }
+                if ((snapshot.gpioA & masks.A) !== expected.A || (snapshot.gpioB & masks.B) !== expected.B) {
+                    issues.push(`${pin.signal}: fully driven pattern mismatch`);
+                    break;
+                }
+            }
+            continue;
+        }
         if ((low[pin.port] & bit) !== 0 || (high[pin.port] & bit) === 0 ||
-            ((low.A ^ high.A) & masks.A) !== (pin.port === "A" ? bit : 0) ||
-            ((low.B ^ high.B) & masks.B) !== (pin.port === "B" ? bit : 0)) {
+            (!floating && (((low.A ^ high.A) & masks.A) !== (pin.port === "A" ? bit : 0) ||
+            ((low.B ^ high.B) & masks.B) !== (pin.port === "B" ? bit : 0)))) {
             issues.push(`${pin.signal}: unexpected target input response`);
         }
+    }
+    if (floating) {
+        const individualComplete = issues.length === 0;
+        issues.push("Floating inputs do not establish cross-channel isolation");
+        return { complete: false, individualComplete, crossChannelVerified: false, issues };
     }
     return { complete: issues.length === 0, issues };
 }

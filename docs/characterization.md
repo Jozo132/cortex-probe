@@ -2,7 +2,7 @@
 
 These observations are from one connected Profile A assembly, not a population study. The target reports DP ID `1ba01477`, MEM-AP ID `14770011`, CPUID `411fc231`, DBGMCU ID `20036410` and UID `0037001f3034310842313039`. Its flash-size word reports 128 KiB although the board is nominally an STM32F103C8 (64 KiB); this does not establish device authenticity or usable capacity beyond the tested region.
 
-The probe and target share 3.3 V; there is no isolation, voltage sensing or independent target power cycle. Never restore or boot the legacy probe backup with the target attached. No data pin was driven in these experiments. The observer configures its data pins as inputs, but that is not independent continuity evidence or a stable external bias. RP2350 A2 input leakage makes floating inputs unsuitable for cross-channel assertions. Physical pin walks require independently reviewed continuity and documented stable bias; software cannot prove absence of electrical shorts.
+The probe and target share 3.3 V; there is no isolation, voltage sensing or independent target power cycle. Never restore or boot the legacy probe backup with the target attached. No data pin was driven in these experiments. The operator reports no external data-pin bias and no shorts, with 467-481 ohm series resistance. RP2350 A2 input leakage makes undriven inputs unsuitable for cross-channel assertions. Individual active-drive tests may check only the driven channel; full-bus patterns can define the other levels by driving them, after verified handoff and bounded output. Software cannot prove absence of electrical shorts.
 
 ## Physical evidence
 
@@ -12,7 +12,7 @@ The [session metadata](../evidence/stm32f103/profile-a-series470-20261204.json) 
 
 The SWD GPIO backend now uses 64-clock reset bursts, eight clocks with SWDIO low before stopping a transaction, and parks SWCLK low before releasing the pins. After that change, three independent Master sweeps passed 1,200/1,200 samples at 1, 2, 5, 10 and 20 us minimum half-periods, with no mismatches or recoveries. A separate sweep after GDB released SWD passed another 400/400 samples across the same settings. These are functional results, not measured edge rates or an electrical timing limit.
 
-The running-state register snapshot, TIM2 internal counter, ADC1 VREFINT conversions and software-triggered EXTI0-10 passed on this harness. Software-triggered EXTI checks internal pending bits, not GPIO edges or ISR delivery. All 16 data pins were checked as inputs at both ends; there was no driven pin walk, walking-bit or randomized bus test. External tests still need continuity and input-bias checks, exclusive driver ownership, and receiver-side measurements before assigning a timing limit.
+The running-state register snapshot, TIM1-TIM4 internal counters, ADC1 VREFINT conversions and software-triggered EXTI0-10 passed on this harness. Timer channels and interrupts remained disabled; gates were restored and observer acknowledgements confirmed. Software-triggered EXTI checks internal pending bits, not GPIO edges or ISR delivery. All 16 data pins were checked as inputs at both ends; there was no driven pin walk, walking-bit or randomized bus test. External tests still need exclusive driver ownership, independent output timeouts, and receiver-side measurements before assigning a timing limit.
 
 ### Debugger bench results
 
@@ -53,10 +53,10 @@ The ADC differential test selects the experimental F103 emulator profile and che
 | Surface | Status |
 | --- | --- |
 | SWD functional transfer and retry accounting | Physical samples captured; no external waveform or voltage measurements |
-| CPU instruction subset and generic timer behavior | Physical observations and focused emulator comparisons |
+| CPU instruction subset and TIM1-TIM4 internal counters | Physical observations and focused generic/F103 emulator comparisons; no external timer outputs or timing claims |
 | SRAM | Small reversible physical scratch test only |
 | ADC1 internal reference | Raw regular-conversion/status observations; explicit F103 single-channel emulator regression passes |
-| GPIO pinout and electrical safety | Blocked pending independent continuity review and documented stable bias; no pinout pass claimed |
+| GPIO pinout and electrical safety | Continuity reported by operator; no external bias and no driven pinout pass claimed |
 | GPIO output engine | Masked RP2350 primitives and software lease tested with mocks only; not exposed to hosts. Hardware receiver verification and independent target watchdog are not implemented |
 | EXTI and reset | EXTI0-10 software-pending checks and GDB software reset verified; no external edge tests or physical reset drive |
 | GPIO output, external timing, communication, external ADC inputs and target DMA | Not physically characterized |

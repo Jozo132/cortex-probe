@@ -17,8 +17,9 @@
       "dataPaths": 16,
       "seriesResistanceRangeOhms": [467, 481],
       "shortsReported": false,
-      "limitations": "No individual resistance readings or input-bias arrangement supplied; not independently measured."
+      "limitations": "No individual resistance readings supplied; not independently measured."
     },
+    "inputBias": { "source": "operator-reported", "dataPaths": 16, "externalBias": "none; undriven inputs float" },
     "passiveReceiverSnapshot": {
       "recordedAt": "2026-12-04T22:34:26.418Z",
       "stm32": { "gpioaCrl": "0x44444444", "gpioaCrh": "0x88844444", "gpiobCrl": "0x44484444", "gpiobCrh": "0x44444444", "gpioaIdr": "0x0000d001", "gpiobIdr": "0x00000010" },
@@ -35,9 +36,9 @@
     { "file": "swd-sweep-series470-repeat-20261204.json", "outcome": "aborted at each setting before sampling; two bad ACKs per setting" }
   ],
   "blockedTests": {
-    "gpioAndPatterns": "No verified exclusive direction handoff, independently checked continuity, or known receive-side bias.",
+    "gpioAndPatterns": "No verified exclusive direction handoff or independent output timeout; undriven inputs float.",
     "extiAndExternalPeripherals": "Depends on verified GPIO ownership and wiring.",
-    "internalTim2AndAdc1": "Read-only identity preflight did not pass reliably.",
+    "internalTim2AndAdc1": "Initially blocked by intermittent SWD; later internal tests passed as recorded in internal-debug-series470-20261204.json.",
     "electricalTiming": "No calibrated receiver-side waveform captured. SWD delay settings are not measured frequencies or edge times."
   },
   "externalGpioDriven": false,

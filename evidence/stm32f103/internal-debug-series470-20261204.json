@@ -12,6 +12,12 @@
   "sram": { "bytes": 64, "patterns": 8, "cleanup": "original-sram-restored-observer-acknowledged", "swdOk": 775 },
   "adc1": { "channel": 17, "beforeTrigger": 0, "status": 18, "statusAfterRead": 16, "samples": [1502, 1504, 1504, 1504, 1504, 1502, 1502, 1503, 1504, 1502], "cleanup": "adc1-reset-gates-restored-observer-acknowledged", "swdOk": 352 },
   "tim2": { "runningCnt": [26627, 27721], "runningStatus": 31, "stoppedCnt": [30142, 30142], "clearedStatus": 0, "cleanup": "tim2-reset-gates-restored-observer-acknowledged", "swdOk": 268 },
+  "additionalInternalTimers": {
+    "tim3": { "recordedAt": "2026-12-04T22:41:40.115Z", "runningCnt": [26690, 27694], "runningStatus": 31, "stoppedCnt": [30107, 30107], "clearedStatus": 0, "finalDier": 0, "finalCcer": 0, "swdOk": 274 },
+    "tim4": { "recordedAt": "2026-12-04T22:41:40.518Z", "runningCnt": [26347, 27340], "runningStatus": 31, "stoppedCnt": [29790, 29790], "clearedStatus": 0, "finalDier": 0, "finalCcer": 0, "swdOk": 274 },
+    "tim1": { "recordedAt": "2026-12-04T22:41:40.920Z", "runningCnt": [26629, 27643], "runningStatus": 31, "stoppedCnt": [30187, 30187], "clearedStatus": 0, "finalDier": 0, "finalCcer": 0, "initialBdtr": 0, "finalBdtr": 0, "swdOk": 280 },
+    "cleanup": "each timer reset, RCC gates restored, observer acknowledged; no SWD errors or recoveries"
+  },
   "debug": {
     "openocdVersion": "0.12.0",
     "gdbAttachedIdleSecondsAtLeast": 46,
@@ -24,5 +30,5 @@
     "flashSectorSha256BeforeAndAfter": "35a78795f4e2010c0c052a1bc3747cefbfc52bd0d3920a9d94b577733b8be84f",
     "flashOperation": "OpenOCD erased and rewrote two-times-read original sector; verify and complete reread matched; observer resumed and SRAM test passed"
   },
-  "limitations": "Single board, shared supply and no voltage measurements. No data GPIOs driven; no electrical timing, analog accuracy, full flash, physical reset, or GDB load claim. TIM2 and ADC1 were reset rather than restoring dormant peripheral state."
+  "limitations": "Single board, shared supply and no voltage measurements. No data GPIOs driven; no electrical timing, analog accuracy, full flash, physical reset, or GDB load claim. TIM1-TIM4 and ADC1 were reset rather than restoring dormant peripheral state."
 }

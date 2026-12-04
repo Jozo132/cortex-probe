@@ -350,6 +350,63 @@ test("pin walk checks raw STM32 snapshots for crossed and shorted data pins", ()
     baseline.observations[0].low.gpioB = 0x80;
     baseline.observations[0].high.gpioB = 0x80;
     assert.equal(assessPinWalk(policy, baseline).complete, true);
+    const floating = structuredClone(walk);
+    floating.idle = "floating";
+    floating.observations[0].high.gpioB = 0xffff;
+    assert.deepEqual(assessPinWalk(policy, floating), { complete: false, individualComplete: true,
+        crossChannelVerified: false, issues: ["Floating inputs do not establish cross-channel isolation"] });
+    const floatingStuck = structuredClone(floating);
+    floatingStuck.observations[0].high.gpioA = 0;
+    assert.equal(assessPinWalk(policy, floatingStuck).individualComplete, false);
+    const driven = structuredClone(walk);
+    driven.idle = "driven";
+    for (const [index, observation] of driven.observations.entries()) {
+        observation.low.driveMask = 0xffff;
+        observation.low.driveValues = 0;
+        observation.high.driveMask = 0xffff;
+        observation.high.driveValues = 1 << index;
+    }
+    assert.deepEqual(assessPinWalk(policy, driven), { complete: true, issues: [] });
+    const alternating = structuredClone(driven);
+    for (const [index, observation] of alternating.observations.entries()) {
+        for (const [snapshot, values] of [[observation.low, 0xaaaa & ~(1 << index)],
+            [observation.high, 0xaaaa | (1 << index)]]) {
+            snapshot.driveValues = values;
+            snapshot.gpioA = 0;
+            snapshot.gpioB = 0;
+            for (let channel = 0; channel < 16; channel++) {
+                const target = policy.pins[`D${channel}`].target;
+                if (values & (1 << channel)) snapshot[`gpio${target[1]}`] |= 1 << Number(target.slice(2));
+            }
+        }
+    }
+    assert.deepEqual(assessPinWalk(policy, alternating), { complete: true, issues: [] });
+    const drivenMismatch = structuredClone(driven);
+    drivenMismatch.observations[0].high.gpioB = 0x80;
+    assert.equal(assessPinWalk(policy, drivenMismatch).complete, false);
+    const partialDrive = structuredClone(driven);
+    partialDrive.observations[0].low.driveMask = 1;
+    assert.equal(assessPinWalk(policy, partialDrive).complete, false);
+    const changedBackground = structuredClone(driven);
+    changedBackground.observations[0].high.driveValues = 3;
+    assert.equal(assessPinWalk(policy, changedBackground).complete, false);
+    assert.throws(() => assessPinWalk(policy, { ...walk, idle: "unknown" }), /metadata/);
+});
+
+test("physical internal timer fixture records disabled outputs and matching functional status", () => {
+    const fixture = JSON.parse(readFileSync(new URL("../../evidence/stm32f103/internal-debug-series470-20261204.json", import.meta.url), "utf8"));
+    assert.equal(fixture.source, "physical");
+    for (const name of ["tim1", "tim3", "tim4"]) {
+        const timer = fixture.additionalInternalTimers[name];
+        assert.notEqual(timer.runningCnt[0], timer.runningCnt[1]);
+        assert.equal(timer.runningStatus, 0x1f);
+        assert.equal(timer.stoppedCnt[0], timer.stoppedCnt[1]);
+        assert.equal(timer.clearedStatus, 0);
+        assert.equal(timer.finalDier, 0);
+        assert.equal(timer.finalCcer, 0);
+    }
+    assert.equal(fixture.additionalInternalTimers.tim1.initialBdtr, 0);
+    assert.equal(fixture.additionalInternalTimers.tim1.finalBdtr, 0);
 });
 
 test("target metadata remains offline and board policies deny target operations", () => {
