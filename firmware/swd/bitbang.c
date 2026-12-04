@@ -19,7 +19,7 @@ static bool read_bit(void *context, bool *bit) {
     const probe_swd_bitbang_io *io = state->io;
     if (!state->target_drives || !bit || !io->clock(io->context, false)) return false;
     io->delay(io->context);
-    if (!io->clock(io->context, true) || !io->sample(io->context, bit)) return false;
+    if (!io->sample(io->context, bit) || !io->clock(io->context, true)) return false;
     io->delay(io->context);
     return true;
 }

@@ -88,7 +88,7 @@ static void check_swd_bitbang(void) {
     bool value = false;
     mock.sample = true;
     assert(backend.read_bit(backend.context, &value) && value);
-    assert(mock.count == 16 && !memcmp(mock.events + 11, "c.CS.", 5));
+    assert(mock.count == 16 && !memcmp(mock.events + 11, "c.SC.", 5));
     assert(!backend.write_bit(backend.context, false) && mock.count == 16);
     assert(backend.turnaround(backend.context, false));
     assert(mock.count == 20 && !memcmp(mock.events + 16, "c.C.", 4));
