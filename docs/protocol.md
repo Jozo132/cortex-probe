@@ -20,9 +20,11 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `00F0` | EVENT | device only | `kind:u8 timestamp_us:u64` (1 short press, 2 stop, 3 expiry) |
 | `0100` | GPIO_INPUT | index `u8` in 0-15 | empty; reserves passive ownership, does not sample the pin |
 | `0101` | GPIO_STATUS | GPIO `u8` in 0-28 | `function:u8 flags:u8 driver:u8 observers:u32` |
-| `0400` | SWD_BEGIN | `watchdog_ms:u32` | empty; connected Profile A only, claims GP16/17 and debug resources |
+| `0400` | SWD_BEGIN | `watchdog_ms:u32 [half_period_us:u32]` | empty; connected Profile A only, claims GP16/17 and debug resources; optional half-period 1-50 us, default 2 us |
 | `0401` | SWD_SELECT | empty | `result:u8 value:u32`; switches JTAG-to-SWD and resets the SWD line |
 | `0402` | SWD_TRANSFER | `ap:u8 read:u8 address:u8 value:u32` | `result:u8 value:u32`; one DP/AP transaction, up to three WAIT attempts |
+| `0403` | SWD_STATS | empty | eight `u32` attempt counters in SWD result-code order; reset on session open |
+| `0404` | SWD_BATCH | `count:u8` then 1-16 SWD_TRANSFER payloads | `completed:u8` then completed `result:u8 value:u32` pairs; stops at first failure |
 | `0500` | TIMING_START | 1-16 increasing `offset_us:u32` values in 0-1000000 | empty; schedules internal ticks with a 1000 us lead |
 | `0501` | TIMING_READ | empty | `total:u8 completed:u8` followed by `completed` pairs of `scheduled_us:u64 serviced_us:u64` |
 | `0502` | TIMING_CANCEL | empty | empty; discards the internal schedule and results |

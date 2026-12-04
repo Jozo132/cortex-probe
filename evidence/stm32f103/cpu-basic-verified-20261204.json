@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 1,
+  "source": "physical",
+  "target": {
+    "id": "st.stm32f103-medium-density",
+    "revision": "0x2003",
+    "uid": "0037001f3034310842313039",
+    "authenticity": "unverified"
+  },
+  "firmwareSha256": "b909df9211c92a3385ebef75eb47861025781e8db0a564b85e8234afd7485f37",
+  "scenarioId": "cortex-m3-sram-cpu-basic-v1",
+  "stimulus": "Execute the same bounded SRAM instruction probe twice with observer context preserved",
+  "environment": {
+    "recordedAt": "2026-12-04T00:50:11.571Z",
+    "probeSerial": "06CA3118C2203560",
+    "probe": {
+      "product": "cortex-probe",
+      "firmware": "0.1.0",
+      "board": "rp2350a-blackpill",
+      "protocol": 1,
+      "buildId": "16b7f93dcd5a3c9d59193434",
+      "profile": "blackpill-bluepill-profile-a"
+    },
+    "observerSha256": "27efa14333d33af227636d0f268a8b624d9a34fa9ebf65c614a1a50a7abcbc4c",
+    "sourceSha256": "b6063715d8128e3e5e35b3635ba6b6636b1a15a48d957a0bb6728cb5b05ead8b",
+    "imageBase64": "QPIAJMLyAAQAIMBDQRzv8wCCYWCiYE/2/3DH9v9wQRzv8wCC4WAiYUDyAQDI8gAAQQjv8wCCYWGiYbD6gPGQ+qDy4WEiYkjy/wDH9gFwIGSU+EAQtPhAIJT5QDBhYqJi42K0+UAwI2Pv8xCB7/MRgmFjomNF8jFQxPJQML/zX48gYAC+/uc=",
+    "loadAddress": 536871168,
+    "resultAddress": 536871424,
+    "halfPeriodUs": 2,
+    "build": "arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -nostdlib -Wl,-Ttext=0x20000100 -Wl,-e,probe_start; arm-none-eabi-objcopy -O binary",
+    "limitations": "No external pins driven; no timing or electrical measurements. Original core context and scratch SRAM are restored on success."
+  },
+  "observations": [
+    {
+      "id": "magic",
+      "value": 1129338161,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        1129338161,
+        1129338161
+      ],
+      "stable": true
+    },
+    {
+      "id": "add_carry_result",
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "add_carry_apsr",
+      "value": 1610612736,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        1610612736,
+        1610612736
+      ],
+      "stable": true
+    },
+    {
+      "id": "add_overflow_result",
+      "value": 2147483648,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        2147483648,
+        2147483648
+      ],
+      "stable": true
+    },
+    {
+      "id": "add_overflow_apsr",
+      "value": 2415919104,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        2415919104,
+        2415919104
+      ],
+      "stable": true
+    },
+    {
+      "id": "lsr_result",
+      "value": 1073741824,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        1073741824,
+        1073741824
+      ],
+      "stable": true
+    },
+    {
+      "id": "lsr_apsr",
+      "value": 805306368,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        805306368,
+        805306368
+      ],
+      "stable": true
+    },
+    {
+      "id": "clz",
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "rbit",
+      "value": 2147483649,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        2147483649,
+        2147483649
+      ],
+      "stable": true
+    },
+    {
+      "id": "ldrb",
+      "value": 255,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        255,
+        255
+      ],
+      "stable": true
+    },
+    {
+      "id": "ldrh",
+      "value": 33023,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        33023,
+        33023
+      ],
+      "stable": true
+    },
+    {
+      "id": "ldrsb",
+      "value": 4294967295,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        4294967295,
+        4294967295
+      ],
+      "stable": true
+    },
+    {
+      "id": "ldrsh",
+      "value": 4294934783,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        4294934783,
+        4294934783
+      ],
+      "stable": true
+    },
+    {
+      "id": "primask",
+      "value": 1,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        1,
+        1
+      ],
+      "stable": true
+    },
+    {
+      "id": "basepri",
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "bits",
+      "readings": [
+        0,
+        0
+      ],
+      "stable": true
+    }
+  ],
+  "captures": [
+    {
+      "run": 0,
+      "rawHex": "315550430000000000000060000000800000009000000040000000300000000001000080ff000000ff800000ffffffffff80ffff0100000000000000",
+      "words": [
+        1129338161,
+        0,
+        1610612736,
+        2147483648,
+        2415919104,
+        1073741824,
+        805306368,
+        0,
+        2147483649,
+        255,
+        33023,
+        4294967295,
+        4294934783,
+        1,
+        0
+      ]
+    },
+    {
+      "run": 1,
+      "rawHex": "315550430000000000000060000000800000009000000040000000300000000001000080ff000000ff800000ffffffffff80ffff0100000000000000",
+      "words": [
+        1129338161,
+        0,
+        1610612736,
+        2147483648,
+        2415919104,
+        1073741824,
+        805306368,
+        0,
+        2147483649,
+        255,
+        33023,
+        4294967295,
+        4294934783,
+        1,
+        0
+      ]
+    }
+  ],
+  "reconciledWrites": 0,
+  "cleanup": "scratch-and-core-restored-observer-acknowledged",
+  "error": null,
+  "swd": {
+    "counters": {
+      "ok": 1407,
+      "wait": 361,
+      "fault": 0,
+      "badAck": 0,
+      "parity": 0,
+      "io": 0,
+      "invalid": 0,
+      "denied": 0
+    },
+    "recoveries": 0,
+    "readRetries": 0
+  }
+}

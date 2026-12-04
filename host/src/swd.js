@@ -10,14 +10,23 @@ export class SwdMemory {
         this.probe = probe;
         this.lastKeepalive = 0;
         this.csw = 0;
+        this.batchEnabled = false;
+        this.recoveries = 0;
+        this.readRetries = 0;
     }
 
-    async open() {
+    /** @param {{halfPeriodUs?: number}} [options] */
+    async open({ halfPeriodUs } = {}) {
         const info = await this.probe.system.info();
         const capabilities = await this.probe.system.capabilities();
         if (info.profile !== "blackpill-bluepill-profile-a" || !capabilities.swd) throw new Error("Connected Profile A SWD is required");
-        const timeout = Buffer.alloc(4);
+        this.batchEnabled = capabilities.swdBatch === true;
+        if (halfPeriodUs !== undefined && (!Number.isInteger(halfPeriodUs) || halfPeriodUs < 1 || halfPeriodUs > 50)) {
+            throw new RangeError("SWD half-period must be 1-50 microseconds");
+        }
+        const timeout = Buffer.alloc(halfPeriodUs === undefined ? 4 : 8);
         timeout.writeUInt32LE(30000);
+        if (halfPeriodUs !== undefined) timeout.writeUInt32LE(halfPeriodUs, 4);
         await this.probe.request(0x0400, timeout);
         this.lastKeepalive = performance.now();
         const selected = await this.probe.request(0x0401);
@@ -68,6 +77,7 @@ export class SwdMemory {
     }
 
     async recover() {
+        this.recoveries++;
         this.csw = 0;
         const selected = await this.probe.request(0x0401);
         if (selected.length !== 5 || selected[0]) throw new Error("SWD resynchronization failed");
@@ -75,6 +85,47 @@ export class SwdMemory {
         await this.rawTransfer(false, false, 0, 0x1e);
         await this.rawTransfer(false, false, 4, 0x50000000);
         await this.rawTransfer(false, false, 8, 0);
+    }
+
+    async stats() {
+        const reply = await this.probe.request(0x0403);
+        if (reply.length !== 32) throw new Error("Invalid SWD statistics response");
+        return Object.fromEntries(["ok", "wait", "fault", "badAck", "parity", "io", "invalid", "denied"]
+            .map((name, index) => [name, reply.readUInt32LE(index * 4)]));
+    }
+
+    /** @param {{ap:boolean,read:boolean,address:number,value?:number}[]} operations */
+    async batch(operations) {
+        if (!operations.length || operations.length > 16) throw new RangeError("SWD batch requires 1-16 transactions");
+        if (performance.now() - this.lastKeepalive > 10000) {
+            await this.probe.safety.keepalive();
+            this.lastKeepalive = performance.now();
+        }
+        const payload = Buffer.alloc(1 + 7 * operations.length);
+        payload[0] = operations.length;
+        for (const [index, item] of operations.entries()) {
+            const offset = 1 + 7 * index;
+            payload[offset] = Number(item.ap); payload[offset + 1] = Number(item.read); payload[offset + 2] = item.address;
+            payload.writeUInt32LE((item.value ?? 0) >>> 0, offset + 3);
+        }
+        try {
+            const response = await this.probe.request(0x0404, payload);
+            const count = response[0];
+            if (!count || count > operations.length || response.length !== 1 + count * 5) throw new Error("Invalid SWD batch response");
+            const results = [];
+            for (let index = 0; index < count; index++) {
+                const status = response[1 + 5 * index];
+                if (status) throw new Error(`SWD batch failed at transaction ${index}: ${status}`);
+                results.push(response.readUInt32LE(2 + 5 * index));
+            }
+            if (count !== operations.length) throw new Error("Incomplete SWD batch response");
+            return results;
+        } catch (error) {
+            this.csw = 0;
+            try { await this.recover(); }
+            catch (recovery) { throw new AggregateError([error, recovery], "SWD batch and resynchronization failed"); }
+            throw error;
+        }
     }
 
     /** @param {number} value */
@@ -93,22 +144,31 @@ export class SwdMemory {
         }
         const result = Buffer.alloc(length);
         for (let offset = 0; offset < length;) {
-            const count = Math.min(length - offset, 1024 - ((address + offset) & 1023));
+            const count = Math.min(length - offset, 1024 - ((address + offset) & 1023), this.batchEnabled ? 56 : length);
             const retryable = (address + offset >= 0x08000000 && address + offset + count <= 0x08020000) ||
                 (address + offset >= 0x20000000 && address + offset + count <= 0x20005000) ||
                 (address + offset === 0x4002200c && count === 4);
             for (let attempt = 0;; attempt++) {
                 try {
                     await this.setCsw(WORD_CSW);
-                    await this.transfer(true, false, 4, address + offset);
-                    await this.transfer(true, true, 12);
-                    for (let index = 0; index < count / 4 - 1; index++) {
-                        result.writeUInt32LE(await this.transfer(true, true, 12), offset + index * 4);
+                    if (this.batchEnabled) {
+                        const operations = [{ ap: true, read: false, address: 4, value: address + offset }];
+                        for (let index = 0; index < count / 4; index++) operations.push({ ap: true, read: true, address: 12, value: 0 });
+                        operations.push({ ap: false, read: true, address: 12, value: 0 });
+                        const values = await this.batch(operations);
+                        for (let index = 0; index < count / 4; index++) result.writeUInt32LE(values[index + 2], offset + index * 4);
+                    } else {
+                        await this.transfer(true, false, 4, address + offset);
+                        await this.transfer(true, true, 12);
+                        for (let index = 0; index < count / 4 - 1; index++) {
+                            result.writeUInt32LE(await this.transfer(true, true, 12), offset + index * 4);
+                        }
+                        result.writeUInt32LE(await this.transfer(false, true, 12), offset + count - 4);
                     }
-                    result.writeUInt32LE(await this.transfer(false, true, 12), offset + count - 4);
                     break;
                 } catch (error) {
                     if (!retryable || attempt >= 2 || error instanceof AggregateError) throw error;
+                    this.readRetries++;
                 }
             }
             offset += count;

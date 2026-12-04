@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -34,6 +35,39 @@ test("SWD recovery does not repeat an uncertain write", async () => {
     assert.equal(selections, 1);
 });
 
+test("SWD batch failure resynchronizes without replaying writes", async () => {
+    let batches = 0, selections = 0;
+    const probe = { safety: { keepalive: async () => {} }, request: async (/** @type {number} */ command, /** @type {Buffer} */ payload) => {
+        if (command === 0x0404) {
+            batches++;
+            const response = Buffer.alloc(11);
+            response[0] = 2;
+            response[6] = 3;
+            return response;
+        }
+        if (command === 0x0401) { selections++; return Buffer.alloc(5); }
+        const reply = Buffer.alloc(5);
+        if (payload[0] === 0 && payload[1] === 1 && payload[2] === 0) reply.writeUInt32LE(0x1ba01477, 1);
+        return reply;
+    } };
+    const memory = new SwdMemory(/** @type {any} */ (probe));
+    memory.lastKeepalive = performance.now();
+    await assert.rejects(memory.batch([{ ap: true, read: false, address: 4, value: 0x20000000 },
+        { ap: true, read: false, address: 12, value: 0x12345678 }]), /batch failed at transaction 1/);
+    assert.equal(batches, 1);
+    assert.equal(selections, 1);
+    assert.equal(memory.recoveries, 1);
+});
+
+test("physical CPU fixture retains its exact image and stable observations", async () => {
+    const fixture = JSON.parse(readFileSync(new URL("../../evidence/stm32f103/cpu-basic-verified-20261204.json", import.meta.url), "utf8"));
+    assert.equal(createHash("sha256").update(Buffer.from(fixture.environment.imageBase64, "base64")).digest("hex"), fixture.firmwareSha256);
+    assert.equal(fixture.cleanup, "scratch-and-core-restored-observer-acknowledged");
+    assert.equal(fixture.captures.length, 2);
+    assert.ok(fixture.observations.every((/** @type {{stable: boolean}} */ observation) => observation.stable));
+    assert.deepEqual(await new ReplayBackend(fixture).run({ id: fixture.scenarioId }), fixture);
+});
+
 test("SWD flash reads restart after a recovered bad ACK", async () => {
     let fail = true, address = 0, posted = 0, selections = 0;
     const probe = { safety: { keepalive: async () => {} }, request: async (/** @type {number} */ command, /** @type {Buffer} */ payload) => {
@@ -54,6 +88,31 @@ test("SWD flash reads restart after a recovered bad ACK", async () => {
     memory.lastKeepalive = performance.now();
     assert.equal((await memory.readMemory(0x08000000, 8)).toString("hex"), "7856341201efcdab");
     assert.equal(selections, 1);
+});
+
+test("SWD batches preserve posted reads across chunk boundaries", async () => {
+    let address = 0, posted = 0, batches = 0;
+    const probe = { safety: { keepalive: async () => {} }, request: async (/** @type {number} */ command, /** @type {Buffer} */ payload) => {
+        if (command === 0x0402) return Buffer.alloc(5);
+        assert.equal(command, 0x0404);
+        batches++;
+        const reply = Buffer.alloc(1 + payload[0] * 5); reply[0] = payload[0];
+        for (let index = 0; index < payload[0]; index++) {
+            const offset = 1 + index * 7, ap = payload[offset], read = payload[offset + 1], reg = payload[offset + 2];
+            if (ap && !read && reg === 4) address = payload.readUInt32LE(offset + 3);
+            if (ap && read && reg === 12) {
+                reply.writeUInt32LE(posted, 2 + index * 5);
+                posted = address; address += 4;
+            }
+            if (!ap && read && reg === 12) reply.writeUInt32LE(posted, 2 + index * 5);
+        }
+        return reply;
+    } };
+    const memory = new SwdMemory(/** @type {any} */ (probe));
+    memory.batchEnabled = true; memory.lastKeepalive = performance.now();
+    const result = await memory.readMemory(0x080003f0, 80);
+    for (let index = 0; index < 20; index++) assert.equal(result.readUInt32LE(index * 4), 0x080003f0 + index * 4);
+    assert.equal(batches, 3);
 });
 
 test("STM32 programmer restricts writes to the observer and permitted controls", async () => {

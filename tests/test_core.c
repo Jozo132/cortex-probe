@@ -387,7 +387,7 @@ static unsigned swd_calls;
 static uint16_t mock_swd(probe_session *session, const probe_packet *request, uint8_t *data, uint32_t *size, uint64_t now) {
     (void)data; (void)size; (void)now;
     assert(session->mode == PROBE_COOPERATIVE);
-    assert(request->command >= CMD_SWD_BEGIN && request->command <= CMD_SWD_TRANSFER);
+    assert(request->command >= CMD_SWD_BEGIN && request->command <= CMD_SWD_BATCH);
     ++swd_calls;
     return 0;
 }
@@ -395,14 +395,20 @@ static uint16_t mock_swd(probe_session *session, const probe_packet *request, ui
 static void check_swd_dispatch(void) {
     probe_state state = {.swd_command = mock_swd};
     const uint8_t timeout[] = {250, 0, 0, 0};
+    const uint8_t too_fast[] = {250, 0, 0, 0, 0, 0, 0, 0};
+    const uint8_t too_slow[] = {250, 0, 0, 0, 51, 0, 0, 0};
     const uint8_t transfer[] = {0, 1, 0, 0, 0, 0, 0};
     swd_calls = 0;
+    assert(dispatch(&state, CMD_SWD_BEGIN, too_fast, sizeof(too_fast)) == STATUS_INVALID);
+    assert(dispatch(&state, CMD_SWD_BEGIN, too_slow, sizeof(too_slow)) == STATUS_INVALID);
 #if PROBE_PROFILE_CONNECTED
     assert(dispatch(&state, CMD_SWD_TRANSFER, transfer, sizeof(transfer)) == STATUS_DENIED);
     assert(!dispatch(&state, CMD_SWD_BEGIN, timeout, sizeof(timeout)) && swd_calls == 1);
     assert(!dispatch(&state, CMD_SWD_SELECT, NULL, 0) && swd_calls == 2);
     assert(!dispatch(&state, CMD_SWD_TRANSFER, transfer, sizeof(transfer)) && swd_calls == 3);
     assert(dispatch(&state, CMD_SWD_TRANSFER, transfer, sizeof(transfer) - 1) == STATUS_INVALID && swd_calls == 3);
+    const uint8_t bad_batch[] = {2, 0, 1, 0, 0, 0, 0, 0, 3, 1, 0, 0, 0, 0, 0};
+    assert(dispatch(&state, CMD_SWD_BATCH, bad_batch, sizeof(bad_batch)) == STATUS_INVALID && swd_calls == 3);
     assert(!dispatch(&state, CMD_KEEPALIVE, NULL, 0));
     probe_packet expired = {PROBE_VERSION, 0, CMD_SWD_SELECT, 3, 0, NULL};
     probe_reply expired_reply;

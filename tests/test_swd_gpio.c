@@ -6,7 +6,7 @@
 #include <string.h>
 
 typedef struct { char op; unsigned pin, value; } event;
-static event events[64];
+static event events[2048];
 static unsigned count;
 static bool gpio_output[30];
 static unsigned gpio_override[30];
@@ -80,6 +80,25 @@ int main(void) {
     assert(probe_authorize_swd(&session, 250, 0));
     assert(!probe_swd_master_command(&session, &request, response, &size, 0));
     assert(count == 12 && session.resources.driver[16] && session.resources.driver[17]);
+    count = 0;
+    const uint8_t transfer[] = {0, 1, 0, 0, 0, 0, 0};
+    request.command = CMD_SWD_TRANSFER;
+    request.payload = transfer;
+    request.size = sizeof(transfer);
+    assert(!probe_swd_master_command(&session, &request, response, &size, 0));
+    assert(size == 5 && response[0] == 3);
+    count = 0;
+    const uint8_t batch[] = {2, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0};
+    uint8_t batch_reply[11];
+    request.command = CMD_SWD_BATCH;
+    request.payload = batch;
+    request.size = sizeof(batch);
+    assert(!probe_swd_master_command(&session, &request, batch_reply, &size, 0));
+    assert(size == 6 && batch_reply[0] == 1 && batch_reply[1] == 3);
+    uint8_t stats[32];
+    request.command = CMD_SWD_STATS;
+    assert(!probe_swd_master_command(&session, &request, stats, &size, 0));
+    assert(size == sizeof(stats) && probe_get32(stats + 12) == 2 && probe_get32(stats) == 0);
     probe_swd_master_reset();
     assert(!session.resources.driver[16] && !session.resources.driver[17]);
     assert(gpio_override[16] == GPIO_OVERRIDE_LOW && gpio_override[17] == GPIO_OVERRIDE_LOW);

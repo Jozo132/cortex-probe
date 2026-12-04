@@ -1,0 +1,579 @@
+{
+  "schemaVersion": 1,
+  "source": "physical",
+  "target": {
+    "id": "st.stm32f103-medium-density",
+    "revision": "0x2003",
+    "uid": "0037001f3034310842313039",
+    "authenticity": "unverified"
+  },
+  "firmwareSha256": "27efa14333d33af227636d0f268a8b624d9a34fa9ebf65c614a1a50a7abcbc4c",
+  "scenarioId": "observer-running-register-snapshot-v1",
+  "stimulus": "SWD read-only snapshot while observer is running; no target data pins driven",
+  "environment": {
+    "recordedAt": "2026-12-04T00:44:14.560Z",
+    "probeSerial": "06CA3118C2203560",
+    "probe": {
+      "product": "cortex-probe",
+      "firmware": "0.1.0",
+      "board": "rp2350a-blackpill",
+      "protocol": 1,
+      "buildId": "16b7f93dcd5a3c9d59193434",
+      "profile": "blackpill-bluepill-profile-a"
+    },
+    "sourceSha256": "90a3b419858fc5e9487458de6d48c88cbf923ebd61d4fb01e7021a30b4c3dd00",
+    "linkerSha256": "405b1d2fd251377e050a9dcc4ffbbca8bfae7af1e5b69422ab81524c8d16a7c0",
+    "halfPeriodUs": 2,
+    "limitations": "Running-state values, not independently measured reset state, electrical behavior, or calibrated timing"
+  },
+  "observations": [
+    {
+      "id": "CPUID",
+      "address": 3758157056,
+      "value": 1092600369,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        1092600369,
+        1092600369,
+        1092600369
+      ],
+      "stable": true
+    },
+    {
+      "id": "ICSR",
+      "address": 3758157060,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "VTOR",
+      "address": 3758157064,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "AIRCR",
+      "address": 3758157068,
+      "value": 4194631680,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        4194631680,
+        4194631680,
+        4194631680
+      ],
+      "stable": true
+    },
+    {
+      "id": "SCR",
+      "address": 3758157072,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "CCR",
+      "address": 3758157076,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "SHCSR",
+      "address": 3758157092,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "NVIC_ISER0",
+      "address": 3758153984,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "NVIC_ISPR0",
+      "address": 3758154240,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "NVIC_IABR0",
+      "address": 3758154496,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "NVIC_IPR0",
+      "address": 3758154752,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "SYST_RVR",
+      "address": 3758153748,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "SYST_CVR",
+      "address": 3758153752,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "DBGMCU_IDCODE",
+      "address": 3758366720,
+      "value": 537093136,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        537093136,
+        537093136,
+        537093136
+      ],
+      "stable": true
+    },
+    {
+      "id": "FLASH_SIZE",
+      "address": 536868832,
+      "value": 4294901888,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        4294901888,
+        4294901888,
+        4294901888
+      ],
+      "stable": true
+    },
+    {
+      "id": "UID0",
+      "address": 536868840,
+      "value": 3604511,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        3604511,
+        3604511,
+        3604511
+      ],
+      "stable": true
+    },
+    {
+      "id": "UID1",
+      "address": 536868844,
+      "value": 808726792,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        808726792,
+        808726792,
+        808726792
+      ],
+      "stable": true
+    },
+    {
+      "id": "UID2",
+      "address": 536868848,
+      "value": 1110519865,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        1110519865,
+        1110519865,
+        1110519865
+      ],
+      "stable": true
+    },
+    {
+      "id": "RCC_CR",
+      "address": 1073876992,
+      "value": 13955,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        13955,
+        13955,
+        13955
+      ],
+      "stable": true
+    },
+    {
+      "id": "RCC_CFGR",
+      "address": 1073876996,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "RCC_CIR",
+      "address": 1073877000,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "RCC_APB2RSTR",
+      "address": 1073877004,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "RCC_APB1RSTR",
+      "address": 1073877008,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "RCC_AHBENR",
+      "address": 1073877012,
+      "value": 20,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        20,
+        20,
+        20
+      ],
+      "stable": true
+    },
+    {
+      "id": "RCC_APB2ENR",
+      "address": 1073877016,
+      "value": 12,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        12,
+        12,
+        12
+      ],
+      "stable": true
+    },
+    {
+      "id": "RCC_APB1ENR",
+      "address": 1073877020,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "RCC_BDCR",
+      "address": 1073877024,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "RCC_CSR",
+      "address": 1073877028,
+      "value": 469762048,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        469762048,
+        469762048,
+        469762048
+      ],
+      "stable": true
+    },
+    {
+      "id": "FLASH_ACR",
+      "address": 1073881088,
+      "value": 48,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        48,
+        48,
+        48
+      ],
+      "stable": true
+    },
+    {
+      "id": "FLASH_SR",
+      "address": 1073881100,
+      "value": 0,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        0,
+        0,
+        0
+      ],
+      "stable": true
+    },
+    {
+      "id": "FLASH_CR",
+      "address": 1073881104,
+      "value": 128,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        128,
+        128,
+        128
+      ],
+      "stable": true
+    },
+    {
+      "id": "FLASH_OBR",
+      "address": 1073881116,
+      "value": 67108860,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        67108860,
+        67108860,
+        67108860
+      ],
+      "stable": true
+    },
+    {
+      "id": "FLASH_WRPR",
+      "address": 1073881120,
+      "value": 4294967295,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        4294967295,
+        4294967295,
+        4294967295
+      ],
+      "stable": true
+    },
+    {
+      "id": "GPIOA_CRL",
+      "address": 1073809408,
+      "value": 1145324612,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        1145324612,
+        1145324612,
+        1145324612
+      ],
+      "stable": true
+    },
+    {
+      "id": "GPIOA_CRH",
+      "address": 1073809412,
+      "value": 2290369604,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        2290369604,
+        2290369604,
+        2290369604
+      ],
+      "stable": true
+    },
+    {
+      "id": "GPIOA_IDR",
+      "address": 1073809416,
+      "value": 53248,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        53248,
+        53248,
+        53248
+      ],
+      "stable": true
+    },
+    {
+      "id": "GPIOA_ODR",
+      "address": 1073809420,
+      "value": 40960,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        40960,
+        40960,
+        40960
+      ],
+      "stable": true
+    },
+    {
+      "id": "GPIOB_CRL",
+      "address": 1073810432,
+      "value": 1145586756,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        1145586756,
+        1145586756,
+        1145586756
+      ],
+      "stable": true
+    },
+    {
+      "id": "GPIOB_CRH",
+      "address": 1073810436,
+      "value": 1145324612,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        1145324612,
+        1145324612,
+        1145324612
+      ],
+      "stable": true
+    },
+    {
+      "id": "GPIOB_IDR",
+      "address": 1073810440,
+      "value": 16,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        16,
+        16,
+        16
+      ],
+      "stable": true
+    },
+    {
+      "id": "GPIOB_ODR",
+      "address": 1073810444,
+      "value": 16,
+      "uncertainty": 0,
+      "unit": "register bits",
+      "readings": [
+        16,
+        16,
+        16
+      ],
+      "stable": true
+    }
+  ],
+  "errors": [],
+  "swd": {
+    "counters": {
+      "ok": 384,
+      "wait": 125,
+      "fault": 0,
+      "badAck": 0,
+      "parity": 0,
+      "io": 0,
+      "invalid": 0,
+      "denied": 0
+    },
+    "recoveries": 0,
+    "readRetries": 0
+  }
+}

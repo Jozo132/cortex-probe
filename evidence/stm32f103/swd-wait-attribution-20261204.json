@@ -1,0 +1,1218 @@
+{
+  "schemaVersion": 1,
+  "source": "physical",
+  "startedAt": "2026-12-04T00:52:20.312Z",
+  "probeSerial": "06CA3118C2203560",
+  "observerSha256": "27efa14333d33af227636d0f268a8b624d9a34fa9ebf65c614a1a50a7abcbc4c",
+  "observerSourceSha256": "90a3b419858fc5e9487458de6d48c88cbf923ebd61d4fb01e7021a30b4c3dd00",
+  "observerLinkerSha256": "405b1d2fd251377e050a9dcc4ffbbca8bfae7af1e5b69422ab81524c8d16a7c0",
+  "conditions": "Shared 3.3 V; no voltage, isolation, external timing or pad measurements. SRAM range is read-only and outside the linked observer's data, mailbox and stack reserve.",
+  "probe": {
+    "product": "cortex-probe",
+    "firmware": "0.1.0",
+    "board": "rp2350a-blackpill",
+    "protocol": 1,
+    "buildId": "16b7f93dcd5a3c9d59193434",
+    "profile": "blackpill-bluepill-profile-a"
+  },
+  "repeats": 3,
+  "perSampleStats": true,
+  "settings": [
+    {
+      "halfPeriodUs": 1,
+      "nominalMaxClockHz": 500000,
+      "samples": [
+        {
+          "iteration": 0,
+          "kind": "dpid",
+          "elapsedMs": 1.0397040000000004,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "cpuid",
+          "elapsedMs": 1.940303,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 5,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "flash",
+          "elapsedMs": 3.379374999999982,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "sram",
+          "elapsedMs": 3.4372450000000185,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "dpid",
+          "elapsedMs": 0.845956000000001,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "cpuid",
+          "elapsedMs": 1.321046999999993,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 3,
+            "wait": 1,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "flash",
+          "elapsedMs": 3.348848000000004,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "sram",
+          "elapsedMs": 3.3393190000000175,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "dpid",
+          "elapsedMs": 0.887644999999992,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "cpuid",
+          "elapsedMs": 1.4052680000000066,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 3,
+            "wait": 1,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "flash",
+          "elapsedMs": 3.2726830000000007,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "sram",
+          "elapsedMs": 3.3618919999999832,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        }
+      ],
+      "elapsedMs": 33.636584,
+      "success": 12,
+      "failures": 0,
+      "mismatches": 0,
+      "recoveries": 0,
+      "readRetries": 0,
+      "counters": {
+        "ok": 143,
+        "wait": 16,
+        "fault": 0,
+        "badAck": 0,
+        "parity": 0,
+        "io": 0,
+        "invalid": 0,
+        "denied": 0
+      },
+      "error": null
+    },
+    {
+      "halfPeriodUs": 2,
+      "nominalMaxClockHz": 250000,
+      "samples": [
+        {
+          "iteration": 0,
+          "kind": "dpid",
+          "elapsedMs": 1.0079840000000218,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "cpuid",
+          "elapsedMs": 2.207560000000001,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 5,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "flash",
+          "elapsedMs": 5.316933000000006,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "sram",
+          "elapsedMs": 5.169703000000027,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "dpid",
+          "elapsedMs": 0.9099080000000299,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "cpuid",
+          "elapsedMs": 1.5306860000000029,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 3,
+            "wait": 1,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "flash",
+          "elapsedMs": 5.22560900000002,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "sram",
+          "elapsedMs": 5.2181960000000345,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "dpid",
+          "elapsedMs": 0.8740290000000073,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "cpuid",
+          "elapsedMs": 1.4002190000000496,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 3,
+            "wait": 1,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "flash",
+          "elapsedMs": 5.201954999999998,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "sram",
+          "elapsedMs": 5.2085969999999975,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        }
+      ],
+      "elapsedMs": 45.957532999999955,
+      "success": 12,
+      "failures": 0,
+      "mismatches": 0,
+      "recoveries": 0,
+      "readRetries": 0,
+      "counters": {
+        "ok": 143,
+        "wait": 16,
+        "fault": 0,
+        "badAck": 0,
+        "parity": 0,
+        "io": 0,
+        "invalid": 0,
+        "denied": 0
+      },
+      "error": null
+    },
+    {
+      "halfPeriodUs": 5,
+      "nominalMaxClockHz": 100000,
+      "samples": [
+        {
+          "iteration": 0,
+          "kind": "dpid",
+          "elapsedMs": 1.1853610000000003,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "cpuid",
+          "elapsedMs": 4.033016000000032,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 5,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "flash",
+          "elapsedMs": 11.155216999999993,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "sram",
+          "elapsedMs": 11.094741999999997,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "dpid",
+          "elapsedMs": 1.206781000000035,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "cpuid",
+          "elapsedMs": 2.566111000000035,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 3,
+            "wait": 1,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "flash",
+          "elapsedMs": 11.224246999999991,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "sram",
+          "elapsedMs": 11.214639000000034,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "dpid",
+          "elapsedMs": 1.309635999999955,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "cpuid",
+          "elapsedMs": 2.317769999999996,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 3,
+            "wait": 1,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "flash",
+          "elapsedMs": 11.24431599999997,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "sram",
+          "elapsedMs": 11.214559000000008,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        }
+      ],
+      "elapsedMs": 89.69039099999998,
+      "success": 12,
+      "failures": 0,
+      "mismatches": 0,
+      "recoveries": 0,
+      "readRetries": 0,
+      "counters": {
+        "ok": 143,
+        "wait": 16,
+        "fault": 0,
+        "badAck": 0,
+        "parity": 0,
+        "io": 0,
+        "invalid": 0,
+        "denied": 0
+      },
+      "error": null
+    },
+    {
+      "halfPeriodUs": 10,
+      "nominalMaxClockHz": 50000,
+      "samples": [
+        {
+          "iteration": 0,
+          "kind": "dpid",
+          "elapsedMs": 1.6459940000000302,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "cpuid",
+          "elapsedMs": 6.634224000000017,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 5,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "flash",
+          "elapsedMs": 20.84668400000004,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "sram",
+          "elapsedMs": 20.945491000000004,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "dpid",
+          "elapsedMs": 1.799114999999972,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "cpuid",
+          "elapsedMs": 3.8910270000000082,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 3,
+            "wait": 1,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "flash",
+          "elapsedMs": 20.98032699999999,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "sram",
+          "elapsedMs": 21.420061999999973,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "dpid",
+          "elapsedMs": 1.7416259999999966,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "cpuid",
+          "elapsedMs": 3.9291579999999726,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 3,
+            "wait": 1,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "flash",
+          "elapsedMs": 20.956861999999944,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "sram",
+          "elapsedMs": 20.859368000000018,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        }
+      ],
+      "elapsedMs": 160.73166999999995,
+      "success": 12,
+      "failures": 0,
+      "mismatches": 0,
+      "recoveries": 0,
+      "readRetries": 0,
+      "counters": {
+        "ok": 143,
+        "wait": 16,
+        "fault": 0,
+        "badAck": 0,
+        "parity": 0,
+        "io": 0,
+        "invalid": 0,
+        "denied": 0
+      },
+      "error": null
+    },
+    {
+      "halfPeriodUs": 20,
+      "nominalMaxClockHz": 25000,
+      "samples": [
+        {
+          "iteration": 0,
+          "kind": "dpid",
+          "elapsedMs": 2.659407999999985,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "cpuid",
+          "elapsedMs": 11.91534999999999,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 5,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "flash",
+          "elapsedMs": 40.66891200000009,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 0,
+          "kind": "sram",
+          "elapsedMs": 40.69912000000011,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "dpid",
+          "elapsedMs": 2.748868000000016,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "cpuid",
+          "elapsedMs": 7.048490000000015,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 3,
+            "wait": 1,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "flash",
+          "elapsedMs": 40.635940000000005,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 1,
+          "kind": "sram",
+          "elapsedMs": 40.59363099999996,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "dpid",
+          "elapsedMs": 2.774095999999986,
+          "value": "1ba01477",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 1,
+            "wait": 0,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "cpuid",
+          "elapsedMs": 7.1584289999999555,
+          "value": "31c21f41",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 3,
+            "wait": 1,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "flash",
+          "elapsedMs": 40.40188599999999,
+          "value": "00500020e9000008e5000008e5000008e5000008e5000008e500000800000000000000000000000000000000e5000008e500000800000000e5000008e5000008",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        },
+        {
+          "iteration": 2,
+          "kind": "sram",
+          "elapsedMs": 40.573441,
+          "value": "d8dfc8422462ee35fad5d8746311930332bc507c9808d2d3699d8008000c3b013a3f210281fdc78972b09488aa2561dc6e11ed100298348dadabc80090049a86",
+          "matches": true,
+          "error": null,
+          "attempts": {
+            "ok": 20,
+            "wait": 2,
+            "fault": 0,
+            "badAck": 0,
+            "parity": 0,
+            "io": 0,
+            "invalid": 0,
+            "denied": 0
+          }
+        }
+      ],
+      "elapsedMs": 304.13565800000003,
+      "success": 12,
+      "failures": 0,
+      "mismatches": 0,
+      "recoveries": 0,
+      "readRetries": 0,
+      "counters": {
+        "ok": 143,
+        "wait": 16,
+        "fault": 0,
+        "badAck": 0,
+        "parity": 0,
+        "io": 0,
+        "invalid": 0,
+        "denied": 0
+      },
+      "error": null
+    }
+  ],
+  "finishedAt": "2026-12-04T00:52:20.960Z"
+}

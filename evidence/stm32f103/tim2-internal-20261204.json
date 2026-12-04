@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "source": "physical",
+  "scenarioId": "observer-tim2-internal-update-v1",
+  "recordedAt": "2026-12-04T00:54:06.764Z",
+  "target": {
+    "id": "st.stm32f103-medium-density",
+    "revision": "0x2003",
+    "uid": "0037001f3034310842313039",
+    "authenticity": "unverified"
+  },
+  "probe": {
+    "product": "cortex-probe",
+    "firmware": "0.1.0",
+    "board": "rp2350a-blackpill",
+    "protocol": 1,
+    "buildId": "16b7f93dcd5a3c9d59193434",
+    "profile": "blackpill-bluepill-profile-a"
+  },
+  "observerSha256": "27efa14333d33af227636d0f268a8b624d9a34fa9ebf65c614a1a50a7abcbc4c",
+  "halfPeriodUs": 2,
+  "limitations": "TIM2 is reset before and after the test; prior dormant TIM2 state is not restored. Channels and interrupts remain disabled. No pin, clock accuracy or calibrated timing claim.",
+  "registers": {},
+  "cleanup": "not-started",
+  "error": "TIM2 PB3 is not an input\n\n4 !== 8\n",
+  "swd": {
+    "counters": {
+      "ok": 133,
+      "wait": 15,
+      "fault": 0,
+      "badAck": 0,
+      "parity": 0,
+      "io": 0,
+      "invalid": 0,
+      "denied": 0
+    },
+    "recoveries": 0,
+    "readRetries": 0
+  }
+}

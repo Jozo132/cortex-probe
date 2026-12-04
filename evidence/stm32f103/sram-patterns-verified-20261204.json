@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "source": "physical",
+  "scenarioId": "observer-sram-patterns-v1",
+  "recordedAt": "2026-12-04T00:51:41.867Z",
+  "target": {
+    "id": "st.stm32f103-medium-density",
+    "revision": "0x2003",
+    "uid": "0037001f3034310842313039",
+    "authenticity": "unverified"
+  },
+  "probe": {
+    "product": "cortex-probe",
+    "firmware": "0.1.0",
+    "board": "rp2350a-blackpill",
+    "protocol": 1,
+    "buildId": "16b7f93dcd5a3c9d59193434",
+    "profile": "blackpill-bluepill-profile-a"
+  },
+  "observerSha256": "27efa14333d33af227636d0f268a8b624d9a34fa9ebf65c614a1a50a7abcbc4c",
+  "address": 536871168,
+  "length": 64,
+  "halfPeriodUs": 2,
+  "limitations": "Running observer, 64 bytes of linked-unused SRAM only; no power-cycle, retention, timing, GPIO or electrical claims.",
+  "captures": [
+    {
+      "name": "zeros",
+      "expectedHex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "actualHex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "matches": true
+    },
+    {
+      "name": "ones",
+      "expectedHex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "actualHex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "matches": true
+    },
+    {
+      "name": "checkerboard",
+      "expectedHex": "aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555",
+      "actualHex": "aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555",
+      "matches": true
+    },
+    {
+      "name": "inverse-checkerboard",
+      "expectedHex": "55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa",
+      "actualHex": "55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa55555555aaaaaaaa",
+      "matches": true
+    },
+    {
+      "name": "walking-low-bits",
+      "expectedHex": "01000000020000000400000008000000100000002000000040000000800000000001000000020000000400000008000000100000002000000040000000800000",
+      "actualHex": "01000000020000000400000008000000100000002000000040000000800000000001000000020000000400000008000000100000002000000040000000800000",
+      "matches": true
+    },
+    {
+      "name": "walking-high-bits",
+      "expectedHex": "00000100000002000000040000000800000010000000200000004000000080000000000100000002000000040000000800000010000000200000004000000080",
+      "actualHex": "00000100000002000000040000000800000010000000200000004000000080000000000100000002000000040000000800000010000000200000004000000080",
+      "matches": true
+    },
+    {
+      "name": "address",
+      "expectedHex": "0001002004010020080100200c0100201001002014010020180100201c0100202001002024010020280100202c0100203001002034010020380100203c010020",
+      "actualHex": "0001002004010020080100200c0100201001002014010020180100201c0100202001002024010020280100202c0100203001002034010020380100203c010020",
+      "matches": true
+    },
+    {
+      "name": "inverted-address",
+      "expectedHex": "fffeffdffbfeffdff7feffdff3feffdfeffeffdfebfeffdfe7feffdfe3feffdfdffeffdfdbfeffdfd7feffdfd3feffdfcffeffdfcbfeffdfc7feffdfc3feffdf",
+      "actualHex": "fffeffdffbfeffdff7feffdff3feffdfeffeffdfebfeffdfe7feffdfe3feffdfdffeffdfdbfeffdfd7feffdfd3feffdfcffeffdfcbfeffdfc7feffdfc3feffdf",
+      "matches": true
+    }
+  ],
+  "reconciledWrites": 0,
+  "cleanup": "original-sram-restored-observer-acknowledged",
+  "error": null,
+  "swd": {
+    "counters": {
+      "ok": 775,
+      "wait": 182,
+      "fault": 0,
+      "badAck": 0,
+      "parity": 0,
+      "io": 0,
+      "invalid": 0,
+      "denied": 0
+    },
+    "recoveries": 0,
+    "readRetries": 0
+  }
+}

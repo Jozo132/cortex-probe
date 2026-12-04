@@ -40,7 +40,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"buttonConfigured\":" BUTTON_CONFIGURED ",\"led1Configured\":" LED1_CONFIGURED
     ",\"led2Configured\":" LED2_CONFIGURED ","
     "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":false,"
-    "\"swd\":" SWD_CONFIGURED ",\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
+    "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true}";
 
@@ -193,7 +193,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 }
                 break;
             case CMD_SWD_BEGIN:
-                if (request->size != 4) {
+                if ((request->size != 4 && request->size != 8) ||
+                    (request->size == 8 && (probe_get32(request->payload + 4) < 1 || probe_get32(request->payload + 4) > 50))) {
                     status = STATUS_INVALID;
                 } else if (!PROBE_PROFILE_CONNECTED || !state->swd_command) {
                     status = STATUS_UNSUPPORTED;
@@ -206,11 +207,24 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 break;
             case CMD_SWD_SELECT:
             case CMD_SWD_TRANSFER:
-                if ((request->command == CMD_SWD_SELECT && request->size != 0) ||
+            case CMD_SWD_STATS:
+            case CMD_SWD_BATCH:
+                if (((request->command == CMD_SWD_SELECT || request->command == CMD_SWD_STATS) && request->size != 0) ||
                     (request->command == CMD_SWD_TRANSFER &&
                      (request->size != 7 || request->payload[0] > 1 || request->payload[1] > 1 ||
-                      (request->payload[2] & (uint8_t)~12u)))) {
+                      (request->payload[2] & (uint8_t)~12u))) ||
+                    (request->command == CMD_SWD_BATCH && (request->size < 8 || request->payload[0] < 1 || request->payload[0] > 16 ||
+                     request->size != 1u + 7u * request->payload[0]))) {
                     status = STATUS_INVALID;
+                } else if (request->command == CMD_SWD_BATCH) {
+                    for (unsigned index = 0; index < request->payload[0]; ++index) {
+                        const uint8_t *item = request->payload + 1 + 7 * index;
+                        if (item[0] > 1 || item[1] > 1 || (item[2] & (uint8_t)~12u)) status = STATUS_INVALID;
+                    }
+                    if (status) break;
+                    if (!PROBE_PROFILE_CONNECTED || !state->swd_command) status = STATUS_UNSUPPORTED;
+                    else if (session->stopped || session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now)) status = STATUS_DENIED;
+                    else status = state->swd_command(session, request, reply->data, &reply->packet.size, now);
                 } else if (!PROBE_PROFILE_CONNECTED || !state->swd_command) {
                     status = STATUS_UNSUPPORTED;
                 } else if (session->stopped || session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now)) {

@@ -110,4 +110,4 @@ ctest --test-dir build-tests --output-on-failure
 npm --prefix host test
 ```
 
-See the [protocol specification](docs/protocol.md), [architecture and electrical limits](docs/architecture.md), and [roadmap and bench checklist](docs/roadmap.md). Cross-building and host tests do not establish physical validation. Software safety policies do not replace electrical isolation.
+See the [protocol specification](docs/protocol.md), [architecture and electrical limits](docs/architecture.md), [physical characterization](docs/characterization.md), and [roadmap and bench checklist](docs/roadmap.md). Cross-building and host tests do not establish physical validation. Software safety policies do not replace electrical isolation.
