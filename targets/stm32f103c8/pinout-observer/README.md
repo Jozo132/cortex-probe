@@ -10,8 +10,11 @@ From the Cortex-probe repository root, using the existing local Wicro and Cortex
 node ../wicro/packages/wicro/bin/wicro.js build --project=targets/stm32f103c8/pinout-observer --offline --json
 cmake -S ../cortex-emu -B build/cortex-emu -G Ninja
 cmake --build build/cortex-emu --target cortex_emu
-cc -std=c99 -Wall -Wextra -Werror -pedantic -UNDEBUG -I../cortex-emu/include tests/test_pinout_observer.c build/cortex-emu/libcortex_emu.a -o build/test-pinout-observer
-build/test-pinout-observer targets/stm32f103c8/pinout-observer/.wicro/build/firmware.bin
+cmake -S tests -B build-tests -DPROBE_CORTEX_EMU_INCLUDE="$PWD/../cortex-emu/include" \
+	-DPROBE_CORTEX_EMU_LIBRARY="$PWD/build/cortex-emu/libcortex_emu.a" \
+	-DPROBE_PINOUT_OBSERVER_IMAGE="$PWD/targets/stm32f103c8/pinout-observer/.wicro/build/firmware.bin"
+cmake --build build-tests
+ctest --test-dir build-tests --output-on-failure
 ```
 
 The offline Wicro build requires its compiler to have been cached already. The Cortex-emu test supplies synthetic inputs and checks the mailbox and GPIO configuration; it is not silicon, SWD, timing, power, or physical pinout validation. Neither the build nor the test programs a target. Cortex-probe currently has no physical SWD transport, and its DAP interface refuses connections.
