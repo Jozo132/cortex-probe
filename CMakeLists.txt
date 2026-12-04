@@ -61,3 +61,9 @@ target_compile_options(cortex_probe PRIVATE -Wall -Wextra)
 pico_enable_stdio_usb(cortex_probe 0)
 pico_enable_stdio_uart(cortex_probe 0)
 pico_add_extra_outputs(cortex_probe)
+
+add_library(probe_swd_compilecheck OBJECT EXCLUDE_FROM_ALL firmware/swd/rp2350_gpio.c
+            firmware/swd/bitbang.c firmware/swd/transfer.c firmware/swd/controller.c)
+target_include_directories(probe_swd_compilecheck PRIVATE $<TARGET_PROPERTY:cortex_probe,INCLUDE_DIRECTORIES>)
+target_compile_definitions(probe_swd_compilecheck PRIVATE $<TARGET_PROPERTY:cortex_probe,COMPILE_DEFINITIONS>)
+target_compile_options(probe_swd_compilecheck PRIVATE -Wall -Wextra -Werror)

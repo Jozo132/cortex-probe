@@ -1,0 +1,68 @@
+#include "swd/rp2350_gpio.h"
+#include "pico/stdlib.h"
+
+#include <assert.h>
+#include <string.h>
+
+typedef struct { char op; unsigned pin, value; } event;
+static event events[64];
+static unsigned count;
+static bool gpio_output[30];
+static unsigned gpio_override[30];
+
+static void record(char op, unsigned pin, unsigned value) {
+    assert(count < sizeof(events) / sizeof(events[0]));
+    events[count++] = (event){op, pin, value};
+}
+void gpio_set_oeover(unsigned pin, unsigned value) { record('o', pin, value); gpio_override[pin] = value; }
+void gpio_disable_pulls(unsigned pin) { record('p', pin, 0); }
+void gpio_init(unsigned pin) { record('i', pin, 0); gpio_output[pin] = false; }
+void gpio_put(unsigned pin, bool value) { record('v', pin, value); }
+void gpio_set_dir(unsigned pin, bool output) { record('d', pin, output); gpio_output[pin] = output; }
+bool gpio_get(unsigned pin) { record('r', pin, 0); return true; }
+void busy_wait_us_32(uint32_t delay) { record('w', 0, delay); }
+
+static void expect(unsigned index, char op, unsigned pin, unsigned value) {
+    assert(index < count && events[index].op == op && events[index].pin == pin && events[index].value == value);
+}
+
+int main(void) {
+    probe_swd_rp2350_gpio gpio;
+    probe_swd_bitbang_io io;
+    probe_swd_bitbang bitbang;
+    probe_swd_backend backend;
+    assert(!probe_swd_rp2350_gpio_init(&gpio, 0, &io) && count == 0);
+    assert(!probe_swd_rp2350_gpio_init(&gpio, 1001, &io) && count == 0);
+    assert(probe_swd_rp2350_gpio_init(&gpio, 5, &io));
+    assert(count == 10);
+    expect(0, 'o', 16, GPIO_OVERRIDE_LOW); expect(1, 'o', 17, GPIO_OVERRIDE_LOW);
+    expect(2, 'p', 16, 0); expect(3, 'p', 17, 0);
+    expect(4, 'i', 16, 0); expect(5, 'i', 17, 0);
+    expect(6, 'v', 16, 0); expect(7, 'v', 17, 0);
+    expect(8, 'd', 16, GPIO_OUT); expect(9, 'd', 17, GPIO_OUT);
+    assert(probe_swd_bitbang_init(&bitbang, &io, &backend));
+    count = 0;
+    assert(backend.write_bit(backend.context, true));
+    assert(count == 11);
+    expect(0, 'v', 17, 0); expect(1, 'd', 17, GPIO_OUT); expect(2, 'o', 17, GPIO_OVERRIDE_NORMAL);
+    expect(3, 'v', 16, 1); expect(4, 'd', 16, GPIO_OUT); expect(5, 'o', 16, GPIO_OVERRIDE_NORMAL);
+    expect(6, 'w', 0, 5); expect(7, 'v', 17, 1); expect(8, 'd', 17, GPIO_OUT);
+    expect(9, 'o', 17, GPIO_OVERRIDE_NORMAL); expect(10, 'w', 0, 5);
+    count = 0;
+    assert(backend.turnaround(backend.context, true));
+    expect(0, 'v', 17, 0); expect(1, 'd', 17, GPIO_OUT); expect(2, 'o', 17, GPIO_OVERRIDE_NORMAL);
+    expect(3, 'o', 16, GPIO_OVERRIDE_LOW);
+    bool value = false;
+    assert(backend.read_bit(backend.context, &value) && value);
+    backend.release(backend.context);
+    assert(count >= 6);
+    expect(count - 6, 'o', 16, GPIO_OVERRIDE_LOW); expect(count - 5, 'o', 17, GPIO_OVERRIDE_LOW);
+    expect(count - 4, 'p', 16, 0); expect(count - 3, 'p', 17, 0);
+    expect(count - 2, 'i', 16, 0); expect(count - 1, 'i', 17, 0);
+    assert(!gpio_output[16] && !gpio_output[17]);
+    count = 0;
+    assert(backend.write_bit(backend.context, false));
+    assert(gpio_output[16] && gpio_output[17] && gpio_override[16] == GPIO_OVERRIDE_NORMAL && gpio_override[17] == GPIO_OVERRIDE_NORMAL);
+    backend.release(backend.context);
+    return 0;
+}

@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { GPIO_OVERRIDE_LOW = 2, GPIO_OUT = 1 };
+enum { GPIO_OVERRIDE_NORMAL = 0, GPIO_OVERRIDE_LOW = 2, GPIO_OUT = 1 };
 typedef struct { uint32_t status; } test_gpio_io;
 typedef struct { test_gpio_io io[30]; } test_io_bank;
 extern test_io_bank *io_bank0_hw;

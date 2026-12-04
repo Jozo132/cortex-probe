@@ -24,6 +24,11 @@ target_compile_definitions(probe_board_tests PRIVATE PROBE_BUTTON_PIN=23 PROBE_L
 target_compile_options(probe_board_tests PRIVATE -Wall -Wextra -Werror -pedantic -UNDEBUG)
 add_test(NAME probe_board_release COMMAND probe_board_tests)
 
+add_executable(probe_swd_gpio_tests test_swd_gpio.c ../firmware/swd/rp2350_gpio.c ../firmware/swd/bitbang.c ../firmware/swd/transfer.c)
+target_include_directories(probe_swd_gpio_tests PRIVATE mocks ../firmware)
+target_compile_options(probe_swd_gpio_tests PRIVATE -Wall -Wextra -Werror -pedantic -UNDEBUG)
+add_test(NAME probe_swd_gpio COMMAND probe_swd_gpio_tests)
+
 set(PROBE_CORTEX_EMU_INCLUDE "" CACHE PATH "Cortex-emu include directory for optional observer test")
 set(PROBE_CORTEX_EMU_LIBRARY "" CACHE FILEPATH "Cortex-emu static library for optional observer test")
 set(PROBE_PINOUT_OBSERVER_IMAGE "" CACHE FILEPATH "Wicro-built observer binary for optional observer test")
