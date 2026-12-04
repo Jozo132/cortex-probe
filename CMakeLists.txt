@@ -51,7 +51,8 @@ add_executable(cortex_probe firmware/main.c firmware/board/onboard.c firmware/bo
                firmware/resource/pio_dma.c)
 if(PROBE_PROFILE_CONNECTED)
     target_sources(cortex_probe PRIVATE firmware/swd/master.c firmware/swd/rp2350_gpio.c
-                   firmware/swd/bitbang.c firmware/swd/transfer.c firmware/swd/controller.c)
+                   firmware/swd/bitbang.c firmware/swd/transfer.c firmware/swd/controller.c
+                   firmware/analyzer/stimulus.c)
 endif()
 configure_file(firmware/protocol/build_id.h.in generated/build_id.h @ONLY)
 target_include_directories(cortex_probe PRIVATE firmware firmware/usb "${CMAKE_CURRENT_BINARY_DIR}/generated")

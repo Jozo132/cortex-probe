@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CortexProbe } from "../src/index.js";
 import { SwdMemory } from "../src/swd.js";
 import { captureResult } from "./capture-check.js";
+import { qualifyI2cPullups, verifyTargetCancellation } from "./characterize-safety.js";
 
 const profile = "blackpill-bluepill-profile-a";
 const runtimeAddress = 0x20000100;
@@ -363,7 +364,7 @@ async function adcSuite(memory, probe, nextSequence, descriptor, report, repeat)
     for (let run = 0; run < repeat; ++run) {
         for (const adc of [1, 2]) {
             for (let channel = 0; channel <= 8; ++channel) {
-                for (const sampleTime of [0, 3, 7]) {
+                for (let sampleTime = 0; sampleTime < 8; ++sampleTime) {
                     const mask = channel === 8 ? 0x8000 : 1 << channel;
                     const sequence = nextSequence();
                     const stimulus = [0, mask, 0, mask, 0, mask];
@@ -593,11 +594,12 @@ async function systemSuite(memory, nextSequence, report) {
 }
 
 export async function characterize(options) {
+    const started = performance.now();
     const suite = options.suite ?? "all";
     const direction = options.direction ?? "both";
     const seed = Number(options.seed ?? 0x6d2b79f5);
     const repeat = Number(options.repeat ?? 1);
-    const available = ["gpio", "timers", "exti", "adc", "dma", "uart", "spi", "cpu", "system"];
+    const available = ["gpio", "timers", "exti", "adc", "dma", "uart", "spi", "cpu", "system", "safety"];
     const unavailable = ["i2c"];
     assert.ok(["all", ...available, ...unavailable].includes(suite), "Unknown characterization suite");
     assert.ok(["forward", "reverse", "both"].includes(direction), "Direction must be forward, reverse, or both");
@@ -608,8 +610,9 @@ export async function characterize(options) {
         unsupported: suite === "all" ? unavailable : available.includes(suite) ? [] : [suite],
         electricalTimingCalibrated: false, unrelatedFloatingInputsChecked: false };
     let probe, memory, receiver = false, stage = "prerequisite";
+    let testStarted, cleanupStarted;
     try {
-        if (suite === "all" || available.includes(suite)) {
+        if (suite === "all" || suite === "i2c" || available.includes(suite)) {
             assert.match(options.serial ?? "", /^[0-9a-f]{16}$/i, "Select the connected probe with --serial");
             const descriptor = await json("../targets/blue-pill-rp2350a.json");
             const continuityPath = "evidence/stm32f103/profile-a-series470-20261204.json";
@@ -649,7 +652,15 @@ export async function characterize(options) {
             checkTargetInputs(descriptor, baseline, true);
             report.initialModes = baseline;
             stage = "test";
+            testStarted = performance.now();
             const nextSequence = () => sequence = ((sequence + 1) >>> 0) || 1;
+            if (suite === "all" || suite === "safety") {
+                await verifyTargetCancellation({ memory, probe, baseline, nextSequence, report,
+                    verifyReceivers: () => checkInputs(probe, descriptor), readModes: () => modes(memory),
+                    submit: (...args) => submit(memory, ...args), readResult: sequence => readResult(memory, sequence),
+                    writePatterns: values => writeWords(memory, patternAddress, values),
+                    cancel: sequence => memory.write32(slotAddress + 20, sequence), capture: () => readCapture(probe) });
+            }
             const { fixed, random } = busPatterns(seed);
             const runTimers = suite === "all" || suite === "timers";
             const runExti = suite === "all" || suite === "exti";
@@ -765,10 +776,24 @@ export async function characterize(options) {
                     report.finalIdleReset = true;
                 }
             }
+            if (suite === "i2c") {
+                try {
+                    await qualifyI2cPullups({ memory, probe, nextSequence, report, readModes: () => modes(memory),
+                        submit: (...args) => submit(memory, ...args), readResult: sequence => readResult(memory, sequence),
+                        readSamples: async count => {
+                            const bytes = await memory.readMemory(sampleAddress, count * 2);
+                            return Array.from({ length: count }, (_, index) => bytes.readUInt16LE(index * 2));
+                        } });
+                } finally {
+                    await resetIdle(memory, probe, descriptor);
+                    report.finalIdleReset = true;
+                }
+            }
         }
     } catch (error) {
         report.errors.push({ category: categoryFor(error, stage), message: String(error) });
     } finally {
+        cleanupStarted = performance.now();
         if (receiver) {
             try { await probe.capture.cancel(); } catch (error) { report.errors.push({ category: "cleanup", message: String(error) }); }
             try { await probe.gpio.release(); } catch (error) { report.errors.push({ category: "cleanup", message: String(error) }); }
@@ -781,9 +806,21 @@ export async function characterize(options) {
         }
         if (probe) await probe.close();
     }
+    const testMs = testStarted === undefined ? 0 : cleanupStarted - testStarted;
+    const distinctFrames = new Set(report.frames.map(frame => JSON.stringify([
+        frame.suite ?? frame.direction, frame.label, frame.mask, frame.expected, frame.timer, frame.periodUs, frame.highUs,
+        frame.holdUs, frame.channel, frame.edges, frame.adc, frame.sampleTime, frame.widthBytes, frame.priority, frame.count,
+        frame.usart, frame.transmit, frame.bitUs, frame.width, frame.parity, frame.stops, frame.error, frame.mode, frame.lsb,
+        frame.value, frame.seed, frame.operation, frame.operands
+    ]))).size;
+    const swdTransfers = report.swdAfter && report.swdBefore ? Object.keys(report.swdAfter).reduce((total, key) =>
+        total + ((report.swdAfter[key] - report.swdBefore[key]) >>> 0), 0) : null;
+    report.throughput = { setupMs: (testStarted ?? cleanupStarted) - started, testMs, cleanupMs: performance.now() - cleanupStarted,
+        distinctFrames, distinctFramesPerSecond: testMs ? distinctFrames * 1000 / testMs : 0,
+        swdTransfers, swdTransfersPerFrame: report.frames.length && swdTransfers !== null ? swdTransfers / report.frames.length : null };
     if (report.errors.length || !report.cases.length) process.exitCode = 1;
     const result = JSON.stringify(report, null, options.evidence ? 0 : 2);
     if (options.evidence) await writeFile(options.evidence, `${result}\n`);
     console.log(JSON.stringify({ cases: report.cases, frames: report.frames.length, unsupported: report.unsupported,
-        errors: report.errors, evidence: options.evidence }, null, 2));
+        errors: report.errors, throughput: report.throughput, evidence: options.evidence }, null, 2));
 }

@@ -65,18 +65,29 @@ add_emulated_probe_test(probe_tim2 test_tim2.c)
 add_emulated_probe_test(probe_adc_f103 test_adc_f103.c)
 
 set(PROBE_PINOUT_OBSERVER_IMAGE "" CACHE FILEPATH "Wicro-built observer binary for optional observer test")
+find_program(PROBE_NODE_EXECUTABLE node)
+if(PROBE_PINOUT_OBSERVER_IMAGE OR PROBE_NODE_EXECUTABLE)
+	add_emulated_probe_executable(probe_pinout_observer test_pinout_observer.c)
+endif()
 if(PROBE_PINOUT_OBSERVER_IMAGE)
 	if(NOT EXISTS "${PROBE_PINOUT_OBSERVER_IMAGE}")
 		message(FATAL_ERROR "Observer test requires a Wicro-built image")
 	endif()
-	add_emulated_probe_test(probe_pinout_observer test_pinout_observer.c "${PROBE_PINOUT_OBSERVER_IMAGE}")
-	find_program(PROBE_NODE_EXECUTABLE node)
-	if(PROBE_NODE_EXECUTABLE)
-		add_test(NAME probe_physical_alu_replay COMMAND "${PROBE_NODE_EXECUTABLE}"
-			"${CMAKE_CURRENT_LIST_DIR}/../host/cli/replay-characterization.js"
-			"${CMAKE_CURRENT_LIST_DIR}/../evidence/stm32f103/characterization-profile-a-20261204.json.gz"
-			"$<TARGET_FILE:probe_pinout_observer_tests>")
-	endif()
+	add_test(NAME probe_pinout_observer COMMAND probe_pinout_observer_tests "${PROBE_PINOUT_OBSERVER_IMAGE}")
+endif()
+if(PROBE_NODE_EXECUTABLE)
+	add_test(NAME probe_physical_alu_replay COMMAND "${PROBE_NODE_EXECUTABLE}"
+		"${CMAKE_CURRENT_LIST_DIR}/../host/cli/replay-characterization.js"
+		"${CMAKE_CURRENT_LIST_DIR}/../evidence/stm32f103/characterization-profile-a-20261204.json.gz"
+		"$<TARGET_FILE:probe_pinout_observer_tests>")
+	add_test(NAME probe_physical_profile_a_differential COMMAND "${PROBE_NODE_EXECUTABLE}"
+		"${CMAKE_CURRENT_LIST_DIR}/../host/cli/replay-characterization.js"
+		"${CMAKE_CURRENT_LIST_DIR}/../evidence/stm32f103/characterization-profile-a-20261204.json.gz"
+		"$<TARGET_FILE:probe_pinout_observer_tests>" --verify-profile-a)
+	add_test(NAME probe_physical_profile_a_adc_extension COMMAND "${PROBE_NODE_EXECUTABLE}"
+		"${CMAKE_CURRENT_LIST_DIR}/../host/cli/replay-characterization.js"
+		"${CMAKE_CURRENT_LIST_DIR}/../evidence/stm32f103/characterization-profile-a-adc-extension-20261204.json.gz"
+		"$<TARGET_FILE:probe_pinout_observer_tests>" --verify-all)
 endif()
 
 set(PROBE_CPU_BASIC_IMAGE "" CACHE FILEPATH "Locally built Cortex-M3 SRAM instruction probe")
