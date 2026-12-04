@@ -348,7 +348,14 @@ static void check_resources(void) {
     const probe_claim conflict[] = {{RES_GPIO, 3, true}, {RES_DEBUG, 0, true}};
     const probe_claim invalid[] = {{RES_DMA, 16, true}};
     assert(!probe_authorize(&session, PROBE_ISOLATED, 250, 0));
+    assert(probe_authorize_swd(&session, 250, 0));
+    assert(session.mode == PROBE_COOPERATIVE && session.deadline_us == 250000);
+    assert(!probe_authorize(&session, PROBE_OBSERVE, 250, 0));
+    probe_renew(&session, 10);
+    assert(session.deadline_us == 250010);
+    probe_release(&session);
     assert(probe_authorize(&session, PROBE_OBSERVE, 250, 100));
+    assert(!probe_authorize_swd(&session, 250, 100));
     assert(probe_claim_resources(&session.resources, 1, driver, 2));
     assert(probe_claim_resources(&session.resources, 2, observer, 1));
     assert(!probe_claim_resources(&session.resources, 2, conflict, 2));
@@ -374,6 +381,39 @@ static uint8_t mock_internal(probe_resources *resources, uint8_t test, uint32_t 
     (void)resources;
     *detail = UINT32_C(123) + test;
     return 0;
+}
+
+static unsigned swd_calls;
+static uint16_t mock_swd(probe_session *session, const probe_packet *request, uint8_t *data, uint32_t *size, uint64_t now) {
+    (void)data; (void)size; (void)now;
+    assert(session->mode == PROBE_COOPERATIVE);
+    assert(request->command >= CMD_SWD_BEGIN && request->command <= CMD_SWD_TRANSFER);
+    ++swd_calls;
+    return 0;
+}
+
+static void check_swd_dispatch(void) {
+    probe_state state = {.swd_command = mock_swd};
+    const uint8_t timeout[] = {250, 0, 0, 0};
+    const uint8_t transfer[] = {0, 1, 0, 0, 0, 0, 0};
+    swd_calls = 0;
+#if PROBE_PROFILE_CONNECTED
+    assert(dispatch(&state, CMD_SWD_TRANSFER, transfer, sizeof(transfer)) == STATUS_DENIED);
+    assert(!dispatch(&state, CMD_SWD_BEGIN, timeout, sizeof(timeout)) && swd_calls == 1);
+    assert(!dispatch(&state, CMD_SWD_SELECT, NULL, 0) && swd_calls == 2);
+    assert(!dispatch(&state, CMD_SWD_TRANSFER, transfer, sizeof(transfer)) && swd_calls == 3);
+    assert(dispatch(&state, CMD_SWD_TRANSFER, transfer, sizeof(transfer) - 1) == STATUS_INVALID && swd_calls == 3);
+    assert(!dispatch(&state, CMD_KEEPALIVE, NULL, 0));
+    probe_packet expired = {PROBE_VERSION, 0, CMD_SWD_SELECT, 3, 0, NULL};
+    probe_reply expired_reply;
+    probe_dispatch(&state, &expired, &expired_reply, state.session.deadline_us);
+    assert(probe_get16(expired_reply.packet.payload) == STATUS_DENIED && swd_calls == 3);
+    assert(!dispatch(&state, CMD_STOP, NULL, 0));
+    assert(dispatch(&state, CMD_SWD_SELECT, NULL, 0) == STATUS_DENIED);
+#else
+    assert(dispatch(&state, CMD_SWD_BEGIN, timeout, sizeof(timeout)) == STATUS_UNSUPPORTED);
+    assert(dispatch(&state, CMD_SWD_TRANSFER, transfer, sizeof(transfer)) == STATUS_UNSUPPORTED);
+#endif
 }
 
 static unsigned quiesce_calls;
@@ -493,6 +533,7 @@ int main(void) {
     check_swd_ownership();
     check_swd_ap_register();
     check_swd_lease();
+    check_swd_dispatch();
     check_resources();
     check_dispatch();
     check_teardown();

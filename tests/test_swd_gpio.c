@@ -1,4 +1,5 @@
 #include "swd/rp2350_gpio.h"
+#include "swd/master.h"
 #include "pico/stdlib.h"
 
 #include <assert.h>
@@ -34,6 +35,8 @@ int main(void) {
     assert(!probe_swd_rp2350_gpio_init(&gpio, 0, &io) && count == 0);
     assert(!probe_swd_rp2350_gpio_init(&gpio, 1001, &io) && count == 0);
     assert(probe_swd_rp2350_gpio_init(&gpio, 5, &io));
+    assert(count == 0);
+    probe_swd_rp2350_gpio_prepare(&gpio);
     assert(count == 10);
     expect(0, 'o', 16, GPIO_OVERRIDE_LOW); expect(1, 'o', 17, GPIO_OVERRIDE_LOW);
     expect(2, 'p', 16, 0); expect(3, 'p', 17, 0);
@@ -64,5 +67,20 @@ int main(void) {
     assert(backend.write_bit(backend.context, false));
     assert(gpio_output[16] && gpio_output[17] && gpio_override[16] == GPIO_OVERRIDE_NORMAL && gpio_override[17] == GPIO_OVERRIDE_NORMAL);
     backend.release(backend.context);
+    count = 0;
+    probe_session session = {0};
+    probe_packet request = {PROBE_VERSION, 0, CMD_SWD_BEGIN, 1, 0, NULL};
+    uint8_t response[5];
+    uint32_t size = 0;
+    assert(probe_swd_master_command(&session, &request, response, &size, 0) == STATUS_CONFLICT);
+    assert(count == 0);
+    assert(probe_authorize_swd(&session, 250, 0));
+    assert(!probe_swd_master_command(&session, &request, response, &size, 0));
+    assert(count == 10 && session.resources.driver[16] && session.resources.driver[17]);
+    probe_swd_master_reset();
+    assert(!session.resources.driver[16] && !session.resources.driver[17]);
+    assert(gpio_override[16] == GPIO_OVERRIDE_LOW && gpio_override[17] == GPIO_OVERRIDE_LOW);
+    request.command = CMD_SWD_SELECT;
+    assert(probe_swd_master_command(&session, &request, response, &size, 0) == STATUS_DENIED);
     return 0;
 }

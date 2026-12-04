@@ -50,12 +50,15 @@ static void release(void *context) {
 
 bool probe_swd_rp2350_gpio_init(probe_swd_rp2350_gpio *state, uint32_t half_period_us, probe_swd_bitbang_io *io) {
     if (!state || !io || !half_period_us || half_period_us > 1000) return false;
+    state->half_period_us = half_period_us;
+    *io = (probe_swd_bitbang_io){state, clock_bit, data_bit, direction, sample, delay, release};
+    return true;
+}
+
+void probe_swd_rp2350_gpio_prepare(probe_swd_rp2350_gpio *state) {
     release(state);
     gpio_put(SWDIO_PIN, false);
     gpio_put(SWCLK_PIN, false);
     gpio_set_dir(SWDIO_PIN, GPIO_OUT);
     gpio_set_dir(SWCLK_PIN, GPIO_OUT);
-    state->half_period_us = half_period_us;
-    *io = (probe_swd_bitbang_io){state, clock_bit, data_bit, direction, sample, delay, release};
-    return true;
 }

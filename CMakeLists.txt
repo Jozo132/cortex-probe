@@ -49,6 +49,10 @@ add_executable(cortex_probe firmware/main.c firmware/board/onboard.c
                firmware/protocol/dispatch.c firmware/resource/manager.c firmware/safety/session.c
                firmware/scheduler/timing.c firmware/diagnostics/internal.c firmware/analyzer/capture.c
                firmware/resource/pio_dma.c)
+if(PROBE_PROFILE_CONNECTED)
+    target_sources(cortex_probe PRIVATE firmware/swd/master.c firmware/swd/rp2350_gpio.c
+                   firmware/swd/bitbang.c firmware/swd/transfer.c firmware/swd/controller.c)
+endif()
 target_include_directories(cortex_probe PRIVATE firmware firmware/usb)
 target_compile_definitions(cortex_probe PRIVATE PROBE_USB_VID=${PROBE_USB_VID}
     PROBE_USB_PID=${PROBE_USB_PID} PROBE_BUILD_ID="${PROBE_BUILD_ID}" PROBE_BLACKPILL=1 PROBE_BUTTON_ACTIVE=${PROBE_BUTTON_ACTIVE}

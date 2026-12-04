@@ -24,7 +24,7 @@ target_compile_definitions(probe_board_tests PRIVATE PROBE_BUTTON_PIN=23 PROBE_L
 target_compile_options(probe_board_tests PRIVATE -Wall -Wextra -Werror -pedantic -UNDEBUG)
 add_test(NAME probe_board_release COMMAND probe_board_tests)
 
-add_executable(probe_swd_gpio_tests test_swd_gpio.c ../firmware/swd/rp2350_gpio.c ../firmware/swd/bitbang.c ../firmware/swd/transfer.c)
+add_executable(probe_swd_gpio_tests test_swd_gpio.c ../firmware/swd/master.c ../firmware/swd/rp2350_gpio.c ../firmware/swd/controller.c ../firmware/swd/bitbang.c ../firmware/swd/transfer.c ../firmware/resource/manager.c ../firmware/safety/session.c ../firmware/protocol/wire.c)
 target_include_directories(probe_swd_gpio_tests PRIVATE mocks ../firmware)
 target_compile_options(probe_swd_gpio_tests PRIVATE -Wall -Wextra -Werror -pedantic -UNDEBUG)
 add_test(NAME probe_swd_gpio COMMAND probe_swd_gpio_tests)

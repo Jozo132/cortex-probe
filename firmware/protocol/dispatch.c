@@ -28,11 +28,16 @@ static const char info[] = "{\"product\":\"cortex-probe\",\"firmware\":\"0.1.0\"
 #else
 #define LED2_CONFIGURED "false"
 #endif
+#if PROBE_PROFILE_CONNECTED
+#define SWD_CONFIGURED "true"
+#else
+#define SWD_CONFIGURED "false"
+#endif
 static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"onboardSelfTest\":true,"
     "\"buttonConfigured\":" BUTTON_CONFIGURED ",\"led1Configured\":" LED1_CONFIGURED
     ",\"led2Configured\":" LED2_CONFIGURED ","
     "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":false,"
-    "\"swd\":false,\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
+    "\"swd\":" SWD_CONFIGURED ",\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true}";
 
@@ -184,6 +189,33 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     status = STATUS_DENIED;
                 }
                 break;
+            case CMD_SWD_BEGIN:
+                if (request->size != 4) {
+                    status = STATUS_INVALID;
+                } else if (!PROBE_PROFILE_CONNECTED || !state->swd_command) {
+                    status = STATUS_UNSUPPORTED;
+                } else if (!probe_authorize_swd(session, probe_get32(request->payload), now)) {
+                    status = STATUS_DENIED;
+                } else {
+                    status = state->swd_command(session, request, reply->data, &reply->packet.size, now);
+                    if (status) probe_release_state(state);
+                }
+                break;
+            case CMD_SWD_SELECT:
+            case CMD_SWD_TRANSFER:
+                if ((request->command == CMD_SWD_SELECT && request->size != 0) ||
+                    (request->command == CMD_SWD_TRANSFER &&
+                     (request->size != 7 || request->payload[0] > 1 || request->payload[1] > 1 ||
+                      (request->payload[2] & (uint8_t)~12u)))) {
+                    status = STATUS_INVALID;
+                } else if (!PROBE_PROFILE_CONNECTED || !state->swd_command) {
+                    status = STATUS_UNSUPPORTED;
+                } else if (session->stopped || session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now)) {
+                    status = STATUS_DENIED;
+                } else {
+                    status = state->swd_command(session, request, reply->data, &reply->packet.size, now);
+                }
+                break;
             case CMD_GPIO_INPUT:
             case CMD_LOOPBACK:
                 if (request->size != 1 || request->payload[0] > (request->command == CMD_LOOPBACK ? 1 : 15)) {
@@ -264,7 +296,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 } else if (request->command == CMD_RECOVER) {
                     probe_release_state(state);
                     session->stopped = false;
-                } else if (session->mode != PROBE_OBSERVE) {
+                } else if (session->mode != PROBE_OBSERVE && session->mode != PROBE_COOPERATIVE) {
                     status = STATUS_DENIED;
                 } else {
                     probe_renew(session, now);

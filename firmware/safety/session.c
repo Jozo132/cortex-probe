@@ -3,7 +3,8 @@
 #include <string.h>
 
 bool probe_authorize(probe_session *session, probe_mode mode, uint32_t watchdog_ms, uint64_t now) {
-    if (session->stopped || mode != PROBE_OBSERVE || watchdog_ms < 250 || watchdog_ms > 30000) {
+    if (session->stopped || (session->mode != PROBE_REPLAY && session->mode != PROBE_OBSERVE) ||
+        mode != PROBE_OBSERVE || watchdog_ms < 250 || watchdog_ms > 30000) {
         return false;
     }
     session->mode = mode;
@@ -12,8 +13,16 @@ bool probe_authorize(probe_session *session, probe_mode mode, uint32_t watchdog_
     return true;
 }
 
+bool probe_authorize_swd(probe_session *session, uint32_t watchdog_ms, uint64_t now) {
+    if (session->stopped || session->mode != PROBE_REPLAY || watchdog_ms < 250 || watchdog_ms > 30000) return false;
+    session->mode = PROBE_COOPERATIVE;
+    session->watchdog_ms = watchdog_ms;
+    probe_renew(session, now);
+    return true;
+}
+
 void probe_renew(probe_session *session, uint64_t now) {
-    if (session->mode == PROBE_OBSERVE) {
+    if (session->mode != PROBE_REPLAY) {
         session->deadline_us = now + (uint64_t)session->watchdog_ms * 1000;
     }
 }

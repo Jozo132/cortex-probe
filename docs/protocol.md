@@ -20,6 +20,9 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `00F0` | EVENT | device only | `kind:u8 timestamp_us:u64` (1 short press, 2 stop, 3 expiry) |
 | `0100` | GPIO_INPUT | index `u8` in 0-15 | empty; reserves passive ownership, does not sample the pin |
 | `0101` | GPIO_STATUS | GPIO `u8` in 0-28 | `function:u8 flags:u8 driver:u8 observers:u32` |
+| `0400` | SWD_BEGIN | `watchdog_ms:u32` | empty; connected Profile A only, claims GP16/17 and debug resources |
+| `0401` | SWD_SELECT | empty | `result:u8 value:u32`; switches JTAG-to-SWD and resets the SWD line |
+| `0402` | SWD_TRANSFER | `ap:u8 read:u8 address:u8 value:u32` | `result:u8 value:u32`; one DP/AP transaction, up to three WAIT attempts |
 | `0500` | TIMING_START | 1-16 increasing `offset_us:u32` values in 0-1000000 | empty; schedules internal ticks with a 1000 us lead |
 | `0501` | TIMING_READ | empty | `total:u8 completed:u8` followed by `completed` pairs of `scheduled_us:u64 serviced_us:u64` |
 | `0502` | TIMING_CANCEL | empty | empty; discards the internal schedule and results |
@@ -32,13 +35,15 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `0606` | CAPTURE_RLE_READ | `sample_offset:u16 max_runs:u16` | `next_offset:u16` followed by `length:u16 value:u16` pairs |
 | `0700` | LOOPBACK | enabled `u8`, 0 or 1 | empty; affects only Tunnel CDC traffic |
 | `0800` | AUTHORIZE | `mode:u8 watchdog_ms:u32` | empty; only Observe and 250-30000 ms accepted |
-| `0801` | KEEPALIVE | empty | empty; renews active Observe deadline |
+| `0801` | KEEPALIVE | empty | empty; renews active Observe or SWD deadline |
 | `0802` | RELEASE | empty | empty; clears leases without clearing stop |
 | `0803` | STOP | empty | empty; latches emergency stop and releases leases |
 | `0804` | RECOVER | empty | empty; clears stop and returns to inactive state |
 | `0A00` | ENTER_ROM_BOOTSEL | exact ASCII `BOOTSEL` (7 bytes, no terminator) | empty; acknowledges an impending USB disconnect |
 
-Modes: `0` inactive/Replay, `1` Observe, `2` Cooperative, `3` Isolated. Only explicit keepalive or Observe reauthorization renews the lease. Events are best-effort, with one latest timestamp per kind; they may be coalesced or dropped on disconnect. The timestamps use the probe's boot-relative monotonic microsecond counter, not a calibrated measurement of a physical edge. `DIAGNOSTICS` includes its own invocation in `requests`.
+Modes: `0` inactive/Replay, `1` Observe, `2` Cooperative, `3` Isolated. Only explicit keepalive or Observe reauthorization renews the lease. The SWD command opens Cooperative mode; generic authorization still accepts only Observe. Events are best-effort, with one latest timestamp per kind; they may be coalesced or dropped on disconnect. The timestamps use the probe's boot-relative monotonic microsecond counter, not a calibrated measurement of a physical edge. `DIAGNOSTICS` includes its own invocation in `requests`.
+
+SWD is a raw target debug interface and can modify target memory, including flash control registers. It is not a target-specific safety policy. It requires independently confirmed Profile A SWD wiring and a compatible powered target; there is no voltage sensing or isolation. SWD result codes are `0` OK, `1` WAIT, `2` FAULT, `3` bad ACK, `4` parity error, `5` I/O error, `6` invalid, and `7` denied. AP reads are posted: the host must read DP RDBUFF to obtain the value. Each transfer releases SWDIO and SWCLK to inputs. Release, disconnect, expiry, STOP and BOOTSEL release ownership; a transfer already in progress completes before foreground teardown. NRST is not driven by these commands. Physical timing and electrical behavior remain unverified until tested on hardware.
 
 Timing commands require Observe. Timing results measure foreground polling lateness on the same monotonic counter, not electrical or independently calibrated accuracy. Multiple overdue ticks can share one serviced timestamp. No external operation executes, and release, expiry, disconnect or STOP discards the schedule and observations.
 

@@ -8,7 +8,8 @@
 enum {
     CMD_INFO = 1, CMD_CAPABILITIES, CMD_SELF_TEST, CMD_DIAGNOSTICS, CMD_ECHO, CMD_NEGOTIATE,
     CMD_INTERNAL_TEST, CMD_PLATFORM_REPORT, CMD_CPU_ACTIVITY,
-    CMD_GPIO_INPUT = 0x0100, CMD_GPIO_STATUS, CMD_TIMING_START = 0x0500, CMD_TIMING_READ, CMD_TIMING_CANCEL,
+    CMD_GPIO_INPUT = 0x0100, CMD_GPIO_STATUS, CMD_SWD_BEGIN = 0x0400, CMD_SWD_SELECT, CMD_SWD_TRANSFER,
+    CMD_TIMING_START = 0x0500, CMD_TIMING_READ, CMD_TIMING_CANCEL,
     CMD_CAPTURE_START = 0x0600, CMD_CAPTURE_STATUS, CMD_CAPTURE_READ, CMD_CAPTURE_CANCEL,
     CMD_CAPTURE_PACKED_READ, CMD_CAPTURE_LIMITS, CMD_CAPTURE_RLE_READ,
     CMD_LOOPBACK = 0x0700, CMD_AUTHORIZE = 0x0800,
@@ -25,6 +26,7 @@ typedef struct {
     size_t (*platform_report)(uint8_t *data);
     size_t (*cpu_activity)(uint8_t *data);
     uint16_t (*capture_command)(probe_resources *, const probe_packet *, uint8_t *, uint32_t *);
+    uint16_t (*swd_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     void (*quiesce)(probe_resources *);
 } probe_state;
 

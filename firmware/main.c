@@ -8,13 +8,20 @@
 #include "diagnostics/internal.h"
 #include "protocol/dispatch.h"
 #include "usb/dap.h"
+#if PROBE_PROFILE_CONNECTED
+#include "swd/master.h"
+#endif
 
 enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3 };
 static void quiesce(probe_resources *resources);
 static size_t cpu_activity(uint8_t *data);
 static probe_state state = {.gpio_status = board_gpio_status,
     .internal_test = probe_internal_test, .platform_report = probe_platform_report,
-    .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce};
+    .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce
+#if PROBE_PROFILE_CONNECTED
+    , .swd_command = probe_swd_master_command
+#endif
+};
 static probe_rx rx;
 static uint8_t tx[PROBE_MAX_FRAME];
 static size_t tx_size, tx_offset;
@@ -43,6 +50,9 @@ static void discard_tunnel(void) {
 }
 
 static void quiesce(probe_resources *resources) {
+#if PROBE_PROFILE_CONNECTED
+    probe_swd_master_reset();
+#endif
     board_release_external();
     probe_capture_cancel(resources);
     discard_tunnel();
