@@ -101,13 +101,58 @@ Set `PROBE_CAPTURE_WORDS` at CMake configure time to allocate 4,096 to 32,768 32
 
 Applications can import `CortexProbe` from [host/src/index.js](host/src/index.js) or install the local package. Use `safety.observe()` before passive GPIO reservations or software loopback, `safety.keepalive()` to extend that lease, and `close()` in `finally`. A short CLI invocation cannot leave a lease active after closing the Master port.
 
-## Tests and status
+## Browser use
+
+Build the standalone Cortex-probe page and browser SDK with Node.js 20+:
 
 ```sh
-cmake -S tests -B build-tests -G Ninja
-cmake --build build-tests
-ctest --test-dir build-tests --output-on-failure
-npm --prefix host test
+npm --prefix host ci
+npm --prefix host run build:browser
+python3 -m http.server 8766 --bind 127.0.0.1 --directory host/dist
 ```
+
+Open `http://127.0.0.1:8766/` in a browser with Web Serial support, such as desktop Chrome or Edge. Choose the **Master** serial interface, not **Tunnel**, in the port picker. The page shows probe information, capabilities, and diagnostics. Deploy the build to HTTPS for remote use. No Node.js server or emulator is required at runtime; Linux serial device permissions still apply.
+
+On Linux, Chromium's picker can show **Cortex-probe Master** and **Cortex-probe Tunnel** instead of the shared USB product name. Install the optional [udev rule](host/udev/99-cortex-probe-vcp.rules):
+
+```sh
+sudo install -m 0644 host/udev/99-cortex-probe-vcp.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+```
+
+Close any open serial sessions, unplug and reconnect the probe, then reopen the port picker. The rule also creates `/dev/cortex-probe/<serial>-master` and `/dev/cortex-probe/<serial>-tunnel` without changing permissions. Without the rule, Linux's `/dev/serial/by-id/` links end in `-if00` for Master and `-if02` for Tunnel; do not rely on `ttyACM` numbering. The firmware already names the USB interfaces separately, but browser and OS pickers decide whether to use those names. This rule only affects Linux.
+
+To integrate with another frontend, copy the generated `cortex-probe.js` to its static assets. Call `connect()` from a user action so the browser can open the port picker:
+
+```js
+import { CortexProbe } from './cortex-probe.js';
+
+connectButton.onclick = async () => {
+	const probe = await CortexProbe.connect();
+	try {
+		console.log(await probe.system.info());
+	} finally {
+		await probe.close();
+	}
+};
+```
+
+The module also exports `ReplayBackend` and target metadata helpers for offline use. The browser build does not provide the Node-only firmware installer or native USB tooling.
+
+## Tests and status
+
+After cloning, initialize the pinned [Cortex-emu](https://github.com/Jozo132/cortex-emu) dependency. The native tests build it from source on Linux or on Windows with Visual Studio C tools; the RP2350 firmware does not link it.
+
+```sh
+git submodule update --init --recursive
+cmake -S tests -B build-tests
+cmake --build build-tests --config Debug
+ctest --test-dir build-tests -C Debug --output-on-failure
+npm --prefix host ci
+npm --prefix host test
+npm --prefix host run test:emu
+```
+
+`test:emu` runs the upstream emulator checks under Node.js with LLVM (`clang++` or `clang`, and `wasm-ld`). The Cortex-probe browser build does not require LLVM or WebAssembly.
 
 See the [protocol specification](docs/protocol.md), [architecture and electrical limits](docs/architecture.md), [physical characterization](docs/characterization.md), and [roadmap and bench checklist](docs/roadmap.md). Cross-building and host tests do not establish physical validation. Software safety policies do not replace electrical isolation.

@@ -2,17 +2,43 @@ name: CI
 on: [push, pull_request]
 
 jobs:
-  native-and-host:
+  native-and-wasm:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+      - if: runner.os == 'Windows'
+        run: Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\LLVM\bin'
+      - run: cmake -S tests -B build-tests
+      - run: cmake --build build-tests --config Debug
+      - run: ctest --test-dir build-tests --build-config Debug --output-on-failure
+      - run: npm --prefix host run test:emu
+  host:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: host/package-lock.json
-      - run: cmake -S tests -B build-tests && cmake --build build-tests && ctest --test-dir build-tests --output-on-failure
       - run: npm --prefix host ci && npm --prefix host test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cortex-probe-browser
+          path: host/dist/
+          if-no-files-found: error
   rp2350a:
     runs-on: ubuntu-latest
     steps:

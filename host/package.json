@@ -4,9 +4,35 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=20" },
-  "exports": { ".": "./src/index.js", "./replay": "./src/replay.js", "./targets": "./src/targets.js" },
-  "bin": { "cortex-probe": "./cli/cortex-probe.js" },
-  "scripts": { "test": "node --test", "bench": "node cli/bench.js", "develop": "node cli/develop.js" },
-  "dependencies": { "serialport": "^13.0.0", "usb": "^2.17.0" }
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "browser": "./dist/cortex-probe.js",
+      "default": "./src/index.js"
+    },
+    "./browser": "./dist/cortex-probe.js",
+    "./replay": "./src/replay.js",
+    "./targets": "./src/targets.js"
+  },
+  "bin": {
+    "cortex-probe": "./cli/cortex-probe.js"
+  },
+  "scripts": {
+    "test": "npm run build:browser && node --test",
+    "build:browser": "node browser/build.mjs",
+    "test:emu": "node ../tools/cortex-emu/scripts/test.js",
+    "bench": "node cli/bench.js",
+    "develop": "node cli/develop.js"
+  },
+  "dependencies": {
+    "buffer": "^6.0.3",
+    "events": "^3.3.0",
+    "serialport": "^13.0.0",
+    "usb": "^2.17.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
 }

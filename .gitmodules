@@ -1,0 +1,3 @@
+[submodule "tools/cortex-emu"]
+	path = tools/cortex-emu
+	url = https://github.com/Jozo132/cortex-emu.git

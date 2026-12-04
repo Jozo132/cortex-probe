@@ -1,6 +1,8 @@
 // @ts-check
 "use strict";
 
+import { Buffer } from "buffer";
+
 export const MAX_PAYLOAD = 1024;
 const MAX_RAW = MAX_PAYLOAD + 16;
 const MAX_ENCODED = MAX_RAW + Math.floor(MAX_RAW / 254) + 1;
@@ -19,7 +21,7 @@ export function crc32(data) {
 
 /** @typedef {{version: number, flags: number, command: number, id: number, payload: Buffer}} Packet */
 
-/** @param {Packet} packet */
+/** @param {Omit<Packet, "payload"> & {payload: Uint8Array}} packet */
 export function encode({ version, flags, command, id, payload }) {
     if (payload.length > MAX_PAYLOAD) throw new RangeError("Payload exceeds 1024 bytes");
     const raw = Buffer.alloc(payload.length + 16);
@@ -28,7 +30,7 @@ export function encode({ version, flags, command, id, payload }) {
     raw.writeUInt16LE(command, 2);
     raw.writeUInt32LE(id, 4);
     raw.writeUInt32LE(payload.length, 8);
-    payload.copy(raw, 12);
+    raw.set(payload, 12);
     raw.writeUInt32LE(crc32(raw.subarray(0, -4)), raw.length - 4);
     const frame = Buffer.alloc(MAX_ENCODED + 1);
     let marker = 0, offset = 1, code = 1;

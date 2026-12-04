@@ -50,6 +50,8 @@ Validation build `21c82c05a642b59dba7684b1` checked the minimum configured 10 kH
 
 ## Cortex-emu integration
 
+The native suite builds a pinned Cortex-emu checkout from `tools/cortex-emu`. The Node.js emulator checks use that same checkout. The Cortex-probe browser SDK uses Web Serial for hardware and does not depend on Cortex-emu.
+
 [Cortex-emu](https://github.com/Jozo132/cortex-emu) records STM32C011 hardware observations with probe image hashes, inputs and device metadata. Cortex-probe borrows the provenance model, not its measurement data or target assumptions. [host/src/replay.js](../host/src/replay.js) implements a standalone `run({ id })` backend for versioned fixtures. Preserve raw observations and stimulus, target and silicon revision, firmware hash, units, uncertainty and environment; compare derived views without rewriting the source observations. The replay schema distinguishes physical and synthetic inputs but does not authenticate provenance. A Cortex-emu adapter and comparison tooling must never generate physical expectations from emulator output. No target-dependent test may run until hardware is present and wiring has been reviewed.
 
 The host provides offline version-1 STM32F103C8T6 nominal memory metadata and a separate Blue Pill policy in [host/targets](../host/targets). The target is dedicated to authorized GPIO, peripheral, SRAM and flash characterization, but the policy currently enables no operations and is not connected to the SWD path or a substitute for electrical safeguards. Reported target identity and flash capacity were read over SWD; exact part authenticity, target voltage, and data-pin wiring remain unverified. SVD import, peripheral metadata and an experiment compiler remain unimplemented.

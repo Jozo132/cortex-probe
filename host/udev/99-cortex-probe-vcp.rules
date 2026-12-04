@@ -1,0 +1,2 @@
+SUBSYSTEM=="tty", KERNEL=="ttyACM*", ENV{ID_VENDOR_ID}=="1209", ENV{ID_MODEL_ID}=="0001", ENV{ID_MODEL}=="Cortex-probe_CMSIS-DAP", ENV{ID_SERIAL_SHORT}=="?*", ENV{ID_USB_INTERFACE_NUM}=="00", ENV{ID_MODEL_ENC}="Cortex-probe Master", SYMLINK+="cortex-probe/$env{ID_SERIAL_SHORT}-master"
+SUBSYSTEM=="tty", KERNEL=="ttyACM*", ENV{ID_VENDOR_ID}=="1209", ENV{ID_MODEL_ID}=="0001", ENV{ID_MODEL}=="Cortex-probe_CMSIS-DAP", ENV{ID_SERIAL_SHORT}=="?*", ENV{ID_USB_INTERFACE_NUM}=="02", ENV{ID_MODEL_ENC}="Cortex-probe Tunnel", SYMLINK+="cortex-probe/$env{ID_SERIAL_SHORT}-tunnel"

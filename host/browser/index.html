@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cortex-probe</title>
+  <style>
+    :root { color-scheme: light; --paper: #f4f6f1; --ink: #172421; --line: #c7d0c8; --accent: #185b48; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem 'Trebuchet MS', sans-serif; }
+    main { max-width: 62rem; margin: auto; padding: 2rem 1rem; }
+    header { border-top: 4px solid var(--accent); border-bottom: 1px solid var(--line); padding: 1rem 0; }
+    h1 { margin: 0 0 .75rem; font-size: 2rem; }
+    h2 { font-size: 1.15rem; }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem; }
+    button { font: inherit; min-height: 2.5rem; border: 1px solid var(--line); border-radius: 4px; background: white; color: var(--ink); padding: .375rem .625rem; cursor: pointer; }
+    #connect { background: var(--accent); color: white; }
+    button:disabled { opacity: .6; cursor: default; }
+    #status { margin: .75rem 0 0; overflow-wrap: anywhere; }
+    section { border-bottom: 1px solid var(--line); padding: .5rem 0; }
+    pre { margin: 0 0 .75rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.5 'Courier New', monospace; }
+  </style>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Cortex-probe</h1>
+      <nav aria-label="Probe connection">
+        <button id="connect" disabled>Connect</button>
+        <button id="refresh" disabled>Refresh</button>
+        <button id="disconnect" disabled>Disconnect</button>
+      </nav>
+      <p id="status" role="status">Checking Web Serial</p>
+    </header>
+    <section><h2>Probe information</h2><pre id="info">-</pre></section>
+    <section><h2>Capabilities</h2><pre id="capabilities">-</pre></section>
+    <section><h2>Diagnostics</h2><pre id="diagnostics">-</pre></section>
+  </main>
+</body>
+</html>

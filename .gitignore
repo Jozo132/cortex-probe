@@ -1,3 +1,4 @@
 /build*/
 /host/node_modules/
+/host/dist/
 /targets/stm32f103c8/pinout-observer/.wicro/
