@@ -1,11 +1,30 @@
 # Repository Guidelines
 
-- Keep the repository lean. Commit usable data, compact evidence, and fixtures that tests actually use. Archive raw logs, repeated captures, and build outputs outside Git.
-- Commit at major milestones. Write verbose commit messages that explain what changed, why, how it was verified, and what remains unverified.
+Read and follow this file before editing. For work inside a submodule, also read and follow its own instructions.
 
-## Scope and history
+## Roadmap and ownership
 
-- Read and follow this file before editing. For work inside a submodule, also read and follow that repository's own instructions. Verify both worktrees, the recorded pin, and the upstream boundary before rewriting history.
-- Name commits for the capability or defect they change. Keep unrelated fixes separate and independently testable. Use the body for rationale, verification commands and results, and relevant limitations. A demo or bench run may be evidence, not the name or scope of a reusable fix.
-- Keep demo runners, application images, one-off replay scripts, and raw results out of tracked deliverables by default. Preserve the smallest durable unit regression for each behavior in an existing test suite; retain only compact evidence needed for an agreed qualification milestone. Keep transient artifacts outside Git.
-- Commit and verify submodule changes first, then update the parent pin in a separate commit. Never rewrite upstream history or push without authorization.
+Organize the roadmap around Cortex-M emulation capabilities and reusable probe operations. The STM32F103 is one silicon reference; CNC is one workload for exercising timers, GPIO, interrupts, and timing under load. Neither defines the platform roadmap.
+
+| Layer | Owns |
+| --- | --- |
+| Cortex-emu core | Instruction semantics, exceptions, interrupts, memory access, and execution timing. Gate behavior by architecture and test it with small, focused sequences. |
+| Cortex-emu peripherals and profiles | Reusable state machines such as output compare and encoder counting. Profiles supply register maps, pin routing, clock gates, and device quirks. |
+| Cortex-probe firmware and board profiles | Reusable bench operations such as timestamped edge capture, scheduled output, pin ownership, bounded execution, and cleanup. Board profiles define wiring and electrical restrictions. |
+| Qualification workloads | G-code, motor models, and stress scenarios exercise the platform from outside its core. Keep application policy out of shared operations and command APIs. |
+
+## Next probe checkpoint
+
+- Scope the next checkpoint to hardware-timestamped digital capture. Use the existing DIR/STEP trace and an unrelated GPIO or timer trace as acceptance cases through the same API. Keep signal names and workload-specific timing limits in the acceptance cases, not the capture API.
+- Follow existing probe integration for resource ownership, board restrictions, bounded execution, and release on completion, stop, timeout, or fault. Report capture resolution, measured uncertainty, and overflow behavior. Treat measurements that straddle an acceptance limit as inconclusive.
+- Existing CNC runner, plant, and command handlers are qualification code, not precedent for new platform APIs. Reuse them only as needed to exercise capture; do not expand them as part of this checkpoint.
+
+## Coverage and evidence
+
+- Track support by core, device, and capability so a new target has a clear integration path. For each mode, record unit coverage, silicon agreement, and measured timing bounds separately. Mark untested or inconclusive results explicitly.
+- Keep the smallest durable regression in the owning repository's existing tests. Track only fixtures those tests use or compact physical evidence that supports a qualification claim. Keep demo runners, application images, one-off replay scripts, raw logs, repeated captures, and build outputs outside Git by default.
+
+## Commits and history
+
+- Commit at major verified checkpoints. Each commit should deliver one independently testable capability or fix. Name it for the capability or defect, not the workload that exposed it. Write a detailed body covering the evidence, design boundary, exact verification commands and results, and remaining limits.
+- Before rewriting history, verify both worktrees, the recorded submodule pin, and the upstream boundary. Commit and verify submodule changes first, then update the parent pin in a separate commit. Never rewrite upstream history or push without authorization.
