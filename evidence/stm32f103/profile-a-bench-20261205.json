@@ -1,0 +1,489 @@
+{
+  "schemaVersion": 1,
+  "source": "physical",
+  "profile": "blackpill-bluepill-profile-a",
+  "cortexEmuPin": "f7fc91cb4f0b488256982b34b24c8a6e1d3522a6",
+  "wasmSha256": "863ec19475af0a5cb85f6ad5a84bbe713c832c0c4a4e23ce0eb79279b5e60e00",
+  "characterize": [
+    {
+      "stage": "baseline",
+      "seed": 1831565813,
+      "frames": 566,
+      "observerSha256": "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375",
+      "probe": {
+        "serial": "06CA3118C2203560",
+        "product": "cortex-probe",
+        "firmware": "0.1.0",
+        "board": "rp2350a-blackpill",
+        "protocol": 1,
+        "buildId": "27daef79898597979a16d3a5",
+        "profile": "blackpill-bluepill-profile-a"
+      },
+      "throughput": {
+        "setupMs": 780.89424,
+        "testMs": 24195.170262,
+        "cleanupMs": 8.299455000000307,
+        "distinctFrames": 566,
+        "distinctFramesPerSecond": 23.393098451922768,
+        "swdTransfers": 73708,
+        "swdTransfersPerFrame": 130.226148409894
+      },
+      "outcomes": {
+        "cpu": {
+          "match": 8,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "system": {
+          "match": 32,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "dma": {
+          "match": 84,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "timers": {
+          "match": 48,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "uart": {
+          "match": 64,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "STM32-to-RP2350": {
+          "match": 41,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "RP2350-to-STM32": {
+          "match": 41,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "exti": {
+          "match": 48,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "spi": {
+          "match": 48,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "adc": {
+          "match": 144,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 8
+        }
+      },
+      "physicalReportSha256": "2e92354ab92b30095d206d7ccc1c65583eedcfb93fb96a9ea058d82571094a8e",
+      "replayReportSha256": "c2c70d7a47c50c9435415356ae3103b84c37d6e05811a3c7f52cb142dac0a79f",
+      "recoveryCount": 0,
+      "readRetries": 0,
+      "finalIdleReset": true
+    },
+    {
+      "stage": "final",
+      "seed": 1831565813,
+      "frames": 566,
+      "observerSha256": "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375",
+      "probe": {
+        "serial": "06CA3118C2203560",
+        "product": "cortex-probe",
+        "firmware": "0.1.0",
+        "board": "rp2350a-blackpill",
+        "protocol": 1,
+        "buildId": "27daef79898597979a16d3a5",
+        "profile": "blackpill-bluepill-profile-a"
+      },
+      "throughput": {
+        "setupMs": 742.6196930000001,
+        "testMs": 24236.844827,
+        "cleanupMs": 9.697073999999702,
+        "distinctFrames": 566,
+        "distinctFramesPerSecond": 23.352874684805194,
+        "swdTransfers": 73772,
+        "swdTransfersPerFrame": 130.339222614841
+      },
+      "outcomes": {
+        "cpu": {
+          "match": 8,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "system": {
+          "match": 32,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "dma": {
+          "match": 84,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "timers": {
+          "match": 48,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "uart": {
+          "match": 64,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "STM32-to-RP2350": {
+          "match": 41,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "RP2350-to-STM32": {
+          "match": 41,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "exti": {
+          "match": 48,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "spi": {
+          "match": 48,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 0
+        },
+        "adc": {
+          "match": 144,
+          "mismatch": 0,
+          "unsupported": 0,
+          "inconclusive": 8
+        }
+      },
+      "physicalReportSha256": "6e824e1fc34a97483fac47f492912f366bf3d6d543358137913f703e52808966",
+      "replayReportSha256": "415bcdec3a76cb4744ca5b87c201f7a8c436fce0bed72a4a63a14b1522246ab7",
+      "recoveryCount": 0,
+      "readRetries": 0,
+      "finalIdleReset": true
+    }
+  ],
+  "sram": [
+    {
+      "file": "sram-dma-fixed-20261205.json",
+      "sha256": "0b43ec085b9a4950a3a5c174fa94e8f3be855ad20ee62e9a117429041645069b",
+      "replay": {
+        "schemaVersion": 1,
+        "mode": "dma",
+        "seed": 1831565813,
+        "agentSha256": "1144dd748c2ab50bdbe0cda1785332bc5e056d1f6d83398ee9df42e43f276023",
+        "wasmSha256": "863ec19475af0a5cb85f6ad5a84bbe713c832c0c4a4e23ce0eb79279b5e60e00",
+        "cycles": 800001,
+        "completed": true,
+        "rowsCompared": 8,
+        "observedClock": {
+          "rccCr": 13955,
+          "rccCfgr": 0
+        },
+        "modelResetClock": {
+          "rccCr": 0,
+          "rccCfgr": 0
+        },
+        "modelState": 2,
+        "modelStatus": 0,
+        "firstFunctionalDifference": null,
+        "functionalDifferences": 0,
+        "firstCaseDifference": null,
+        "firstTimingDifference": {
+          "index": 0,
+          "field": "measurementOverheadCycles",
+          "observedWindow": [
+            6,
+            6
+          ],
+          "actual": 3
+        },
+        "timingDifferences": 24,
+        "timingPolicy": "Observed singleton intervals are diagnostic only; not calibrated tolerance limits"
+      }
+    },
+    {
+      "file": "sram-dma-held-out-20261205.json",
+      "sha256": "3d0f88bb902142a0329450507ef1dc2c48f29c8d67caa3e3deea2776ad1e4808",
+      "replay": {
+        "schemaVersion": 1,
+        "mode": "dma",
+        "seed": 1584341630,
+        "agentSha256": "1144dd748c2ab50bdbe0cda1785332bc5e056d1f6d83398ee9df42e43f276023",
+        "wasmSha256": "863ec19475af0a5cb85f6ad5a84bbe713c832c0c4a4e23ce0eb79279b5e60e00",
+        "cycles": 800001,
+        "completed": true,
+        "rowsCompared": 8,
+        "observedClock": {
+          "rccCr": 13955,
+          "rccCfgr": 0
+        },
+        "modelResetClock": {
+          "rccCr": 0,
+          "rccCfgr": 0
+        },
+        "modelState": 2,
+        "modelStatus": 0,
+        "firstFunctionalDifference": null,
+        "functionalDifferences": 0,
+        "firstCaseDifference": null,
+        "firstTimingDifference": {
+          "index": 0,
+          "field": "measurementOverheadCycles",
+          "observedWindow": [
+            6,
+            6
+          ],
+          "actual": 3
+        },
+        "timingDifferences": 24,
+        "timingPolicy": "Observed singleton intervals are diagnostic only; not calibrated tolerance limits"
+      }
+    },
+    {
+      "file": "sram-tim2-legal-20261205.json",
+      "sha256": "61f2f6249dfdebb95360c9888b9676abb16c4a85d97e53220696a47a8df6f9cf",
+      "replay": {
+        "schemaVersion": 1,
+        "mode": "tim2",
+        "seed": 0,
+        "agentSha256": "1144dd748c2ab50bdbe0cda1785332bc5e056d1f6d83398ee9df42e43f276023",
+        "wasmSha256": "863ec19475af0a5cb85f6ad5a84bbe713c832c0c4a4e23ce0eb79279b5e60e00",
+        "cycles": 800001,
+        "completed": true,
+        "rowsCompared": 8,
+        "observedClock": {
+          "rccCr": 13955,
+          "rccCfgr": 0
+        },
+        "modelResetClock": {
+          "rccCr": 0,
+          "rccCfgr": 0
+        },
+        "modelState": 2,
+        "modelStatus": 0,
+        "firstFunctionalDifference": null,
+        "functionalDifferences": 0,
+        "firstCaseDifference": null,
+        "firstTimingDifference": {
+          "index": 0,
+          "field": "measurementOverheadCycles",
+          "observedWindow": [
+            6,
+            6
+          ],
+          "actual": 3
+        },
+        "timingDifferences": 32,
+        "timingPolicy": "Observed singleton intervals are diagnostic only; not calibrated tolerance limits"
+      }
+    }
+  ],
+  "flash": [
+    {
+      "rawReportSha256": "e354b756b99a53f85bfee1dffcd5100d747d2a0029ab861252303cc368fbf5a4",
+      "schemaVersion": 1,
+      "source": "physical",
+      "recordedAt": "2026-12-05T11:34:05.375Z",
+      "probeSerial": "06CA3118C2203560",
+      "targetUid": "0037001f3034310842313039",
+      "mode": "fixed-delay",
+      "imageSha256": "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375",
+      "occupiedPagesSha256": "9f6ff43c7fbf7a28c3d02d3fe260117c27452277d76b763ffeba1ae9c02d1eb8",
+      "bytes": 6956,
+      "pageBytes": 7168,
+      "workload": "forced rewrite of identical observer; all occupied pages",
+      "totalMs": 24202.839286,
+      "preflightMs": 540.7122219999999,
+      "programMs": 23128.662581999997,
+      "verificationMs": 533.2095760000011,
+      "verifiedKiBPerSecond": 0.2806682583695606,
+      "swd": {
+        "ok": 43101,
+        "wait": 0,
+        "fault": 0,
+        "badAck": 0,
+        "parity": 0,
+        "io": 0,
+        "invalid": 0,
+        "denied": 0
+      },
+      "lockedAfter": true,
+      "phaseSummary": [],
+      "result": {
+        "ok": true,
+        "chip": "STM32F103",
+        "target": {
+          "cpuid": 1092600369,
+          "idcode": 537093136,
+          "capacity": 131072,
+          "pageSize": 1024,
+          "sramBytes": 20480,
+          "uid": "0037001f3034310842313039",
+          "probeSerial": "cortex-probe"
+        },
+        "readback": {
+          "verified": true,
+          "bytes": 6956
+        },
+        "eraseLength": 7168,
+        "reboot": {
+          "requested": true,
+          "confirmed": false
+        }
+      }
+    },
+    {
+      "rawReportSha256": "3b5763e99d9dce8a51461305de04d80e28bf7749df1eb2446a6b16377b601918",
+      "schemaVersion": 1,
+      "source": "physical",
+      "recordedAt": "2026-12-05T11:34:25.508Z",
+      "probeSerial": "06CA3118C2203560",
+      "targetUid": "0037001f3034310842313039",
+      "mode": "poll",
+      "imageSha256": "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375",
+      "occupiedPagesSha256": "9f6ff43c7fbf7a28c3d02d3fe260117c27452277d76b763ffeba1ae9c02d1eb8",
+      "bytes": 6956,
+      "pageBytes": 7168,
+      "workload": "forced rewrite of identical observer; all occupied pages",
+      "totalMs": 19884.662289,
+      "preflightMs": 540.888229,
+      "programMs": 18809.175057,
+      "verificationMs": 534.2764969999989,
+      "verifiedKiBPerSecond": 0.34161851236255614,
+      "swd": {
+        "ok": 53790,
+        "wait": 0,
+        "fault": 0,
+        "badAck": 0,
+        "parity": 0,
+        "io": 0,
+        "invalid": 0,
+        "denied": 0
+      },
+      "lockedAfter": true,
+      "phaseSummary": [
+        {
+          "phase": "erase",
+          "events": 7,
+          "polls": 85,
+          "durationMs": 163.8809829999999
+        },
+        {
+          "phase": "program",
+          "events": 3478,
+          "polls": 3478,
+          "durationMs": 6596.528091000029
+        }
+      ],
+      "result": {
+        "ok": true,
+        "chip": "STM32F103",
+        "target": {
+          "cpuid": 1092600369,
+          "idcode": 537093136,
+          "capacity": 131072,
+          "pageSize": 1024,
+          "sramBytes": 20480,
+          "uid": "0037001f3034310842313039",
+          "probeSerial": "cortex-probe"
+        },
+        "readback": {
+          "verified": true,
+          "bytes": 6956
+        },
+        "eraseLength": 7168,
+        "reboot": {
+          "requested": true,
+          "confirmed": false
+        }
+      }
+    },
+    {
+      "rawReportSha256": "e2c1e85e0a868690a79c77565ac52cbd94010b9dff33822cc56b49653b624774",
+      "schemaVersion": 1,
+      "source": "physical",
+      "recordedAt": "2026-12-05T11:33:34.986Z",
+      "probeSerial": "06CA3118C2203560",
+      "targetUid": "0037001f3034310842313039",
+      "mode": "identical-skip",
+      "imageSha256": "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375",
+      "occupiedPagesSha256": "9f6ff43c7fbf7a28c3d02d3fe260117c27452277d76b763ffeba1ae9c02d1eb8",
+      "bytes": 6956,
+      "pageBytes": 7168,
+      "workload": "verify installed identical observer; zero flash writes",
+      "totalMs": 1073.438652,
+      "preflightMs": 538.814111,
+      "programMs": 0.0006509999999479987,
+      "verificationMs": 534.346609,
+      "verifiedKiBPerSecond": 6.328231927687284,
+      "swd": {
+        "ok": 4119,
+        "wait": 0,
+        "fault": 0,
+        "badAck": 0,
+        "parity": 0,
+        "io": 0,
+        "invalid": 0,
+        "denied": 0
+      },
+      "lockedAfter": true,
+      "phaseSummary": []
+    }
+  ],
+  "finalDeviceState": {
+    "info": {
+      "product": "cortex-probe",
+      "firmware": "0.1.0",
+      "board": "rp2350a-blackpill",
+      "protocol": 1,
+      "buildId": "27daef79898597979a16d3a5",
+      "profile": "blackpill-bluepill-profile-a"
+    },
+    "probeOutputs": [],
+    "target": {
+      "rccCr": 13955,
+      "rccCfgr": 0,
+      "dhcsr": 50397185,
+      "vtor": 0,
+      "flashCr": 128,
+      "gpioA": 1145324612,
+      "gpioB": 1145586756
+    },
+    "stats": {
+      "ok": 32,
+      "wait": 0,
+      "fault": 0,
+      "badAck": 0,
+      "parity": 0,
+      "io": 0,
+      "invalid": 0,
+      "denied": 0
+    }
+  }
+}

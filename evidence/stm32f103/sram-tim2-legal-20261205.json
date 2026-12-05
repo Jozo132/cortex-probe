@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "source": "physical",
+  "recordedAt": "2026-12-05T11:32:56.393Z",
+  "serial": "06CA3118C2203560",
+  "seed": 0,
+  "prng": "xorshift32-v1",
+  "mode": "tim2",
+  "quietMs": 100,
+  "addresses": {
+    "loadAddress": 536871936,
+    "vectorAddress": 536871936,
+    "entryAddress": 536874257,
+    "returnTrapAddress": 536874277,
+    "bssStart": 536874280,
+    "bssLength": 2072,
+    "stackBottom": 536887296,
+    "stackPointer": 536891392,
+    "resultAddress": 536886784,
+    "resultLength": 512,
+    "completionAddress": 536886784,
+    "completionValue": 1397899597
+  },
+  "agentSha256": "1144dd748c2ab50bdbe0cda1785332bc5e056d1f6d83398ee9df42e43f276023",
+  "observerSha256": "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375",
+  "target": {
+    "deviceId": 537093136,
+    "uid": "1f0037000831343039303142",
+    "systemClockHz": 8000000
+  },
+  "swd": {
+    "halfPeriodUs": 2
+  },
+  "upload": {
+    "bytes": 2344,
+    "writeMs": 879.3464800000002,
+    "readMs": 176.15495800000008
+  },
+  "cleanup": "full-sram-and-core-restored-flash-observer-acknowledged",
+  "state": 2,
+  "status": 0,
+  "results": [
+    {
+      "index": 0,
+      "parameters": {
+        "itemCount": 8,
+        "repetitions": 1
+      },
+      "effectiveSeed": 0,
+      "itemCount": 8,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 240,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 6,
+      "secondaryCycles": 5,
+      "expectedChecksum": 0,
+      "forwardChecksum": 0,
+      "reverseChecksum": 0,
+      "timerTicks": 48
+    },
+    {
+      "index": 1,
+      "parameters": {
+        "itemCount": 9,
+        "repetitions": 2
+      },
+      "effectiveSeed": 0,
+      "itemCount": 9,
+      "repetitions": 2,
+      "status": 0,
+      "flags": 240,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 12,
+      "secondaryCycles": 10,
+      "expectedChecksum": 0,
+      "forwardChecksum": 0,
+      "reverseChecksum": 0,
+      "timerTicks": 96
+    },
+    {
+      "index": 2,
+      "parameters": {
+        "itemCount": 64,
+        "repetitions": 2
+      },
+      "effectiveSeed": 0,
+      "itemCount": 64,
+      "repetitions": 2,
+      "status": 0,
+      "flags": 240,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 12,
+      "secondaryCycles": 10,
+      "expectedChecksum": 0,
+      "forwardChecksum": 0,
+      "reverseChecksum": 0,
+      "timerTicks": 192
+    },
+    {
+      "index": 3,
+      "parameters": {
+        "itemCount": 255,
+        "repetitions": 2
+      },
+      "effectiveSeed": 0,
+      "itemCount": 255,
+      "repetitions": 2,
+      "status": 0,
+      "flags": 240,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 12,
+      "secondaryCycles": 10,
+      "expectedChecksum": 0,
+      "forwardChecksum": 0,
+      "reverseChecksum": 0,
+      "timerTicks": 576
+    },
+    {
+      "index": 4,
+      "parameters": {
+        "itemCount": 1024,
+        "repetitions": 1
+      },
+      "effectiveSeed": 0,
+      "itemCount": 1024,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 240,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 6,
+      "secondaryCycles": 5,
+      "expectedChecksum": 0,
+      "forwardChecksum": 0,
+      "reverseChecksum": 0,
+      "timerTicks": 1056
+    },
+    {
+      "index": 5,
+      "parameters": {
+        "itemCount": 2048,
+        "repetitions": 1
+      },
+      "effectiveSeed": 0,
+      "itemCount": 2048,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 240,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 6,
+      "secondaryCycles": 5,
+      "expectedChecksum": 0,
+      "forwardChecksum": 0,
+      "reverseChecksum": 0,
+      "timerTicks": 2064
+    },
+    {
+      "index": 6,
+      "parameters": {
+        "itemCount": 4096,
+        "repetitions": 1
+      },
+      "effectiveSeed": 0,
+      "itemCount": 4096,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 240,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 6,
+      "secondaryCycles": 5,
+      "expectedChecksum": 0,
+      "forwardChecksum": 0,
+      "reverseChecksum": 0,
+      "timerTicks": 4128
+    },
+    {
+      "index": 7,
+      "parameters": {
+        "itemCount": 8192,
+        "repetitions": 1
+      },
+      "effectiveSeed": 0,
+      "itemCount": 8192,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 240,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 6,
+      "secondaryCycles": 5,
+      "expectedChecksum": 0,
+      "forwardChecksum": 0,
+      "reverseChecksum": 0,
+      "timerTicks": 8208
+    }
+  ],
+  "rawMailbox": "TUFSUwEAAAAAAgAAAQAAAAIAAAAAAAAAAgAAAAAAAAAAAAAACAAAAAASegAAAAAACAAAAAEAAAAJAAAAAgAAAEAAAAACAAAA/wAAAAIAAAAABAAAAQAAAAAIAAABAAAAABAAAAEAAAAAIAAAAQAAAAAAAAAIAAAAAQAAAAAAAADwAAAABgAAAAYAAAAFAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAJAAAAAgAAAAAAAADwAAAABgAAAAwAAAAKAAAAAAAAAAAAAAAAAAAAYAAAAAAAAABAAAAAAgAAAAAAAADwAAAABgAAAAwAAAAKAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAD/AAAAAgAAAAAAAADwAAAABgAAAAwAAAAKAAAAAAAAAAAAAAAAAAAAQAIAAAAAAAAABAAAAQAAAAAAAADwAAAABgAAAAYAAAAFAAAAAAAAAAAAAAAAAAAAIAQAAAAAAAAACAAAAQAAAAAAAADwAAAABgAAAAYAAAAFAAAAAAAAAAAAAAAAAAAAEAgAAAAAAAAAEAAAAQAAAAAAAADwAAAABgAAAAYAAAAFAAAAAAAAAAAAAAAAAAAAIBAAAAAAAAAAIAAAAQAAAAAAAADwAAAABgAAAAYAAAAFAAAAAAAAAAAAAAAAAAAAECAAAAAAAAAAAAAAAAAAAAAAAAA=",
+  "clockSnapshot": {
+    "rccCr": 13955,
+    "rccCfgr": 0
+  },
+  "clockSnapshotSource": "independent SWD bench preflight before SRAM execution",
+  "rawCaptureSha256": "cc925b7211e071a37b54158834457a12df37be699d9d869446dd5006a5d3a7f8"
+}
