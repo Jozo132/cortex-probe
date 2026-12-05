@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "kind": "jtag-runtime-profile",
+  "adapter": {
+    "serial": "06CA3118C2203560",
+    "master": {
+      "product": "cortex-probe",
+      "firmware": "0.1.0",
+      "board": "rp2350a-blackpill",
+      "protocol": 1,
+      "buildId": "d8ddef73b9155bd2df1384cf",
+      "profile": "blackpill-bluepill-profile-a"
+    }
+  },
+  "target": {
+    "identification": "reset DR, TDO first",
+    "observerSha256": "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375",
+    "idCodesTdoFirst": [
+      "0x3ba00477",
+      "0x16410041"
+    ]
+  },
+  "halfPeriodUs": 10,
+  "selectJtag": true,
+  "mappings": [],
+  "missing": [
+    "Trusted device-specific SAMPLE opcode",
+    "Independent fixture transitions for pin inference"
+  ],
+  "errors": [],
+  "passiveBefore": [],
+  "preflight": {
+    "flashCr": 128,
+    "exactImage": true,
+    "request": 10,
+    "ack": 10
+  },
+  "reset": {
+    "bound": 256,
+    "candidates": [
+      64
+    ],
+    "measuredBits": 64,
+    "trials": [
+      {
+        "seed": 495102135,
+        "bits": 384,
+        "inputHex": "fd164ba5b7481322a43e6282ddaf068c00e6638ddbc7eaee5257904c165f54084ec21e89520b696f82acb3232a5c695b",
+        "captureHex": "7704a03b41004116fd164ba5b7481322a43e6282ddaf068c00e6638ddbc7eaee5257904c165f54084ec21e89520b696f",
+        "sha256": "b40e9f64c2f57a7460b3eb60a09d232d9ccd90721c93b5045481f765036e6661"
+      },
+      {
+        "seed": 2363445873,
+        "bits": 384,
+        "inputHex": "d573254ba83629230ffaa358f04166cb69acdc769c0a32000e0bdbcbfe26d0043b5f659bdd0e91d834fb7e8fa0e5bc7e",
+        "captureHex": "7704a03b41004116d573254ba83629230ffaa358f04166cb69acdc769c0a32000e0bdbcbfe26d0043b5f659bdd0e91d8",
+        "sha256": "d9d965441da43af1f2eb728b1c8e3d69b55c6fcd4cbe64fb8b16539ca281f9b4"
+      }
+    ]
+  },
+  "chain": {
+    "status": "enumerated",
+    "taps": [
+      {
+        "index": 0,
+        "offset": 0,
+        "resetBits": 32,
+        "idCode": "0x3ba00477",
+        "basis": "Repeatable reset capture with IEEE 1149.1 IDCODE framing"
+      },
+      {
+        "index": 1,
+        "offset": 32,
+        "resetBits": 32,
+        "idCode": "0x16410041",
+        "basis": "Repeatable reset capture with IEEE 1149.1 IDCODE framing"
+      }
+    ]
+  },
+  "candidates": [],
+  "instructionLengths": {
+    "perTapMeasured": [
+      4,
+      5
+    ],
+    "documentedCandidates": [],
+    "measuredTotalBits": 9,
+    "captureIrCandidates": {
+      "candidates": [
+        [
+          4,
+          5
+        ]
+      ],
+      "truncated": false
+    },
+    "documentedSelected": {
+      "source": "ST RM0008 Rev 21 (February 2021), sections 31.5-31.7 and Figure 363: https://www.st.com/resource/en/reference_manual/cd00171190.pdf",
+      "tdoFirst": [
+        4,
+        5
+      ]
+    }
+  },
+  "layout": {
+    "source": {
+      "package": "LQFP48",
+      "reference": "ST RM0008 Rev 21 (February 2021), sections 31.5-31.7 and Figure 363: https://www.st.com/resource/en/reference_manual/cd00171190.pdf",
+      "tdoFirst": [
+        {
+          "name": "cortex-m3",
+          "irBits": 4,
+          "idCode": "0x3BA00477",
+          "idMask": "0xFFFFFFFF",
+          "bypass": 15
+        },
+        {
+          "name": "boundary",
+          "irBits": 5,
+          "idCode": "0x06410041",
+          "idMask": "0x0FFFFFFF"
+        }
+      ]
+    },
+    "ir": {
+      "bound": 9,
+      "candidates": [
+        9
+      ],
+      "measuredBits": 9,
+      "trials": [
+        {
+          "seed": 495102135,
+          "bits": 137,
+          "inputHex": "fd164ba5b7481322a43e6282ddaf068cff01",
+          "captureHex": "11fa2d964a6f912644487dc404bb5f0d1801",
+          "sha256": "76eb5d3dc21a594fc1bff359bf77b491b5b5d70d22f4589777475bc594fb964b"
+        },
+        {
+          "seed": 2363445873,
+          "bits": 137,
+          "inputHex": "d573254ba83629230ffaa358f04166cbff01",
+          "captureHex": "11aae74a96506d52461ef447b1e083cc9601",
+          "sha256": "8b0e5557f15fd9e704b3817996761e0abc6582fd060ea3dd63ddd0307479257c"
+        }
+      ]
+    },
+    "bypass": {
+      "bound": 2,
+      "candidates": [
+        2
+      ],
+      "measuredBits": 2,
+      "trials": [
+        {
+          "seed": 495102135,
+          "bits": 130,
+          "inputHex": "fd164ba5b7481322a43e6282ddaf068c00",
+          "captureHex": "f45b2c95de224d8890fa880976bf1a3002",
+          "sha256": "34b6d33fe4dd2c5034682d4a7f0affbfc38a5895e170beb8576420c01879e4b3"
+        },
+        {
+          "seed": 2363445873,
+          "bits": 130,
+          "inputHex": "d573254ba83629230ffaa358f04166cb01",
+          "captureHex": "54cf952ca1daa48c3ce88f62c107992d03",
+          "sha256": "fb4969fca1d69d16d7113a4237fd00c0b4c130581c20dcf494e6343151261f73"
+        }
+      ]
+    },
+    "irSplits": {
+      "candidates": [
+        [
+          4,
+          5
+        ]
+      ],
+      "truncated": false
+    }
+  },
+  "restored": {
+    "flashCr": 128,
+    "exactImage": true,
+    "request": 11,
+    "ack": 11
+  },
+  "finalMaster": {
+    "product": "cortex-probe",
+    "firmware": "0.1.0",
+    "board": "rp2350a-blackpill",
+    "protocol": 1,
+    "buildId": "d8ddef73b9155bd2df1384cf",
+    "profile": "blackpill-bluepill-profile-a"
+  },
+  "passiveAfter": []
+}
