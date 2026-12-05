@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { runSramAgent, STM32F103C8_LAYOUT as layout } from "../src/stm32-sram-runner.js";
+import { runSramAgent, runSramAgentResident, STM32F103C8_LAYOUT as layout } from "../src/stm32-sram-runner.js";
+
+const residentMagic = 0x52534d31;
 
 const serial = "0123456789abcdef";
 const uid = "00112233445566778899aabb";
@@ -15,7 +17,27 @@ const addresses = Object.freeze({ loadAddress: 0x20000400, entryAddress: 0x20000
 
 function digest(data) { return createHash("sha256").update(data).digest("hex"); }
 
-function createFixture({ hang = false, failRestore = false, mutateFlash = false, returnOnRun = false } = {}) {
+function checksumWord(checksum, value) {
+    for (let shift = 0; shift < 32; shift += 8) checksum = Math.imul(checksum ^ ((value >>> shift) & 0xff), 16777619) >>> 0;
+    return checksum;
+}
+
+function residentRequestChecksum(mailbox) {
+    let checksum = 2166136261;
+    for (const offset of [4, 8, 12, 24, 28, 32, 36]) checksum = checksumWord(checksum, mailbox.readUInt32LE(offset));
+    for (let offset = 48; offset < 112; offset += 4) checksum = checksumWord(checksum, mailbox.readUInt32LE(offset));
+    return checksum;
+}
+
+function residentResultChecksum(mailbox) {
+    let checksum = 2166136261;
+    for (let offset = 4; offset < 48; offset += 4) checksum = checksumWord(checksum, mailbox.readUInt32LE(offset));
+    for (let offset = 48; offset < 496; offset += 4) checksum = checksumWord(checksum, mailbox.readUInt32LE(offset));
+    return checksumWord(checksum, mailbox.readUInt32LE(500));
+}
+
+function createFixture({ hang = false, failRestore = false, mutateFlash = false, returnOnRun = false,
+    residentMode = false, residentHang = false, corruptResidentResult = false } = {}) {
     const observerImage = Buffer.from([0x46, 0x31, 0x30, 0x33, 0x4f, 0x42, 0x53, 0x31]);
     const image = Buffer.alloc(512, 0x00);
     image.writeUInt32LE(addresses.stackPointer, 0);
@@ -42,7 +64,35 @@ function createFixture({ hang = false, failRestore = false, mutateFlash = false,
         [layout.vtor, 0x08000000], [layout.dhcsr, 0x00010000]
     ]);
     const debug = { dcrdr: 0, dcrsr: 0, halted: false, started: false, resetCount: 0, openOptions: null,
-        closeCount: 0, bssZeroAtStart: false };
+        closeCount: 0, bssZeroAtStart: false, lastResidentSequence: 0, residentSequences: [], residentModes: [],
+        residentIdleWrites: 0, residentRestoreCount: 0, agentUploadWords: 0, executionActive: false };
+    function completeResidentRequest() {
+        if (residentHang) return;
+        const mailboxOffset = addresses.resultAddress - layout.sramBase;
+        const mailbox = sram.subarray(mailboxOffset, mailboxOffset + 512);
+        const sequence = mailbox.readUInt32LE(12);
+        assert.equal(mailbox.readUInt32LE(496), residentMagic);
+        assert.equal(mailbox.readUInt32LE(500), residentRequestChecksum(mailbox));
+        assert.equal(sequence, mailbox.readUInt32LE(508) + 1);
+        debug.executionActive = true;
+        debug.residentSequences.push(sequence);
+        debug.residentModes.push(mailbox.readUInt32LE(24));
+        mailbox.writeUInt32LE(2, 16);
+        mailbox.writeUInt32LE(0, 20);
+        mailbox.writeUInt32LE(8000000, 40);
+        for (let index = 0; index < mailbox.readUInt32LE(36); index++) {
+            const resultOffset = 112 + index * 48;
+            mailbox.writeUInt32LE(mailbox.readUInt32LE(28), resultOffset);
+            mailbox.writeUInt32LE(mailbox.readUInt32LE(48 + index * 8), resultOffset + 4);
+            mailbox.writeUInt32LE(mailbox.readUInt32LE(52 + index * 8), resultOffset + 8);
+            mailbox.writeUInt32LE(0, resultOffset + 12);
+        }
+        mailbox.writeUInt32LE(sequence, 508);
+        mailbox.writeUInt32LE((residentResultChecksum(mailbox) ^ (corruptResidentResult ? 1 : 0)) >>> 0, 504);
+        mailbox.writeUInt32LE(addresses.completionValue, 0);
+        debug.lastResidentSequence = sequence;
+        debug.executionActive = false;
+    }
     const memory = {
         probe: {
             system: {
@@ -93,7 +143,9 @@ function createFixture({ hang = false, failRestore = false, mutateFlash = false,
                         debug.returnTrapAtStart = registers[14];
                         if (failRestore) sram.writeUInt32LE(0xaaaaaaaa, 0);
                         if (mutateFlash) flash[0] ^= 0xff;
-                        if (!hang && !returnOnRun) {
+                        if (residentMode && sram.readUInt32LE(addresses.resultAddress - layout.sramBase + 496) === residentMagic) {
+                            completeResidentRequest();
+                        } else if (!hang && !returnOnRun) {
                             sram.writeUInt32LE(addresses.completionValue, addresses.completionAddress - layout.sramBase);
                             sram.writeUInt32LE(0xdeadbeef, 0x1000);
                         }
@@ -114,6 +166,17 @@ function createFixture({ hang = false, failRestore = false, mutateFlash = false,
                 if (failRestore && debug.started && address === layout.sramBase) throw new Error("Injected SRAM restore failure");
                 sram.writeUInt32LE(value >>> 0, offset);
                 if (address === layout.observerMailbox + 8) sram.writeUInt32LE(value >>> 0, offset + 4);
+                if (residentMode && debug.started && !debug.halted && address >= addresses.resultAddress &&
+                    address < addresses.resultAddress + 512 && !debug.executionActive) debug.residentIdleWrites++;
+                if (!debug.started && address >= addresses.loadAddress && address < addresses.loadAddress + image.length) {
+                    debug.agentUploadWords++;
+                }
+                if (residentMode && debug.started && !debug.halted && address === addresses.resultAddress + 12 &&
+                    value !== debug.lastResidentSequence) completeResidentRequest();
+                if (residentMode && debug.started && address === addresses.resultAddress + 496 && value === 0) {
+                    debug.halted = true;
+                }
+                if (debug.started && address === layout.sramBase) debug.residentRestoreCount++;
                 return;
             }
             values.set(address, value >>> 0);
@@ -146,6 +209,55 @@ test("runs a pinned SRAM image, verifies its result, and restores observer SRAM/
     assert.equal(fixture.debug.resetCount, 0);
     assert.equal(fixture.debug.bssZeroAtStart, true);
     assert.equal(digest(fixture.sram.subarray(0x400, 0x5000)), digest(fixture.beforeAgentWorkspace));
+});
+
+test("runs resident A-B-A batches with one upload, verified sequence handshakes, and one restoration", async () => {
+    const fixture = createFixture({ residentMode: true });
+    const dmaCases = [[1, 1], [2, 2], [4, 1], [31, 2], [64, 1], [127, 2], [255, 1], [256, 2]];
+    const timerCases = [[8, 1], [9, 2], [64, 2], [255, 2], [1024, 1], [2048, 1], [4096, 1], [8192, 1]];
+    const result = await runSramAgentResident(optionsFor(fixture, { jobs: [
+        { mode: 1, seed: 0x6d2b79f5, cases: dmaCases.map(([itemCount, repetitions]) => ({ itemCount, repetitions })) },
+        { mode: 2, cases: timerCases.map(([itemCount, repetitions]) => ({ itemCount, repetitions })) },
+        { mode: 1, seed: 0x6d2b79f5, cases: dmaCases.map(([itemCount, repetitions]) => ({ itemCount, repetitions })) }
+    ] }));
+    assert.deepEqual(fixture.debug.residentSequences, [1, 2, 3]);
+    assert.deepEqual(fixture.debug.residentModes, [1, 2, 1]);
+    assert.ok(fixture.debug.residentIdleWrites > 0);
+    assert.equal(fixture.debug.agentUploadWords, (fixture.image.length + 3) >>> 2);
+    assert.equal(fixture.debug.residentRestoreCount, 1);
+    assert.equal(fixture.debug.closeCount, 1);
+    assert.equal(result.resident.jobCount, 3);
+    assert.equal(result.resident.jobs.reduce((count, job) => count + job.caseCount, 0), 24);
+    assert.equal(result.resident.payloadBytes, 3 * 1024);
+    assert.ok(result.resident.jobs.every(job => job.requestChecksum > 0 && job.resultChecksum > 0));
+    assert.ok(Number.isFinite(result.upload.writeBytesPerSecond));
+    assert.ok(Number.isFinite(result.resident.payloadBytesPerSecond));
+    assert.equal(result.cleanup, "full-sram-and-core-restored-flash-observer-acknowledged");
+});
+
+test("restores once after a resident result checksum mismatch", async () => {
+    const fixture = createFixture({ residentMode: true, corruptResidentResult: true });
+    await assert.rejects(runSramAgentResident(optionsFor(fixture, { jobs: [
+        { mode: 1, seed: 9, cases: [{ itemCount: 1, repetitions: 1 }] }
+    ] })), /Resident result checksum mismatch/);
+    assert.equal(fixture.debug.residentRestoreCount, 1);
+    assert.equal(fixture.debug.closeCount, 1);
+});
+
+test("bounds resident jobs and restores after a resident job deadline", async t => {
+    const tooMany = createFixture({ residentMode: true });
+    await assert.rejects(runSramAgentResident(optionsFor(tooMany, { jobs: Array.from({ length: 25 }, () => ({
+        mode: 1, seed: 9, cases: [{ itemCount: 1, repetitions: 1 }]
+    })) })), /1-24 requests/);
+    assert.equal(tooMany.debug.started, false);
+
+    await t.test("timeout", async () => {
+        const fixture = createFixture({ residentMode: true, residentHang: true });
+        await assert.rejects(runSramAgentResident(optionsFor(fixture, { jobTimeoutMs: 10, sessionTimeoutMs: 100,
+            jobs: [{ mode: 1, seed: 9, cases: [{ itemCount: 1, repetitions: 1 }] }] })), /resident job timeout/);
+        assert.equal(fixture.debug.residentRestoreCount, 1);
+        assert.equal(fixture.debug.closeCount, 1);
+    });
 });
 
 test("times out a nonreturning agent and restores the observer without retrying execution", async () => {

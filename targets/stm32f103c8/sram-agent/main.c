@@ -50,7 +50,9 @@ enum {
     TIMER_TIMEOUT_MARGIN_CYCLES = 2048u,
     TIMER_STABILITY_CYCLES = 32u,
     PRNG_VERSION = 1u,
-    HCLK_HZ = 8000000u
+    HCLK_HZ = 8000000u,
+    RESIDENT_MAGIC = 0x52534d31u,
+    RESIDENT_MAX_JOBS = 24u
 };
 
 #define CORE_DEMCR 0xe000edfcu
@@ -111,6 +113,66 @@ static uint32_t checksum_words(const volatile uint32_t *words, uint32_t count) {
     return checksum;
 }
 
+static uint32_t checksum_word(uint32_t checksum, uint32_t value) {
+    for (uint32_t shift = 0; shift < 32u; shift += 8u) {
+        checksum ^= (value >> shift) & 0xffu;
+        checksum *= 16777619u;
+    }
+    return checksum;
+}
+
+static uint32_t request_checksum(const volatile f103_sram_agent_mailbox_t *mailbox) {
+    uint32_t checksum = 2166136261u;
+    checksum = checksum_word(checksum, mailbox->abi_version);
+    checksum = checksum_word(checksum, mailbox->mailbox_bytes);
+    checksum = checksum_word(checksum, mailbox->request_sequence);
+    checksum = checksum_word(checksum, mailbox->mode);
+    checksum = checksum_word(checksum, mailbox->seed);
+    checksum = checksum_word(checksum, mailbox->seed_mode);
+    checksum = checksum_word(checksum, mailbox->case_count);
+    for (uint32_t index = 0; index < F103_SRAM_AGENT_MAX_CASES; ++index) {
+        checksum = checksum_word(checksum, mailbox->cases[index].item_count);
+        checksum = checksum_word(checksum, mailbox->cases[index].repetitions);
+    }
+    return checksum;
+}
+
+static uint32_t result_checksum(const volatile f103_sram_agent_mailbox_t *mailbox) {
+    uint32_t checksum = 2166136261u;
+    checksum = checksum_word(checksum, mailbox->abi_version);
+    checksum = checksum_word(checksum, mailbox->mailbox_bytes);
+    checksum = checksum_word(checksum, mailbox->request_sequence);
+    checksum = checksum_word(checksum, mailbox->state);
+    checksum = checksum_word(checksum, mailbox->status);
+    checksum = checksum_word(checksum, mailbox->mode);
+    checksum = checksum_word(checksum, mailbox->seed);
+    checksum = checksum_word(checksum, mailbox->seed_mode);
+    checksum = checksum_word(checksum, mailbox->case_count);
+    checksum = checksum_word(checksum, mailbox->hclk_hz);
+    checksum = checksum_word(checksum, mailbox->prng_version);
+    for (uint32_t index = 0; index < F103_SRAM_AGENT_MAX_CASES; ++index) {
+        checksum = checksum_word(checksum, mailbox->cases[index].item_count);
+        checksum = checksum_word(checksum, mailbox->cases[index].repetitions);
+    }
+    for (uint32_t index = 0; index < F103_SRAM_AGENT_MAX_CASES; ++index) {
+        const volatile f103_sram_agent_result_t *result = &mailbox->results[index];
+        checksum = checksum_word(checksum, result->effective_seed);
+        checksum = checksum_word(checksum, result->item_count);
+        checksum = checksum_word(checksum, result->repetitions);
+        checksum = checksum_word(checksum, result->status);
+        checksum = checksum_word(checksum, result->flags);
+        checksum = checksum_word(checksum, result->measurement_overhead_cycles);
+        checksum = checksum_word(checksum, result->primary_cycles);
+        checksum = checksum_word(checksum, result->secondary_cycles);
+        checksum = checksum_word(checksum, result->checksum_expected);
+        checksum = checksum_word(checksum, result->checksum_forward);
+        checksum = checksum_word(checksum, result->checksum_reverse);
+        checksum = checksum_word(checksum, result->timer_ticks);
+    }
+    checksum = checksum_word(checksum, mailbox->reserved[1]);
+    return checksum;
+}
+
 static uint32_t known_clock_tree(void) {
     uint32_t control = REGISTER(RCC_CR);
     uint32_t config = REGISTER(RCC_CFGR);
@@ -168,8 +230,15 @@ static uint32_t validate_mailbox(const volatile f103_sram_agent_mailbox_t *mailb
         mailbox->case_count > F103_SRAM_AGENT_MAX_CASES) {
         return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
     }
-    for (uint32_t index = 0; index < 4u; ++index) {
-        if (mailbox->reserved[index] != 0u) return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
+    if (mailbox->reserved[0] == RESIDENT_MAGIC) {
+        if (mailbox->reserved[1] != request_checksum(mailbox) || mailbox->reserved[2] != 0u ||
+            mailbox->request_sequence != mailbox->reserved[3] + 1u) {
+            return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
+        }
+    } else {
+        for (uint32_t index = 0; index < 4u; ++index) {
+            if (mailbox->reserved[index] != 0u) return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
+        }
     }
     for (uint32_t index = mailbox->case_count; index < F103_SRAM_AGENT_MAX_CASES; ++index) {
         if (mailbox->cases[index].item_count != 0u || mailbox->cases[index].repetitions != 0u) {
@@ -534,6 +603,10 @@ static void publish_completion(volatile f103_sram_agent_mailbox_t *mailbox,
     mailbox->status = status;
     mailbox->state = status == F103_SRAM_AGENT_STATUS_OK ?
         F103_SRAM_AGENT_STATE_COMPLETE : F103_SRAM_AGENT_STATE_FAILED;
+    if (mailbox->reserved[0] == RESIDENT_MAGIC) {
+        mailbox->reserved[3] = mailbox->request_sequence;
+        mailbox->reserved[2] = result_checksum(mailbox);
+    }
     data_barrier();
     mailbox->completion_magic = F103_SRAM_AGENT_COMPLETION_MAGIC;
 }
@@ -602,6 +675,24 @@ _Static_assert(sizeof(uintptr_t) == 4u, "Cortex-M vectors require 32-bit pointer
 extern uint32_t _agent_stack_top;
 void Agent_Reset_Handler(void);
 
+static void run_resident_session(volatile f103_sram_agent_mailbox_t *mailbox) {
+    uint32_t completed_jobs = 0u;
+    uint32_t completed_sequence = mailbox->reserved[3];
+    while (completed_jobs < RESIDENT_MAX_JOBS) {
+        if (mailbox->reserved[0] != RESIDENT_MAGIC) break;
+        uint32_t request_sequence = mailbox->request_sequence;
+        if (mailbox->completion_magic == 0u && request_sequence != completed_sequence) {
+            (void)f103_sram_agent_execute(mailbox);
+            completed_sequence = mailbox->reserved[3];
+            ++completed_jobs;
+        } else {
+            data_barrier();
+        }
+    }
+    __asm volatile("bkpt #0" ::: "memory");
+    for (;;) __asm volatile("nop");
+}
+
 __attribute__((section(".isr_vector"), used))
 static const uintptr_t vectors[] = {
     (uintptr_t)&_agent_stack_top,
@@ -610,6 +701,9 @@ static const uintptr_t vectors[] = {
 
 void Agent_Reset_Handler(void) {
     __asm volatile("cpsid i" ::: "memory");
+    if (f103_sram_agent_mailbox.reserved[0] == RESIDENT_MAGIC) {
+        run_resident_session(&f103_sram_agent_mailbox);
+    }
     (void)f103_sram_agent_execute(&f103_sram_agent_mailbox);
     for (;;) __asm volatile("nop");
 }
