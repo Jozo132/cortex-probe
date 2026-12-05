@@ -32,3 +32,17 @@ node host/cli/jtag-profile-a.js --serial 06CA3118C2203560 --output "build/jtag-p
 ```
 
 This verifies raw JTAG IDCODE discovery, not Arm core debugging over JTAG. Full CMSIS-DAP JTAG capability remains unadvertised. No package-matched ST BSDL was supplied. The next milestone needs the original ST boundary-scan description for the fitted `STM32F103C8T6`, medium-density device in LQFP48, with the package map and IDCODE matching the measured boundary TAP. BSDL hash, SAMPLE/PRELOAD decoding, and driven D0-D15 pin-map qualification were not obtained.
+
+## Boundary sampling follow-up
+
+The requested [ST STM32F1 BSDL archive](https://www.st.com/resource/en/bsdl_model/stm32f1_bsdl.zip?download=true) did not return any bytes: HTTP/2 ended with `INTERNAL_ERROR`, and HTTP/1.1 timed out. No vendor file, member name, entity, or hash was verified. The loader and opt-in passive SAMPLE path passed 13 focused tests using authored synthetic BSDL and capture values. Those include package, ID and pin-map rejection, one-bit Cortex-M3 BYPASS alignment, a wrong-map diagnostic, and SWD postflight. No synthetic opcode or cell map was used on hardware.
+
+An ID-only rerun on unchanged build `d8ddef73b9155bd2df1384cf` returned the two 96-bit reads above, with the same 24-byte capture SHA-256. Preflight request/ack was `6/6`; postflight was `7/7`. The observer bytes matched exactly, flash was locked (`0x00000080`), Master INFO reported the same build, and GPIO remained passive before and after. No SAMPLE instruction was selected and no data line was driven. The raw report remains in ignored `build/jtag-profile-a/boundary-milestone-id-only-1796475168.json`.
+
+After obtaining and confirming the original LQFP48 member against `0x16410041`, run the passive-only command by passing its extracted path as `BSDL`:
+
+```sh
+node host/cli/jtag-profile-a.js --serial 06CA3118C2203560 --bsdl "$BSDL" --output "build/jtag-profile-a/sample-$(date +%s).json"
+```
+
+Driven sampling remains blocked independently of the archive: stimulus requires a live locked-receiver check through the Master SWD lease, which rejects JTAG mode. There is no firmware-controlled, SAMPLE-only handoff that preserves that authorization and bounds capture and release within the drive lease. Do not cache the SWD authorization across arbitrary JTAG operations. Boundary vector length, D0 low/high/low transitions, and all 16 driven pin-map results remain unmeasured.
