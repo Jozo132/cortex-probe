@@ -77,6 +77,7 @@ function createFixture({ hang = false, failRestore = false, mutateFlash = false,
             if (address === layout.dcrsr) {
                 const index = value & 0x1f;
                 debug.dcrsr = value >>> 0;
+                assert.ok(index <= 18 || index === 20, "unexpected Cortex-M3 DCRSR selector");
                 if (value & 0x10000) registers[index] = debug.dcrdr;
                 else debug.dcrdr = registers[index] ?? 0;
                 return;

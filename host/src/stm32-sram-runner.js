@@ -37,7 +37,7 @@ const DHCSR_RUN = 0xa05f0001;
 const AIRCR_SYSRESETREQ = 0x05fa0004;
 const OBSERVER_MAGIC = 0x4350504f;
 const RUNTIME_MAGIC = 0x43505254;
-const REGISTER_COUNT = 23;
+const CORE_REGISTERS = [...Array.from({ length: 19 }, (_, index) => index), 20];
 const MAX_IMAGE_BYTES = 0x3a00;
 const MAX_RESULT_BYTES = 0x1000;
 const MAX_TIMEOUT_MS = 30000;
@@ -253,7 +253,7 @@ async function restoreAndResume(state) {
     await writeBuffer(memory, STM32F103C8_LAYOUT.sramBase, sram);
     assert.ok((await memory.readMemory(STM32F103C8_LAYOUT.sramBase, sram.length)).equals(sram), "Full SRAM restore verification failed");
     await memory.write32(STM32F103C8_LAYOUT.vtor, vtor);
-    for (const index of [22, 17, 18, 19, 20, 21, ...Array.from({ length: 13 }, (_, i) => i), 13, 14, 16, 15]) {
+    for (const index of [20, 17, 18, ...Array.from({ length: 13 }, (_, i) => i), 13, 14, 16, 15]) {
         await writeRegister(memory, index, registers[index], timeoutMs, pollIntervalMs);
     }
     await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_RUN);
@@ -279,7 +279,8 @@ async function resetToObserver(options) {
  * stackPointer: number, resultAddress: number, resultLength: number,
  * completionAddress: number, completionValue: number}, memory?: import('./swd.js').SwdMemory,
  * connect?: (options: {serial: string}) => Promise<import('./index.js').CortexProbe>, halfPeriodUs?: number,
- * timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number}} options
+ * timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
+ * request?: Buffer, quietMs?: number}} options
  */
 export async function runSramAgent(options) {
     if (!options || !/^[0-9a-f]{16}$/i.test(options.serial ?? "")) throw new Error("Select one explicit 16-hex-digit probe serial");
@@ -295,8 +296,15 @@ export async function runSramAgent(options) {
     const timeoutMs = options.timeoutMs ?? 1000;
     const pollIntervalMs = options.pollIntervalMs ?? 2;
     const observerTimeoutMs = options.observerTimeoutMs ?? 1000;
+    const quietMs = options.quietMs ?? 0;
+    boundedInteger(quietMs, "Quiet interval", 0, timeoutMs - 1);
     boundedInteger(observerTimeoutMs, "Observer timeout", 10, 5000);
     const { paddedLength } = validateOptions({ ...options, expectedSha256: options.expectedAgentSha256 });
+    const { request } = options;
+    if (request && (!Buffer.isBuffer(request) || request.length !== options.addresses.resultLength ||
+        request.readUInt32LE(options.addresses.completionAddress - options.addresses.resultAddress) !== 0)) {
+        throw new Error("Agent request must fill the result window and leave its completion word clear");
+    }
     const expectedHalfPeriodUs = options.halfPeriodUs ?? 2;
     boundedInteger(expectedHalfPeriodUs, "SWD half-period", 1, 5);
 
@@ -310,6 +318,7 @@ export async function runSramAgent(options) {
     let savedRegisters = null;
     let savedVtor = 0;
     let resultBytes = null;
+    let upload;
     let transactionError = null;
     let cleanupError = null;
     let cleanup = "not-started";
@@ -337,8 +346,8 @@ export async function runSramAgent(options) {
         halted = true;
         haltRequested = false;
         savedRegisters = [];
-        for (let index = 0; index < REGISTER_COUNT; index++) {
-            savedRegisters.push(await readRegister(memory, index, 1000, pollIntervalMs));
+        for (const index of CORE_REGISTERS) {
+            savedRegisters[index] = await readRegister(memory, index, 1000, pollIntervalMs);
         }
         savedVtor = await memory.read32(STM32F103C8_LAYOUT.vtor);
         sramSnapshot = await memory.readMemory(STM32F103C8_LAYOUT.sramBase, STM32F103C8_LAYOUT.sramSize);
@@ -346,27 +355,31 @@ export async function runSramAgent(options) {
         const paddedImage = Buffer.alloc(paddedLength);
         options.image.copy(paddedImage);
         modified = true;
+        const uploadStarted = performance.now();
         await writeBuffer(memory, options.addresses.loadAddress, paddedImage);
+        const readbackStarted = performance.now();
         assert.ok((await memory.readMemory(options.addresses.loadAddress, paddedLength)).equals(paddedImage), "Agent image readback mismatch");
+        upload = { bytes: paddedLength, writeMs: readbackStarted - uploadStarted, readMs: performance.now() - readbackStarted };
         if (options.addresses.bssLength) {
             const emptyBss = Buffer.alloc(options.addresses.bssLength);
             await writeBuffer(memory, options.addresses.bssStart, emptyBss);
             assert.ok((await memory.readMemory(options.addresses.bssStart, emptyBss.length)).equals(emptyBss), "BSS clear verification failed");
         }
-        const emptyResult = Buffer.alloc(options.addresses.resultLength);
-        await writeBuffer(memory, options.addresses.resultAddress, emptyResult);
-        assert.ok((await memory.readMemory(options.addresses.resultAddress, emptyResult.length)).equals(emptyResult), "Result window clear verification failed");
+        const requestBytes = request ?? Buffer.alloc(options.addresses.resultLength);
+        await writeBuffer(memory, options.addresses.resultAddress, requestBytes);
+        assert.ok((await memory.readMemory(options.addresses.resultAddress, requestBytes.length)).equals(requestBytes), "Agent request readback mismatch");
         await memory.write32(STM32F103C8_LAYOUT.vtor, options.addresses.vectorAddress);
-        await writeRegister(memory, 22, 0, 1000, pollIntervalMs);
+        await writeRegister(memory, 20, 0, 1000, pollIntervalMs);
         await writeRegister(memory, 17, options.addresses.stackPointer, 1000, pollIntervalMs);
         await writeRegister(memory, 13, options.addresses.stackPointer, 1000, pollIntervalMs);
         await writeRegister(memory, 14, options.addresses.returnTrapAddress, 1000, pollIntervalMs);
-        await writeRegister(memory, 19, 1, 1000, pollIntervalMs);
+        await writeRegister(memory, 16, 0x01000000, 1000, pollIntervalMs);
         await writeRegister(memory, 15, options.addresses.entryAddress, 1000, pollIntervalMs);
         await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_RUN);
         halted = false;
 
         const deadline = performance.now() + timeoutMs;
+        if (quietMs) await delay(quietMs);
         let stopped = false;
         while (performance.now() < deadline) {
             if ((await memory.read32(STM32F103C8_LAYOUT.dhcsr)) & DHCSR_HALTED) {
@@ -440,6 +453,7 @@ export async function runSramAgent(options) {
         observerSha256: options.observerSha256.toLowerCase(),
         target: Object.freeze({ deviceId: expectedDeviceId, uid: options.expectedUid.toLowerCase(), systemClockHz: expectedClockHz }),
         swd: Object.freeze({ halfPeriodUs: expectedHalfPeriodUs }),
+        upload,
         result: resultBytes,
         cleanup
     });

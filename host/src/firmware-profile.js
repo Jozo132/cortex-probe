@@ -11,5 +11,13 @@ export const stm32f103c8 = {
         if (temperature !== undefined) emu.cortex_emu_set_adc_channel_value(handle, 16, temperature);
         if (reference !== undefined) emu.cortex_emu_set_adc_channel_value(handle, 17, reference);
     },
+    restoreObservedClock(emu, handle, { rccCr, rccCfgr }) {
+        const addresses = { rccCr: 0x40021000, rccCfgr: 0x40021004 };
+        const reset = Object.fromEntries(Object.entries(addresses).map(([name, address]) =>
+            [name, emu.cortex_emu_read32(handle, address) >>> 0]));
+        emu.cortex_emu_write32(handle, addresses.rccCr, rccCr);
+        emu.cortex_emu_write32(handle, addresses.rccCfgr, rccCfgr);
+        return reset;
+    },
     mailbox: 0x20000000,
 };
