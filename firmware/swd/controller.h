@@ -29,6 +29,8 @@ probe_swd_result probe_swd_controller_read_ap_register(probe_swd_controller *con
                                                        uint8_t ap, uint8_t address, uint32_t *value, unsigned attempts);
 bool probe_swd_lease_acquire(probe_swd_lease *lease, probe_swd_controller *controller,
                              probe_session *session, probe_swd_owner owner, uint64_t now);
+bool probe_jtag_lease_acquire(probe_swd_lease *lease, probe_swd_controller *controller,
+                              probe_session *session, probe_swd_owner owner, uint64_t now);
 bool probe_swd_lease_release(probe_swd_lease *lease, probe_swd_owner owner);
 void probe_swd_lease_reset(probe_swd_lease *lease);
 

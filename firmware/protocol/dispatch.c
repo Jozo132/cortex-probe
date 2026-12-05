@@ -42,7 +42,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":" SWD_CONFIGURED ","
     "\"gpioReceiveLease\":" SWD_CONFIGURED ",\"gpioDriveBatch\":" SWD_CONFIGURED ","
     "\"asyncStimulus\":" SWD_CONFIGURED ","
-    "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
+    "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"jtag\":" SWD_CONFIGURED ",\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true}";
 
@@ -289,6 +289,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 }
                 break;
             case CMD_SWD_BEGIN:
+            case CMD_JTAG_BEGIN:
                 if ((request->size != 4 && request->size != 8) ||
                     (request->size == 8 && (probe_get32(request->payload + 4) < 1 || probe_get32(request->payload + 4) > 50))) {
                     status = STATUS_INVALID;
@@ -300,6 +301,11 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     status = state->swd_command(session, request, reply->data, &reply->packet.size, now);
                     if (status) probe_release_state(state);
                 }
+                break;
+            case CMD_JTAG_SEQUENCE:
+                if (!request->size || request->size > 63) status = STATUS_INVALID;
+                else if (!PROBE_PROFILE_CONNECTED || !state->swd_command) status = STATUS_UNSUPPORTED;
+                else status = state->swd_command(session, request, reply->data, &reply->packet.size, now);
                 break;
             case CMD_SWD_SELECT:
             case CMD_SWD_TRANSFER:

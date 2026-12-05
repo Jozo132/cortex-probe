@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "id": "blackpill-bluepill-profile-a",
   "targetId": "st.stm32f103c8t6",
+  "jtag": {
+    "package": "LQFP48",
+    "tdoFirst": [
+      { "name": "cortex-m3", "irBits": 4, "idCode": "0x3BA00477", "idMask": "0xFFFFFFFF", "bypass": 15 },
+      { "name": "boundary", "irBits": 5, "idCode": "0x06410041", "idMask": "0x0FFFFFFF" }
+    ]
+  },
   "electrical": {
     "logicVolts": 3.3,
     "targetSupply": "probe-3v3",

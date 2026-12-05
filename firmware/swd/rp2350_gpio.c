@@ -1,9 +1,12 @@
 #include "rp2350_gpio.h"
 
+#include <stddef.h>
+
 #include "pico/stdlib.h"
 #include "pico/time.h"
 
 enum { SWDIO_PIN = 16, SWCLK_PIN = 17, NRST_PIN = 22 };
+enum { TMS_PIN = 16, TCK_PIN = 17, TDI_PIN = 18, TDO_PIN = 19 };
 
 uint8_t probe_swd_rp2350_pin_levels(void) {
     return (uint8_t)((gpio_get(SWCLK_PIN) ? 1u : 0u) | (gpio_get(SWDIO_PIN) ? 2u : 0u) |
@@ -69,4 +72,35 @@ void probe_swd_rp2350_gpio_prepare(probe_swd_rp2350_gpio *state) {
     gpio_put(SWCLK_PIN, false);
     gpio_set_dir(SWDIO_PIN, GPIO_OUT);
     gpio_set_dir(SWCLK_PIN, GPIO_OUT);
+}
+
+void probe_jtag_rp2350_release(void *context) {
+    (void)context;
+    for (unsigned pin = TMS_PIN; pin <= TDO_PIN; ++pin) {
+        gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
+        gpio_set_dir(pin, GPIO_IN);
+        gpio_disable_pulls(pin);
+        gpio_init(pin);
+        gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
+    }
+}
+
+void probe_jtag_rp2350_prepare(void) {
+    probe_jtag_rp2350_release(NULL);
+    for (unsigned pin = TMS_PIN; pin <= TDI_PIN; ++pin) {
+        gpio_put(pin, pin == TMS_PIN);
+        gpio_set_dir(pin, GPIO_OUT);
+        gpio_set_oeover(pin, GPIO_OVERRIDE_NORMAL);
+    }
+}
+
+bool probe_jtag_rp2350_cycle(void *context, bool tms, bool tdi, bool *tdo) {
+    gpio_put(TMS_PIN, tms);
+    gpio_put(TDI_PIN, tdi);
+    delay(context);
+    gpio_put(TCK_PIN, true);
+    if (tdo) *tdo = gpio_get(TDO_PIN);
+    delay(context);
+    gpio_put(TCK_PIN, false);
+    return true;
 }

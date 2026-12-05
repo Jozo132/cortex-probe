@@ -120,5 +120,39 @@ int main(void) {
     assert(probe_swd_dap_command(&session, dap, 1, "TEST", 0) == 2 && !dap[1]);
     assert(!session.dap_owned && !session.resources.driver[16] && !session.resources.driver[17]);
     assert(gpio_override[16] == GPIO_OVERRIDE_LOW && gpio_override[17] == GPIO_OVERRIDE_LOW);
+
+    dap[0] = 2; dap[1] = 2;
+    count = 0;
+    assert(probe_swd_dap_command(&session, dap, 2, "TEST", 0) == 2 && dap[1] == 2);
+    assert(session.dap_owned && gpio_output[16] && gpio_output[17] && gpio_output[18]);
+    assert(!gpio_output[19] && session.resources.observers[19] && !session.resources.driver[19]);
+    const unsigned prior = count;
+    assert(probe_swd_master_command(&session, &request, response, &size, 0) == STATUS_CONFLICT);
+    assert(count == prior);
+    dap[0] = 0x14; dap[1] = 1; dap[2] = 0xc1; dap[3] = 1;
+    count = 0;
+    assert(probe_swd_dap_command(&session, dap, 4, "TEST", 0) == 3 && !dap[1] && dap[2] == 1);
+    expect(0, 'v', 16, 1); expect(1, 'v', 18, 1);
+    expect(3, 'v', 17, 1); expect(4, 'r', 19, 0); expect(6, 'v', 17, 0);
+    count = 0;
+    dap[0] = 0x14; dap[1] = 1; dap[2] = 0x80;
+    assert(probe_swd_dap_command(&session, dap, 3, "TEST", 0) == 2 && dap[1] == 0xff && count == 0);
+    dap[0] = 3;
+    assert(probe_swd_dap_command(&session, dap, 1, "TEST", 0) == 2 && !dap[1]);
+    assert(!session.dap_owned && !session.resources.observers[19]);
+    for (unsigned pin = 16; pin <= 19; ++pin) assert(!gpio_output[pin] && gpio_override[pin] == GPIO_OVERRIDE_LOW);
+
+    assert(probe_authorize_swd(&session, 250, 0));
+    request.command = CMD_JTAG_BEGIN;
+    request.size = 0;
+    request.payload = NULL;
+    count = 0;
+    assert(!probe_swd_master_command(&session, &request, response, &size, 0));
+    assert(!probe_swd_master_locked_inputs(&session, 1, 0));
+    dap[0] = 2; dap[1] = 1;
+    assert(probe_swd_dap_command(&session, dap, 2, "TEST", 0) == 2 && !dap[1]);
+    probe_swd_master_reset();
+    assert(!session.resources.observers[19] && !session.resources.driver[18]);
+    for (unsigned pin = 16; pin <= 19; ++pin) assert(!gpio_output[pin] && gpio_override[pin] == GPIO_OVERRIDE_LOW);
     return 0;
 }

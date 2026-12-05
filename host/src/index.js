@@ -1,3 +1,4 @@
+export { JtagTransport } from "./jtag.js";
 // @ts-check
 
 import { CortexProbe as Probe } from "./probe.js";

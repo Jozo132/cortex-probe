@@ -21,6 +21,8 @@ typedef struct {
 	probe_swd_result (*transfer)(void *context, bool ap, bool read, uint8_t address, uint32_t *value, unsigned attempts);
 	uint8_t (*pins)(void *context);
 	probe_dap_config *config;
+	bool (*jtag_connect)(void *context);
+	bool (*jtag_sequence)(void *context, const uint8_t *input, size_t size, uint8_t *output, size_t *written);
 } probe_dap_io;
 
 size_t probe_dap_reply(uint8_t packet[PROBE_DAP_SIZE], size_t size, const char *serial, const probe_dap_io *io);

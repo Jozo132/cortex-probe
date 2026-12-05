@@ -52,8 +52,8 @@ probe_swd_result probe_swd_controller_read_ap_register(probe_swd_controller *con
     return probe_swd_read_ap_retry(controller->backend, address & 0x0cu, value, attempts);
 }
 
-bool probe_swd_lease_acquire(probe_swd_lease *lease, probe_swd_controller *controller,
-                             probe_session *session, probe_swd_owner owner, uint64_t now) {
+static bool acquire_debug(probe_swd_lease *lease, probe_swd_controller *controller,
+                          probe_session *session, probe_swd_owner owner, uint64_t now, bool jtag) {
     if (!lease || lease->controller || !controller || !controller->backend || !controller->backend->release ||
         controller->owner != PROBE_SWD_OWNER_NONE || !session || session->stopped ||
         (session->mode != PROBE_COOPERATIVE && session->mode != PROBE_ISOLATED) ||
@@ -62,8 +62,9 @@ bool probe_swd_lease_acquire(probe_swd_lease *lease, probe_swd_controller *contr
         if (session->resources.driver[slot] == SWD_RESOURCE_OWNER ||
             (session->resources.observers[slot] & (UINT32_C(1) << (SWD_RESOURCE_OWNER - 1)))) return false;
     }
-    const probe_claim claims[] = {{RES_DEBUG, 0, true}, {RES_GPIO, 16, true}, {RES_GPIO, 17, true}};
-    if (!probe_claim_resources(&session->resources, SWD_RESOURCE_OWNER, claims, sizeof(claims) / sizeof(claims[0]))) return false;
+    const probe_claim claims[] = {{RES_DEBUG, 0, true}, {RES_GPIO, 16, true}, {RES_GPIO, 17, true},
+                                 {RES_GPIO, 18, true}, {RES_GPIO, 19, false}};
+    if (!probe_claim_resources(&session->resources, SWD_RESOURCE_OWNER, claims, jtag ? 5 : 3)) return false;
     if (!probe_swd_claim(controller, owner)) {
         probe_release_resources(&session->resources, SWD_RESOURCE_OWNER);
         return false;
@@ -72,6 +73,16 @@ bool probe_swd_lease_acquire(probe_swd_lease *lease, probe_swd_controller *contr
     lease->session = session;
     lease->owner = owner;
     return true;
+}
+
+bool probe_swd_lease_acquire(probe_swd_lease *lease, probe_swd_controller *controller,
+                             probe_session *session, probe_swd_owner owner, uint64_t now) {
+    return acquire_debug(lease, controller, session, owner, now, false);
+}
+
+bool probe_jtag_lease_acquire(probe_swd_lease *lease, probe_swd_controller *controller,
+                              probe_session *session, probe_swd_owner owner, uint64_t now) {
+    return acquire_debug(lease, controller, session, owner, now, true);
 }
 
 bool probe_swd_lease_release(probe_swd_lease *lease, probe_swd_owner owner) {

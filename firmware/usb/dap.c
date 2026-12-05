@@ -93,13 +93,23 @@ size_t probe_dap_reply(uint8_t packet[PROBE_DAP_SIZE], size_t size, const char *
         return 0;
     }
     if (packet[0] == 0x02 && size >= 2) {
-        packet[1] = (packet[1] <= 1 && io && io->connect(io->context)) ? 1 : 0;
+        const uint8_t port = packet[1];
+        packet[1] = io && port == 2 && io->jtag_connect && io->jtag_connect(io->context) ? 2 :
+            io && port <= 1 && io->connect && io->connect(io->context) ? 1 : 0;
         return 2;
     }
     if (packet[0] == 0x03) {
-        if (io) io->disconnect(io->context);
+        if (io && io->disconnect) io->disconnect(io->context);
         packet[1] = 0;
         return 2;
+    }
+    if (packet[0] == 0x14 && size >= 2 && io && io->jtag_sequence) {
+        uint8_t capture[PROBE_DAP_SIZE - 2];
+        size_t written = sizeof(capture);
+        const bool ok = io->jtag_sequence(io->context, packet + 1, size - 1, capture, &written);
+        packet[1] = ok ? 0 : 0xff;
+        if (ok) memcpy(packet + 2, capture, written);
+        return ok ? 2 + written : 2;
     }
     if (io && io->config) {
         bool ok;
