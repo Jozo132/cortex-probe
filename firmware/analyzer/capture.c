@@ -54,6 +54,10 @@ static void release(probe_resources *resources) {
 
 void probe_capture_cancel(probe_resources *resources) {
     stream_stop(resources, CAP_IDLE);
+    probe_capture_cancel_finite(resources);
+}
+
+void probe_capture_cancel_finite(probe_resources *resources) {
     if (capture.state == CAP_RUNNING) release(resources);
     capture.state = CAP_IDLE;
     capture.total = 0;

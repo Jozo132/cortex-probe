@@ -489,6 +489,43 @@ test("capture stream reports empty reads, ordered block identifiers and overruns
     await probe.close();
 });
 
+test("Master macros stage chunks, bind named inputs and address a specific run", async () => {
+    const channel = link();
+    const probe = await CortexProbe.connect({ transport: channel.transport });
+    const exchange = async (command, reply = Buffer.alloc(0)) => {
+        await new Promise(resolve => setImmediate(resolve));
+        const packet = channel.requests.shift();
+        assert.equal(packet.command, command);
+        channel.send({ ...packet, flags: 1, payload: reply });
+        return packet.payload;
+    };
+    const slot = Buffer.alloc(72);
+    slot.writeUInt32LE(0x20001000);
+    slot.writeUInt16LE(1, 4);
+    slot.writeUInt16LE(4096, 6);
+    const inspect = probe.macros.inspect();
+    assert.deepEqual(await exchange(0x0640, slot), Buffer.alloc(0));
+    assert.deepEqual(await inspect, { loadAddress: 0x20001000, abi: 1, imageLimit: 4096, module: null });
+    const pkg = Buffer.alloc(1022, 0xa5);
+    const loading = probe.macros.load(pkg);
+    assert.deepEqual(await exchange(0x0641), Buffer.concat([Buffer.alloc(4), pkg.subarray(0, 1020)]));
+    assert.deepEqual(await exchange(0x0641), Buffer.of(252, 3, 0, 0, 0xa5, 0xa5));
+    assert.deepEqual(await exchange(0x0642), Buffer.of(254, 3, 0, 0));
+    await loading;
+    const starting = probe.macros.start({ bindings: { input: 2 }, hz: 10000, samples: 4, parameter: 9 });
+    const binding = await exchange(0x0643, Buffer.of(7, 0, 0, 0));
+    assert.deepEqual(binding.subarray(0, 11), Buffer.of(16, 39, 0, 0, 4, 0, 9, 0, 0, 0, 2));
+    assert.equal(binding.toString("ascii", 11, 16), "input");
+    assert.equal(await starting, 7);
+    const sending = probe.macros.send(7, 12);
+    assert.deepEqual(await exchange(0x0645), Buffer.of(7, 0, 0, 0, 12, 0, 0, 0));
+    await sending;
+    const polling = probe.macros.poll(7);
+    assert.deepEqual(await exchange(0x0644, Buffer.of(2, 4, 0, 0, 0, 4, 0, 0, 0)), Buffer.of(7, 0, 0, 0));
+    assert.deepEqual(await polling, { state: "done", result: 4, samplesProcessed: 4 });
+    await probe.close();
+});
+
 test("passive I/O sessions preserve raw samples and group edges on the PIO sample clock", async () => {
     const probe = new CortexProbe({ onData() {}, onDisconnect() {} });
     const calls = [];

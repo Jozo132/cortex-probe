@@ -32,6 +32,12 @@ target_compile_definitions(probe_capture_sim_tests PRIVATE PROBE_CAPTURE_WORDS=4
 	PROBE_PROFILE_NAME="blackpill-bluepill-profile-a")
 target_compile_options(probe_capture_sim_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_capture_sim COMMAND probe_capture_sim_tests)
+add_executable(probe_macro_tests test_macro.c ../firmware/macro/module.c ../firmware/macro/runtime.c ../firmware/protocol/wire.c)
+set_target_properties(probe_macro_tests PROPERTIES C_STANDARD 11)
+target_include_directories(probe_macro_tests PRIVATE ../firmware)
+target_compile_definitions(probe_macro_tests PRIVATE PROBE_MACRO_NATIVE_TEST=1)
+target_compile_options(probe_macro_tests PRIVATE ${PROBE_TEST_OPTIONS})
+add_test(NAME probe_macro COMMAND probe_macro_tests)
 add_executable(probe_board_tests test_onboard.c ../firmware/board/onboard.c ../firmware/board/gpio_lease.c
 			   ../firmware/resource/manager.c ../firmware/safety/session.c)
 target_include_directories(probe_board_tests PRIVATE mocks ../firmware)

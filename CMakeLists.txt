@@ -49,7 +49,7 @@ add_executable(cortex_probe firmware/main.c firmware/board/onboard.c firmware/bo
                firmware/usb/descriptors.c firmware/usb/dap.c firmware/protocol/wire.c
                firmware/protocol/dispatch.c firmware/resource/manager.c firmware/safety/session.c
                firmware/scheduler/timing.c firmware/diagnostics/internal.c firmware/analyzer/capture.c
-               firmware/resource/pio_dma.c)
+               firmware/resource/pio_dma.c firmware/macro/module.c firmware/macro/runtime.c)
 if(PROBE_PROFILE_CONNECTED)
     target_sources(cortex_probe PRIVATE firmware/swd/master.c firmware/swd/rp2350_gpio.c
                    firmware/swd/bitbang.c firmware/swd/transfer.c firmware/swd/controller.c firmware/jtag/sequence.c

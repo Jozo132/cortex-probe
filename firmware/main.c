@@ -37,12 +37,15 @@ static const probe_gpio_io gpio_receiver = {
 
 #endif
 
+#include "macro/runtime.h"
+
 enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3, EVENT_STIMULUS = 4 };
 static void quiesce(probe_resources *resources);
 static size_t cpu_activity(uint8_t *data);
 static probe_state state = {.gpio_status = board_gpio_status,
     .internal_test = probe_internal_test, .platform_report = probe_platform_report,
-    .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce
+    .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce,
+    .macro_command = probe_macro_command, .macro_active = probe_macro_active
 #if PROBE_PROFILE_CONNECTED
     , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver, .gpio_drive_batch = probe_stimulus_batch
     , .stimulus_command = probe_stimulus_command, .stimulus_active = probe_stimulus_active, .stimulus_cancel = probe_stimulus_cancel
@@ -79,6 +82,7 @@ static void discard_tunnel(void) {
 }
 
 static void quiesce(probe_resources *resources) {
+    probe_macro_cancel(resources);
 #if PROBE_PROFILE_CONNECTED
     probe_swd_master_reset();
 #endif
@@ -94,6 +98,7 @@ static void signal_event(unsigned event, uint64_t now) {
 
 static void master_closed(bool usb_unmounted) {
     if (usb_unmounted || !state.session.dap_owned) probe_release_state(&state);
+    else probe_macro_cancel(&state.session.resources);
     tud_cdc_n_read_flush(MASTER);
     tud_cdc_n_write_clear(MASTER);
     rx.used = 0;
@@ -362,6 +367,7 @@ int main(void) {
     #endif
         probe_timing_service(&state.timing, time_us_64());
         probe_capture_service(&state.session.resources);
+        probe_macro_service(&state.session.resources, time_us_64());
     #if PROBE_PROFILE_CONNECTED
         probe_cnc_service(time_us_64());
         probe_stimulus_service(time_us_64());

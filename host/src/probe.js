@@ -25,6 +25,20 @@ function stimulusStatus(data) {
     return { running: Boolean(data.readUInt16LE(0)), result: data.readUInt16LE(2) };
 }
 
+/** @param {number} id @param {number} [length] */
+function macroRunId(id, length = 4) {
+    if (!Number.isInteger(id) || id < 1 || id > 0xffffffff) throw new RangeError("Invalid macro run ID");
+    const data = Buffer.alloc(length);
+    data.writeUInt32LE(id);
+    return data;
+}
+
+/** @param {number} value */
+function macroWord(value) {
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new RangeError("Invalid macro word");
+    return value;
+}
+
 export class ProbeError extends Error {
     /** @param {number} status @param {number} command */
     constructor(status, command) {
@@ -365,6 +379,88 @@ export class CortexProbe extends EventEmitter {
             return Array.from({ length: count }, (_, index) => result.readUInt16LE(index * 2));
         },
         cancel: async () => { await this.request(0x0603); }
+    };
+
+    #loadingMacro = false;
+
+    /** @param {Uint8Array} modulePackage */
+    async #installMacro(modulePackage) {
+        if (this.#loadingMacro) throw new Error("A macro upload is already in progress");
+        if (!(modulePackage instanceof Uint8Array) || modulePackage.length < 66 || modulePackage.length > 4160) {
+            throw new RangeError("Invalid macro package size");
+        }
+        const image = Buffer.from(modulePackage);
+        this.#loadingMacro = true;
+        try {
+            for (let offset = 0; offset < image.length; offset += 1020) {
+                const chunk = image.subarray(offset, offset + 1020);
+                const data = Buffer.alloc(4 + chunk.length);
+                data.writeUInt32LE(offset);
+                chunk.copy(data, 4);
+                await this.request(0x0641, data);
+            }
+            const size = Buffer.alloc(4);
+            size.writeUInt32LE(image.length);
+            await this.request(0x0642, size);
+        } finally {
+            this.#loadingMacro = false;
+        }
+    }
+
+    macros = {
+        inspect: async () => {
+            const data = await this.request(0x0640);
+            if (data.length !== 72 || data.readUInt16LE(4) !== 1 || data[8] && data.toString("ascii", 8, 12) !== "MAC1") {
+                throw new Error("Invalid macro slot reply");
+            }
+            const name = (/** @type {number} */ offset) => data.toString("ascii", offset, offset + 16).split("\0", 1)[0];
+            return {
+                loadAddress: data.readUInt32LE(0), abi: data.readUInt16LE(4), imageLimit: data.readUInt16LE(6),
+                module: data[8] ? {
+                    name: name(24), version: data.readUInt32LE(20), endpoint: name(40), access: "observe",
+                    capability: "passive-digital", imageBytes: data.readUInt32LE(56), maxSamples: data.readUInt32LE(64),
+                    crc32: data.readUInt32LE(68)
+                } : null
+            };
+        },
+        list: async () => {
+            const { module } = await this.macros.inspect();
+            return module ? [module] : [];
+        },
+        load: (/** @type {Uint8Array} */ data) => this.#installMacro(data),
+        replace: (/** @type {Uint8Array} */ data) => this.#installMacro(data),
+        start: async (/** @type {{bindings: Record<string, number>, hz: number, samples: number, parameter?: number}} */ options) => {
+            const { bindings, hz, samples, parameter = 0 } = options;
+            const entries = Object.entries(bindings);
+            if (entries.length !== 1) throw new RangeError("One macro endpoint binding is required");
+            const [[name, pin]] = entries;
+            if (!/^[a-zA-Z0-9_-]{1,15}$/.test(name) || !Number.isInteger(pin) || pin < 0 || pin > 15 ||
+                !Number.isInteger(hz) || hz < 10000 || hz > 20000000 || !Number.isInteger(samples) || samples < 1 || samples > 4096) {
+                throw new RangeError("Invalid macro capture binding or budget");
+            }
+            const data = Buffer.alloc(27);
+            data.writeUInt32LE(hz);
+            data.writeUInt16LE(samples, 4);
+            data.writeUInt32LE(macroWord(parameter), 6);
+            data[10] = pin;
+            data.write(name, 11, "ascii");
+            const reply = await this.request(0x0643, data);
+            if (reply.length !== 4 || !reply.readUInt32LE(0)) throw new Error("Invalid macro run reply");
+            return reply.readUInt32LE(0);
+        },
+        poll: async (/** @type {number} */ id) => {
+            const reply = await this.request(0x0644, macroRunId(id));
+            const state = [null, "running", "done", "stopped", "failed", "overflow", "timeout"][reply[0]];
+            if (reply.length !== 9 || !state) throw new Error("Invalid macro status reply");
+            return { state, result: reply.readUInt32LE(1), samplesProcessed: reply.readUInt32LE(5) };
+        },
+        send: async (/** @type {number} */ id, /** @type {number} */ value) => {
+            const data = macroRunId(id, 8);
+            data.writeUInt32LE(macroWord(value), 4);
+            await this.request(0x0645, data);
+        },
+        stop: async (/** @type {number} */ id) => { await this.request(0x0646, macroRunId(id)); },
+        unload: async () => { await this.request(0x0647); }
     };
 
     ioSession = {

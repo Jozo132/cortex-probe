@@ -132,6 +132,10 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
         status = STATUS_CONFLICT;
     } else if (state->cnc_active && state->cnc_active() && !allowed_during_cnc(request->command)) {
         status = STATUS_CONFLICT;
+    } else if (state->macro_active && state->macro_active() &&
+               (request->command < CMD_MACRO_INFO || request->command > CMD_MACRO_UNLOAD) &&
+               request->command != CMD_STOP && request->command != CMD_RELEASE && request->command != CMD_KEEPALIVE) {
+        status = STATUS_CONFLICT;
     } else {
         ++state->requests;
         switch (request->command) {
@@ -385,6 +389,12 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 }
                 break;
             }
+            case CMD_MACRO_INFO: case CMD_MACRO_UPLOAD: case CMD_MACRO_COMMIT: case CMD_MACRO_START:
+            case CMD_MACRO_POLL: case CMD_MACRO_SEND: case CMD_MACRO_STOP: case CMD_MACRO_UNLOAD:
+                if (!state->macro_command) status = STATUS_UNSUPPORTED;
+                else if (session->mode != PROBE_OBSERVE || session->stopped || session->dap_owned) status = STATUS_DENIED;
+                else status = state->macro_command(&session->resources, request, reply->data, &reply->packet.size, now);
+                break;
             case CMD_CAPTURE_START:
             case CMD_CAPTURE_STATUS:
             case CMD_CAPTURE_READ:
