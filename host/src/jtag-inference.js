@@ -98,3 +98,20 @@ export function scoreFixture(frozen, reference) {
         [status, results.filter(result => result.status === status).length]));
     return { schemaVersion: 1, reference: reference.source, counts, results };
 }
+
+export function attachFixture(runtime, frozen, runtimeSha256, mapSha256) {
+    assert.equal(runtime.schemaVersion, 1);
+    assert.equal(runtime.kind, "jtag-runtime-profile");
+    assert.equal(frozen.schemaVersion, 1);
+    assert.equal(frozen.kind, "jtag-blind-pin-map");
+    assert.equal(frozen.runtimeProfileSha256, runtimeSha256, "Fixture evidence belongs to a different runtime profile");
+    assert.equal(runtime.chain.status, "enumerated");
+    assert.equal(frozen.chainStatus, runtime.chain.status);
+    assert.ok(runtime.sample?.data.measuredBits !== null && runtime.sample?.data.measuredBits !== undefined,
+        "A measured SAMPLE path is required");
+    assert.equal(frozen.scanBits, runtime.sample.data.measuredBits);
+    assert.equal(frozen.leadingBypassBits, runtime.sample.leadingBypassBits);
+    assert.equal(frozen.trailingBypassBits, runtime.sample.bypassBits - runtime.sample.leadingBypassBits);
+    return { ...runtime, mappings: frozen.mappings, mappingEvidence: { runtimeSha256, mapSha256,
+        captureInputSha256: frozen.inputSha256, levelSource: frozen.levelSource, training: frozen.training, validation: frozen.validation } };
+}

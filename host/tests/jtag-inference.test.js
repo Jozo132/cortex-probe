@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { packBits, sha256 } from "../src/jtag-discovery.js";
-import { inferFixture, planFixture, scoreFixture } from "../src/jtag-inference.js";
+import { attachFixture, inferFixture, planFixture, scoreFixture } from "../src/jtag-inference.js";
 
 const channels = ["A", "B", "C", "D", "NC"];
 
@@ -43,4 +43,16 @@ test("ambiguous chain never promotes a cell to a mapping; damaged captures are r
     assert.deepEqual(result.mappings[0].confirmed, [2]);
     input.validation.frames[0].captureHex = "ff";
     assert.throws(() => inferFixture(input), /Capture SHA-256 mismatch/);
+});
+
+test("runtime profile accepts only mapping evidence from its measured SAMPLE geometry", () => {
+    const runtime = { schemaVersion: 1, kind: "jtag-runtime-profile", chain: { status: "enumerated" },
+        sample: { data: { measuredBits: 8 }, leadingBypassBits: 1, bypassBits: 2 } };
+    const runtimeHash = "a".repeat(64), mapHash = "b".repeat(64);
+    const map = { ...inferFixture(fixture()), runtimeProfileSha256: runtimeHash };
+    const attached = attachFixture(runtime, map, runtimeHash, mapHash);
+    assert.deepEqual(attached.mappings, map.mappings);
+    assert.equal(attached.mappingEvidence.mapSha256, mapHash);
+    assert.throws(() => attachFixture(runtime, map, mapHash, mapHash), /different runtime/);
+    assert.throws(() => attachFixture(runtime, { ...map, scanBits: 9 }, runtimeHash, mapHash));
 });
