@@ -22,6 +22,7 @@ enum {
     TIM2_CNT = TIM2_BASE + 36u,
     TIM2_PSC = TIM2_BASE + 40u,
     TIM2_ARR = TIM2_BASE + 44u,
+    RESIDENT_MAGIC = 0x52534d31u,
     TEST_REGISTER_COUNT = 64u
 };
 
@@ -164,6 +165,73 @@ static void initialize_mailbox(f103_sram_agent_mailbox_t *mailbox, uint32_t mode
     mailbox->case_count = count;
 }
 
+static uint32_t test_checksum_word(uint32_t checksum, uint32_t value) {
+    for (uint32_t shift = 0; shift < 32u; shift += 8u) {
+        checksum ^= (value >> shift) & 0xffu;
+        checksum *= 16777619u;
+    }
+    return checksum;
+}
+
+static uint32_t test_request_checksum(const f103_sram_agent_mailbox_t *mailbox) {
+    uint32_t checksum = 2166136261u;
+    checksum = test_checksum_word(checksum, mailbox->abi_version);
+    checksum = test_checksum_word(checksum, mailbox->mailbox_bytes);
+    checksum = test_checksum_word(checksum, mailbox->request_sequence);
+    checksum = test_checksum_word(checksum, mailbox->mode);
+    checksum = test_checksum_word(checksum, mailbox->seed);
+    checksum = test_checksum_word(checksum, mailbox->seed_mode);
+    checksum = test_checksum_word(checksum, mailbox->case_count);
+    for (uint32_t index = 0; index < F103_SRAM_AGENT_MAX_CASES; ++index) {
+        checksum = test_checksum_word(checksum, mailbox->cases[index].item_count);
+        checksum = test_checksum_word(checksum, mailbox->cases[index].repetitions);
+    }
+    return checksum;
+}
+
+static uint32_t test_result_checksum(const f103_sram_agent_mailbox_t *mailbox) {
+    uint32_t checksum = 2166136261u;
+    checksum = test_checksum_word(checksum, mailbox->abi_version);
+    checksum = test_checksum_word(checksum, mailbox->mailbox_bytes);
+    checksum = test_checksum_word(checksum, mailbox->request_sequence);
+    checksum = test_checksum_word(checksum, mailbox->state);
+    checksum = test_checksum_word(checksum, mailbox->status);
+    checksum = test_checksum_word(checksum, mailbox->mode);
+    checksum = test_checksum_word(checksum, mailbox->seed);
+    checksum = test_checksum_word(checksum, mailbox->seed_mode);
+    checksum = test_checksum_word(checksum, mailbox->case_count);
+    checksum = test_checksum_word(checksum, mailbox->hclk_hz);
+    checksum = test_checksum_word(checksum, mailbox->prng_version);
+    for (uint32_t index = 0; index < F103_SRAM_AGENT_MAX_CASES; ++index) {
+        checksum = test_checksum_word(checksum, mailbox->cases[index].item_count);
+        checksum = test_checksum_word(checksum, mailbox->cases[index].repetitions);
+    }
+    for (uint32_t index = 0; index < F103_SRAM_AGENT_MAX_CASES; ++index) {
+        const f103_sram_agent_result_t *result = &mailbox->results[index];
+        checksum = test_checksum_word(checksum, result->effective_seed);
+        checksum = test_checksum_word(checksum, result->item_count);
+        checksum = test_checksum_word(checksum, result->repetitions);
+        checksum = test_checksum_word(checksum, result->status);
+        checksum = test_checksum_word(checksum, result->flags);
+        checksum = test_checksum_word(checksum, result->measurement_overhead_cycles);
+        checksum = test_checksum_word(checksum, result->primary_cycles);
+        checksum = test_checksum_word(checksum, result->secondary_cycles);
+        checksum = test_checksum_word(checksum, result->checksum_expected);
+        checksum = test_checksum_word(checksum, result->checksum_forward);
+        checksum = test_checksum_word(checksum, result->checksum_reverse);
+        checksum = test_checksum_word(checksum, result->timer_ticks);
+    }
+    return test_checksum_word(checksum, mailbox->reserved[1]);
+}
+
+static void set_resident_request_checksum(f103_sram_agent_mailbox_t *mailbox,
+                                          uint32_t previous_sequence) {
+    mailbox->reserved[0] = RESIDENT_MAGIC;
+    mailbox->reserved[1] = test_request_checksum(mailbox);
+    mailbox->reserved[2] = 0u;
+    mailbox->reserved[3] = previous_sequence;
+}
+
 static void test_dma_rotating_seed_two_copy(void) {
     reset_fake();
     f103_sram_agent_mailbox_t mailbox;
@@ -263,11 +331,59 @@ static void test_tim2_internal_start_stop(void) {
     assert(*register_value(RCC_APB1ENR) == 0u);
 }
 
+static void test_resident_a_b_a_sequences_and_checksums(void) {
+    const uint32_t modes[] = { F103_SRAM_AGENT_MODE_DMA_PAIR,
+        F103_SRAM_AGENT_MODE_TIM2_START_STOP, F103_SRAM_AGENT_MODE_DMA_PAIR };
+    f103_sram_agent_mailbox_t mailbox;
+    uint32_t previous_sequence = 0u;
+    for (uint32_t index = 0; index < 3u; ++index) {
+        reset_fake();
+        initialize_mailbox(&mailbox, modes[index], index + 1u, 1u);
+        if (modes[index] == F103_SRAM_AGENT_MODE_DMA_PAIR) {
+            mailbox.seed = 0x6d2b79f5u;
+            mailbox.cases[0].item_count = 31u;
+            mailbox.cases[0].repetitions = 2u;
+        } else {
+            mailbox.cases[0].item_count = 64u;
+            mailbox.cases[0].repetitions = 2u;
+        }
+        set_resident_request_checksum(&mailbox, previous_sequence);
+
+        assert(f103_sram_agent_execute(&mailbox) == F103_SRAM_AGENT_STATUS_OK);
+        assert(mailbox.request_sequence == index + 1u);
+        assert(mailbox.state == F103_SRAM_AGENT_STATE_COMPLETE);
+        assert(mailbox.status == F103_SRAM_AGENT_STATUS_OK);
+        assert(mailbox.reserved[0] == RESIDENT_MAGIC);
+        assert(mailbox.reserved[3] == index + 1u);
+        assert(mailbox.reserved[2] == test_result_checksum(&mailbox));
+        assert(mailbox.results[0].status == F103_SRAM_AGENT_STATUS_OK);
+        previous_sequence = index + 1u;
+    }
+}
+
+static void test_resident_rejects_bad_request_checksum(void) {
+    reset_fake();
+    f103_sram_agent_mailbox_t mailbox;
+    initialize_mailbox(&mailbox, F103_SRAM_AGENT_MODE_DMA_PAIR, 1u, 1u);
+    mailbox.seed = 9u;
+    mailbox.cases[0].item_count = 1u;
+    mailbox.cases[0].repetitions = 1u;
+    set_resident_request_checksum(&mailbox, 0u);
+    mailbox.reserved[1] ^= 1u;
+
+    assert(f103_sram_agent_execute(&mailbox) == F103_SRAM_AGENT_STATUS_INVALID_CONFIG);
+    assert(mailbox.state == F103_SRAM_AGENT_STATE_FAILED);
+    assert(mailbox.reserved[3] == 1u);
+    assert(mailbox.reserved[2] == test_result_checksum(&mailbox));
+}
+
 int main(void) {
     test_dma_rotating_seed_two_copy();
     test_dma_fixed_seed();
     test_invalid_and_unknown_clock_are_bounded();
     test_tim2_internal_start_stop();
+    test_resident_a_b_a_sequences_and_checksums();
+    test_resident_rejects_bad_request_checksum();
     puts("STM32F103 SRAM agent offline fake-MMIO tests: PASS (not silicon evidence)");
     return 0;
 }

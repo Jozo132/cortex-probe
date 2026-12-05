@@ -41,6 +41,12 @@ const CORE_REGISTERS = [...Array.from({ length: 19 }, (_, index) => index), 20];
 const MAX_IMAGE_BYTES = 0x3a00;
 const MAX_RESULT_BYTES = 0x1000;
 const MAX_TIMEOUT_MS = 30000;
+const MAX_RESIDENT_SESSION_MS = 300000;
+const RESIDENT_MAGIC = 0x52534d31;
+const RESIDENT_MAX_JOBS = 24;
+const RESIDENT_REQUEST_CHECKSUM_OFFSET = 500;
+const RESIDENT_RESULT_CHECKSUM_OFFSET = 504;
+const RESIDENT_ACK_SEQUENCE_OFFSET = 508;
 
 /** @param {Uint8Array} data */
 function sha256(data) {
@@ -271,8 +277,196 @@ async function resetToObserver(options) {
     await checkObserver(memory, observerTimeoutMs, pollIntervalMs);
 }
 
+/** @param {number} checksum @param {number} value */
+function checksumWord(checksum, value) {
+    for (let shift = 0; shift < 32; shift += 8) {
+        checksum ^= (value >>> shift) & 0xff;
+        checksum = Math.imul(checksum, 16777619) >>> 0;
+    }
+    return checksum;
+}
+
+/** @param {Buffer} mailbox */
+function residentRequestChecksum(mailbox) {
+    let checksum = 2166136261;
+    for (const offset of [4, 8, 12, 24, 28, 32, 36]) {
+        checksum = checksumWord(checksum, mailbox.readUInt32LE(offset));
+    }
+    for (let offset = 48; offset < 112; offset += 4) {
+        checksum = checksumWord(checksum, mailbox.readUInt32LE(offset));
+    }
+    return checksum;
+}
+
+/** @param {Buffer} mailbox */
+function residentResultChecksum(mailbox) {
+    let checksum = 2166136261;
+    for (let offset = 4; offset < 48; offset += 4) {
+        checksum = checksumWord(checksum, mailbox.readUInt32LE(offset));
+    }
+    for (let offset = 48; offset < 496; offset += 4) {
+        checksum = checksumWord(checksum, mailbox.readUInt32LE(offset));
+    }
+    return checksumWord(checksum, mailbox.readUInt32LE(RESIDENT_REQUEST_CHECKSUM_OFFSET));
+}
+
+/** @param {Array<{mode: number, seed?: number, seedMode?: number, cases: Array<{itemCount: number, repetitions: number}>}>} jobs */
+function normalizeResidentJobs(jobs) {
+    if (!Array.isArray(jobs) || jobs.length < 1 || jobs.length > RESIDENT_MAX_JOBS) {
+        throw new RangeError(`Resident jobs must contain 1-${RESIDENT_MAX_JOBS} requests`);
+    }
+    return jobs.map((job, jobIndex) => {
+        if (!job || ![1, 2].includes(job.mode) || !Array.isArray(job.cases) || job.cases.length < 1 || job.cases.length > 8) {
+            throw new RangeError(`Resident job ${jobIndex} must have mode 1/2 and 1-8 cases`);
+        }
+        const seed = job.seed ?? 0;
+        const seedMode = job.seedMode ?? 0;
+        boundedInteger(seed, `Resident job ${jobIndex} seed`, 0, 0xffffffff);
+        boundedInteger(seedMode, `Resident job ${jobIndex} seed mode`, 0, 1);
+        if ((job.mode === 1 && (seed === 0 || seedMode > 1)) ||
+            (job.mode === 2 && (seed !== 0 || seedMode !== 0))) {
+            throw new RangeError(`Resident job ${jobIndex} has an invalid mode/seed combination`);
+        }
+        const cases = job.cases.map((entry, caseIndex) => {
+            const maximum = job.mode === 1 ? 256 : 8192;
+            const minimum = job.mode === 1 ? 1 : 8;
+            boundedInteger(entry?.itemCount, `Resident job ${jobIndex} case ${caseIndex} item count`, minimum, maximum);
+            boundedInteger(entry?.repetitions, `Resident job ${jobIndex} case ${caseIndex} repetitions`, 1, 8);
+            return Object.freeze({ itemCount: entry.itemCount, repetitions: entry.repetitions });
+        });
+        return Object.freeze({ mode: job.mode, seed, seedMode, cases: Object.freeze(cases) });
+    });
+}
+
+/** @param {{mode: number, seed: number, seedMode: number, cases: Array<{itemCount: number, repetitions: number}>}} job @param {number} sequence @param {number} previousSequence */
+function buildResidentRequest(job, sequence, previousSequence) {
+    const request = Buffer.alloc(512);
+    request.writeUInt32LE(1, 4);
+    request.writeUInt32LE(request.length, 8);
+    request.writeUInt32LE(sequence, 12);
+    request.writeUInt32LE(job.mode, 24);
+    request.writeUInt32LE(job.seed, 28);
+    request.writeUInt32LE(job.seedMode, 32);
+    request.writeUInt32LE(job.cases.length, 36);
+    request.writeUInt32LE(8000000, 40);
+    request.writeUInt32LE(job.mode === 1 ? 1 : 0, 44);
+    job.cases.forEach(({ itemCount, repetitions }, index) => {
+        request.writeUInt32LE(itemCount, 48 + index * 8);
+        request.writeUInt32LE(repetitions, 52 + index * 8);
+    });
+    request.writeUInt32LE(RESIDENT_MAGIC, 496);
+    request.writeUInt32LE(residentRequestChecksum(request), RESIDENT_REQUEST_CHECKSUM_OFFSET);
+    request.writeUInt32LE(previousSequence, RESIDENT_ACK_SEQUENCE_OFFSET);
+    request.writeUInt32LE(previousSequence, 12);
+    return request;
+}
+
+/** @param {import('./swd.js').SwdMemory} memory @param {number} resultAddress @param {number} completionValue @param {number} timeoutMs @param {number} pollIntervalMs @param {number} sessionDeadline */
+async function waitResidentResult(memory, resultAddress, completionValue, timeoutMs, pollIntervalMs, sessionDeadline) {
+    const deadline = Math.min(performance.now() + timeoutMs, sessionDeadline);
+    while (performance.now() < deadline) {
+        if (await memory.read32(resultAddress) === completionValue) {
+            const readStarted = performance.now();
+            const response = await memory.readMemory(resultAddress, 512);
+            return { response, resultReadMs: performance.now() - readStarted };
+        }
+        if ((await memory.read32(STM32F103C8_LAYOUT.dhcsr)) & DHCSR_HALTED) {
+            throw new Error("Resident SRAM agent halted before publishing a job result");
+        }
+        await delay(Math.min(pollIntervalMs, Math.max(1, deadline - performance.now())));
+    }
+    throw new Error(performance.now() >= sessionDeadline ? "SRAM resident session deadline exceeded" : "SRAM resident job timeout");
+}
+
+/** @param {import('./swd.js').SwdMemory} memory @param {number} resultAddress @param {number} pollIntervalMs */
+async function stopResidentSession(memory, resultAddress, pollIntervalMs) {
+    await writeVerifiedWord(memory, resultAddress + 496, 0);
+    try {
+        await waitHalt(memory, 250, pollIntervalMs);
+    } catch {
+        await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_HALT);
+        await waitHalt(memory, 2000, pollIntervalMs);
+    }
+}
+
+/** @param {import('./swd.js').SwdMemory} memory @param {object} addresses @param {Array<{mode: number, seed: number, seedMode: number, cases: Array<{itemCount: number, repetitions: number}>}>} jobs @param {number} jobTimeoutMs @param {number} sessionTimeoutMs @param {number} pollIntervalMs */
+async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessionTimeoutMs, pollIntervalMs) {
+    const sessionStarted = performance.now();
+    const sessionDeadline = sessionStarted + sessionTimeoutMs;
+    const jobResults = [];
+    let previousSequence = 0;
+    let mailboxTransferMs = 0;
+    let requestBytes = 0;
+    let resultBytes = 0;
+
+    for (const [index, job] of jobs.entries()) {
+        if (performance.now() >= sessionDeadline) throw new Error("SRAM resident session deadline exceeded");
+        const sequence = index + 1;
+        const request = buildResidentRequest(job, sequence, previousSequence);
+        const requestWriteStarted = performance.now();
+        await writeBuffer(memory, addresses.resultAddress, request);
+        const requestWriteMs = performance.now() - requestWriteStarted;
+        const requestVerifyStarted = performance.now();
+        assert.ok((await memory.readMemory(addresses.resultAddress, request.length)).equals(request),
+            `Resident request ${sequence} readback mismatch`);
+        const requestVerifyMs = performance.now() - requestVerifyStarted;
+
+        const commitStarted = performance.now();
+        await writeVerifiedWord(memory, addresses.resultAddress + 12, sequence);
+        if (index === 0) {
+            await memory.write32(STM32F103C8_LAYOUT.vtor, addresses.vectorAddress);
+            await writeRegister(memory, 20, 0, 1000, pollIntervalMs);
+            await writeRegister(memory, 17, addresses.stackPointer, 1000, pollIntervalMs);
+            await writeRegister(memory, 13, addresses.stackPointer, 1000, pollIntervalMs);
+            await writeRegister(memory, 14, addresses.returnTrapAddress, 1000, pollIntervalMs);
+            await writeRegister(memory, 16, 0x01000000, 1000, pollIntervalMs);
+            await writeRegister(memory, 15, addresses.entryAddress, 1000, pollIntervalMs);
+            await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_RUN);
+        }
+
+        const { response, resultReadMs } = await waitResidentResult(memory, addresses.resultAddress, addresses.completionValue,
+            jobTimeoutMs, pollIntervalMs, sessionDeadline);
+        const roundTripMs = performance.now() - commitStarted;
+        assert.equal(response.readUInt32LE(12), sequence, "Resident response sequence mismatch");
+        assert.equal(response.readUInt32LE(496), RESIDENT_MAGIC, "Resident session marker was lost");
+        assert.equal(response.readUInt32LE(500), request.readUInt32LE(500), "Resident request checksum changed");
+        assert.equal(response.readUInt32LE(508), sequence, "Resident acknowledged sequence mismatch");
+        assert.equal(response.readUInt32LE(504), residentResultChecksum(response), "Resident result checksum mismatch");
+        const status = response.readUInt32LE(20);
+        if (response.readUInt32LE(16) !== 2 || status !== 0) {
+            throw new Error(`Resident SRAM job ${sequence} failed with state ${response.readUInt32LE(16)} status ${status}`);
+        }
+        for (let caseIndex = 0; caseIndex < job.cases.length; caseIndex++) {
+            const caseStatus = response.readUInt32LE(112 + caseIndex * 48 + 12);
+            if (caseStatus !== 0) throw new Error(`Resident SRAM job ${sequence} case ${caseIndex} failed with status ${caseStatus}`);
+        }
+
+        const expectedRequest = Buffer.from(request);
+        expectedRequest.writeUInt32LE(sequence, 12);
+        const wireMs = requestWriteMs + requestVerifyMs + resultReadMs;
+        mailboxTransferMs += wireMs;
+        requestBytes += request.length;
+        resultBytes += response.length;
+        jobResults.push(Object.freeze({ sequence, mode: job.mode, caseCount: job.cases.length,
+            requestChecksum: request.readUInt32LE(500), resultChecksum: response.readUInt32LE(504),
+            requestBytes: request.length, resultBytes: response.length, requestWriteMs, requestVerifyMs,
+            resultReadMs, roundTripMs,
+            request: expectedRequest, result: response }));
+        previousSequence = sequence;
+    }
+
+    await stopResidentSession(memory, addresses.resultAddress, pollIntervalMs);
+    const elapsedMs = performance.now() - sessionStarted;
+    const payloadBytes = requestBytes + resultBytes;
+    return Object.freeze({ protocolVersion: 1, maxJobs: RESIDENT_MAX_JOBS, jobCount: jobResults.length,
+        elapsedMs, requestBytes, resultBytes, payloadBytes, mailboxTransferMs,
+        payloadBytesPerSecond: mailboxTransferMs > 0 ? payloadBytes * 1000 / mailboxTransferMs : null,
+        endToEndPayloadBytesPerSecond: elapsedMs > 0 ? payloadBytes * 1000 / elapsedMs : null,
+        jobsPerSecond: elapsedMs > 0 ? jobResults.length * 1000 / elapsedMs : null,
+        jobs: Object.freeze(jobResults) });
+}
+
 /**
- * Run one approved Thumb agent from SRAM. The caller owns the payload ABI and must pin both images.
  * @param {{serial: string, image: Buffer, expectedAgentSha256: string, observerImage: Buffer, observerSha256: string,
  * expectedUid: string, expectedDeviceId?: number, expectedClockHz?: number, addresses: {loadAddress: number, entryAddress: number,
  * vectorAddress: number, returnTrapAddress: number, bssStart: number, bssLength: number, stackBottom: number,
@@ -282,7 +476,7 @@ async function resetToObserver(options) {
  * timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
  * request?: Buffer, quietMs?: number}} options
  */
-export async function runSramAgent(options) {
+async function runSramAgentTransaction(options, residentJobs = null) {
     if (!options || !/^[0-9a-f]{16}$/i.test(options.serial ?? "")) throw new Error("Select one explicit 16-hex-digit probe serial");
     if (!Buffer.isBuffer(options.observerImage) || options.observerImage.length < 4 || options.observerImage.length > STM32F103C8_LAYOUT.flashSize) {
         throw new RangeError("Observer image must fit STM32F103C8 flash");
@@ -297,11 +491,22 @@ export async function runSramAgent(options) {
     const pollIntervalMs = options.pollIntervalMs ?? 2;
     const observerTimeoutMs = options.observerTimeoutMs ?? 1000;
     const quietMs = options.quietMs ?? 0;
+    const jobTimeoutMs = options.jobTimeoutMs ?? 5000;
+    const sessionTimeoutMs = options.sessionTimeoutMs ?? 60000;
     boundedInteger(quietMs, "Quiet interval", 0, timeoutMs - 1);
     boundedInteger(observerTimeoutMs, "Observer timeout", 10, 5000);
+    if (residentJobs) {
+        boundedInteger(jobTimeoutMs, "Resident job timeout", 10, MAX_TIMEOUT_MS);
+        boundedInteger(sessionTimeoutMs, "Resident session timeout", 10, MAX_RESIDENT_SESSION_MS);
+        if (options.request !== undefined) throw new Error("Resident sessions use jobs instead of a one-shot request");
+        if (!options.addresses || options.addresses.resultLength !== 512 ||
+            options.addresses.completionAddress !== options.addresses.resultAddress) {
+            throw new RangeError("Resident sessions require the 512-byte ABI-v1 mailbox result window");
+        }
+    }
     const { paddedLength } = validateOptions({ ...options, expectedSha256: options.expectedAgentSha256 });
     const { request } = options;
-    if (request && (!Buffer.isBuffer(request) || request.length !== options.addresses.resultLength ||
+    if (!residentJobs && request && (!Buffer.isBuffer(request) || request.length !== options.addresses.resultLength ||
         request.readUInt32LE(options.addresses.completionAddress - options.addresses.resultAddress) !== 0)) {
         throw new Error("Agent request must fill the result window and leave its completion word clear");
     }
@@ -318,6 +523,7 @@ export async function runSramAgent(options) {
     let savedRegisters = null;
     let savedVtor = 0;
     let resultBytes = null;
+    let residentResult = null;
     let upload;
     let transactionError = null;
     let cleanupError = null;
@@ -359,50 +565,59 @@ export async function runSramAgent(options) {
         await writeBuffer(memory, options.addresses.loadAddress, paddedImage);
         const readbackStarted = performance.now();
         assert.ok((await memory.readMemory(options.addresses.loadAddress, paddedLength)).equals(paddedImage), "Agent image readback mismatch");
-        upload = { bytes: paddedLength, writeMs: readbackStarted - uploadStarted, readMs: performance.now() - readbackStarted };
+        const writeMs = readbackStarted - uploadStarted;
+        const readMs = performance.now() - readbackStarted;
+        upload = { bytes: paddedLength, writeMs, readMs,
+            writeBytesPerSecond: writeMs > 0 ? paddedLength * 1000 / writeMs : null,
+            readBytesPerSecond: readMs > 0 ? paddedLength * 1000 / readMs : null };
         if (options.addresses.bssLength) {
             const emptyBss = Buffer.alloc(options.addresses.bssLength);
             await writeBuffer(memory, options.addresses.bssStart, emptyBss);
             assert.ok((await memory.readMemory(options.addresses.bssStart, emptyBss.length)).equals(emptyBss), "BSS clear verification failed");
         }
-        const requestBytes = request ?? Buffer.alloc(options.addresses.resultLength);
-        await writeBuffer(memory, options.addresses.resultAddress, requestBytes);
-        assert.ok((await memory.readMemory(options.addresses.resultAddress, requestBytes.length)).equals(requestBytes), "Agent request readback mismatch");
-        await memory.write32(STM32F103C8_LAYOUT.vtor, options.addresses.vectorAddress);
-        await writeRegister(memory, 20, 0, 1000, pollIntervalMs);
-        await writeRegister(memory, 17, options.addresses.stackPointer, 1000, pollIntervalMs);
-        await writeRegister(memory, 13, options.addresses.stackPointer, 1000, pollIntervalMs);
-        await writeRegister(memory, 14, options.addresses.returnTrapAddress, 1000, pollIntervalMs);
-        await writeRegister(memory, 16, 0x01000000, 1000, pollIntervalMs);
-        await writeRegister(memory, 15, options.addresses.entryAddress, 1000, pollIntervalMs);
-        await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_RUN);
-        halted = false;
+        if (residentJobs) {
+            residentResult = await executeResidentJobs(memory, options.addresses, residentJobs,
+                jobTimeoutMs, sessionTimeoutMs, pollIntervalMs);
+        } else {
+            const requestBytes = request ?? Buffer.alloc(options.addresses.resultLength);
+            await writeBuffer(memory, options.addresses.resultAddress, requestBytes);
+            assert.ok((await memory.readMemory(options.addresses.resultAddress, requestBytes.length)).equals(requestBytes), "Agent request readback mismatch");
+            await memory.write32(STM32F103C8_LAYOUT.vtor, options.addresses.vectorAddress);
+            await writeRegister(memory, 20, 0, 1000, pollIntervalMs);
+            await writeRegister(memory, 17, options.addresses.stackPointer, 1000, pollIntervalMs);
+            await writeRegister(memory, 13, options.addresses.stackPointer, 1000, pollIntervalMs);
+            await writeRegister(memory, 14, options.addresses.returnTrapAddress, 1000, pollIntervalMs);
+            await writeRegister(memory, 16, 0x01000000, 1000, pollIntervalMs);
+            await writeRegister(memory, 15, options.addresses.entryAddress, 1000, pollIntervalMs);
+            await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_RUN);
+            halted = false;
 
-        const deadline = performance.now() + timeoutMs;
-        if (quietMs) await delay(quietMs);
-        let stopped = false;
-        while (performance.now() < deadline) {
-            if ((await memory.read32(STM32F103C8_LAYOUT.dhcsr)) & DHCSR_HALTED) {
-                halted = true;
-                stopped = true;
-                break;
+            const deadline = performance.now() + timeoutMs;
+            if (quietMs) await delay(quietMs);
+            let stopped = false;
+            while (performance.now() < deadline) {
+                if ((await memory.read32(STM32F103C8_LAYOUT.dhcsr)) & DHCSR_HALTED) {
+                    halted = true;
+                    stopped = true;
+                    break;
+                }
+                if (await memory.read32(options.addresses.completionAddress) === options.addresses.completionValue) {
+                    haltRequested = true;
+                    await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_HALT);
+                    await waitHalt(memory, 2000, pollIntervalMs);
+                    halted = true;
+                    haltRequested = false;
+                    stopped = true;
+                    break;
+                }
+                await delay(pollIntervalMs);
             }
-            if (await memory.read32(options.addresses.completionAddress) === options.addresses.completionValue) {
-                haltRequested = true;
-                await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_HALT);
-                await waitHalt(memory, 2000, pollIntervalMs);
-                halted = true;
-                haltRequested = false;
-                stopped = true;
-                break;
+            if (!stopped) throw new Error("SRAM agent execution timeout");
+            if (await memory.read32(options.addresses.completionAddress) !== options.addresses.completionValue) {
+                throw new Error("SRAM agent halted without publishing its completion marker");
             }
-            await delay(pollIntervalMs);
+            resultBytes = await memory.readMemory(options.addresses.resultAddress, options.addresses.resultLength);
         }
-        if (!stopped) throw new Error("SRAM agent execution timeout");
-        if (await memory.read32(options.addresses.completionAddress) !== options.addresses.completionValue) {
-            throw new Error("SRAM agent halted without publishing its completion marker");
-        }
-        resultBytes = await memory.readMemory(options.addresses.resultAddress, options.addresses.resultLength);
     } catch (error) {
         transactionError = error;
     }
@@ -447,14 +662,50 @@ export async function runSramAgent(options) {
     if (transactionError && cleanupError) throw new AggregateError([transactionError, cleanupError], `SRAM agent failed; cleanup: ${cleanup}`);
     if (transactionError) throw transactionError;
     if (cleanupError) throw cleanupError;
-    assert.ok(resultBytes, "Agent result was not captured");
+    if (residentJobs) assert.ok(residentResult, "Resident results were not captured");
+    else assert.ok(resultBytes, "Agent result was not captured");
     return Object.freeze({
         agentSha256: sha256(options.image),
         observerSha256: options.observerSha256.toLowerCase(),
         target: Object.freeze({ deviceId: expectedDeviceId, uid: options.expectedUid.toLowerCase(), systemClockHz: expectedClockHz }),
         swd: Object.freeze({ halfPeriodUs: expectedHalfPeriodUs }),
         upload,
-        result: resultBytes,
+        ...(residentResult ? { resident: residentResult } : { result: resultBytes }),
         cleanup
     });
+}
+
+/**
+ * Run one approved, pinned Thumb agent once from SRAM. Its all-zero reserved mailbox words retain ABI-v1 behavior.
+ * @param {Parameters<typeof runSramAgentTransaction>[0]} options
+ */
+export async function runSramAgent(options) {
+    return runSramAgentTransaction(options);
+}
+
+/**
+ * Run bounded jobs through one uploaded agent image, checking every sequence and mailbox checksum before the next job.
+ * The mailbox uses ABI v1: reserved[0] is 0x52534d31, reserved[1] is the request FNV-1a checksum,
+ * reserved[2] is the result FNV-1a checksum, and reserved[3] acknowledges the completed sequence.
+ * The request checksum covers ABI version, mailbox size, sequence, mode, seed, seed mode, case count, and all eight cases.
+ * The result checksum covers ABI version, mailbox size, sequence, state, status, mode, seed, seed mode,
+ * case count, HCLK, PRNG version, all eight cases/results, and the request checksum, as little-endian uint32 words.
+ * One-shot calls retain the original all-zero reserved-word behavior.
+ * @param {{serial: string, image: Buffer, expectedAgentSha256: string, observerImage: Buffer, observerSha256: string,
+ * expectedUid: string, expectedDeviceId?: number, expectedClockHz?: number, addresses: Parameters<typeof runSramAgentTransaction>[0]['addresses'],
+ * memory?: import('./swd.js').SwdMemory, connect?: (options: {serial: string}) => Promise<import('./index.js').CortexProbe>,
+ * halfPeriodUs?: number, timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
+ * jobTimeoutMs?: number, sessionTimeoutMs?: number,
+ * jobs: Array<{mode: 1|2, seed?: number, seedMode?: 0|1, cases: Array<{itemCount: number, repetitions: number}>}>}} options
+ * @example
+ * await runSramAgentResident({...pinnedTargetOptions, jobs: [
+ *   {mode: 1, seed: 0x6d2b79f5, cases: [{itemCount: 31, repetitions: 2}]},
+ *   {mode: 2, cases: [{itemCount: 64, repetitions: 2}]},
+ *   {mode: 1, seed: 0x6d2b79f5, cases: [{itemCount: 31, repetitions: 2}]}
+ * ]});
+ */
+export async function runSramAgentResident(options) {
+    if (!options || !Array.isArray(options.jobs)) throw new TypeError("Resident jobs are required");
+    const jobs = normalizeResidentJobs(options.jobs);
+    return runSramAgentTransaction(options, jobs);
 }

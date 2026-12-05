@@ -47,7 +47,12 @@ enum f103_sram_agent_status {
     F103_SRAM_AGENT_STATUS_GUARD_CORRUPT = 10u,
     F103_SRAM_AGENT_STATUS_TIMER_TIMEOUT = 11u,
     F103_SRAM_AGENT_STATUS_TIMER_ERROR = 12u,
-    F103_SRAM_AGENT_STATUS_NOT_RUN = 13u
+    F103_SRAM_AGENT_STATUS_NOT_RUN = 13u,
+    F103_SRAM_AGENT_STATUS_ADC_TIMEOUT = 14u,
+    F103_SRAM_AGENT_STATUS_IRQ_TIMEOUT = 15u,
+    F103_SRAM_AGENT_STATUS_ADC_ERROR = 16u,
+    F103_SRAM_AGENT_STATUS_IRQ_ERROR = 17u,
+    F103_SRAM_AGENT_STATUS_VECTOR_INVALID = 18u
 };
 
 enum f103_sram_agent_result_flags {
@@ -60,6 +65,62 @@ enum f103_sram_agent_result_flags {
     F103_SRAM_AGENT_RESULT_TIMER_ADVANCED = 1u << 6,
     F103_SRAM_AGENT_RESULT_TIMER_STABLE = 1u << 7
 };
+
+#define F103_SRAM_AGENT_CHAIN_MAX_CONVERSIONS 8u
+#define F103_SRAM_AGENT_DMA1_CHANNEL1_IRQ 11u
+#define F103_SRAM_AGENT_DMA1_CHANNEL1_VECTOR_INDEX 27u
+
+enum f103_sram_agent_chain_result_flags {
+    F103_SRAM_AGENT_CHAIN_RESULT_DMA_COMPLETE = 1u << 0,
+    F103_SRAM_AGENT_CHAIN_RESULT_IRQ_OBSERVED = 1u << 1,
+    F103_SRAM_AGENT_CHAIN_RESULT_SEQUENCE_COUNT_VERIFIED = 1u << 2,
+    F103_SRAM_AGENT_CHAIN_RESULT_DWT_ENABLED = 1u << 3,
+    F103_SRAM_AGENT_CHAIN_RESULT_RAW_ADC_CODES = 1u << 4
+};
+
+enum f103_sram_agent_dwt_pair_result_flags {
+    F103_SRAM_AGENT_DWT_PAIR_RESULT_COMPLETED = 1u << 0
+};
+
+#define F103_SRAM_AGENT_RESET_PIN (UINT32_C(1) << 26)
+#define F103_SRAM_AGENT_RESET_POWER (UINT32_C(1) << 27)
+#define F103_SRAM_AGENT_RESET_SOFTWARE (UINT32_C(1) << 28)
+#define F103_SRAM_AGENT_RESET_IWDG (UINT32_C(1) << 29)
+#define F103_SRAM_AGENT_RESET_WWDG (UINT32_C(1) << 30)
+#define F103_SRAM_AGENT_RESET_LOW_POWER (UINT32_C(1) << 31)
+
+typedef struct {
+    uint32_t timer_prescaler;
+    uint32_t timer_period_ticks;
+    uint32_t conversion_count;
+    uint32_t sample_time_code;
+    uint32_t enable_dwt;
+} f103_sram_agent_chain_case_t;
+
+typedef struct {
+    uint32_t status;
+    uint32_t flags;
+    uint32_t timer_prescaler;
+    uint32_t timer_period_ticks;
+    uint32_t conversion_count;
+    uint32_t sample_time_code;
+    uint32_t transferred_count;
+    uint32_t irq_count;
+    uint32_t timer_start_to_first_irq_cycles;
+    uint32_t timer_start_to_completion_cycles;
+    uint32_t dwt_read_overhead_cycles;
+    uint16_t samples[F103_SRAM_AGENT_CHAIN_MAX_CONVERSIONS];
+} f103_sram_agent_chain_result_t;
+
+typedef struct {
+    uint32_t status;
+    uint32_t flags;
+    uint32_t nop_result;
+    uint32_t alu_result;
+    uint32_t nop_cycles;
+    uint32_t alu_cycles;
+    uint32_t dwt_read_overhead_cycles;
+} f103_sram_agent_dwt_pair_result_t;
 
 typedef struct {
     uint32_t item_count;
@@ -123,5 +184,11 @@ extern volatile f103_sram_agent_mailbox_t f103_sram_agent_mailbox;
 extern volatile f103_sram_agent_work_t f103_sram_agent_work;
 
 uint32_t f103_sram_agent_execute(volatile f103_sram_agent_mailbox_t *mailbox);
+uint32_t f103_sram_agent_run_internal_chain(const f103_sram_agent_chain_case_t *request,
+                                             volatile f103_sram_agent_chain_result_t *result);
+uint32_t f103_sram_agent_read_reset_flags(void);
+uint32_t f103_sram_agent_run_dwt_instruction_pair(
+    volatile f103_sram_agent_dwt_pair_result_t *result);
+void DMA1_Channel1_IRQHandler(void);
 
 #endif
