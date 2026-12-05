@@ -6,8 +6,9 @@ import { scanProfileA } from "../cli/jtag-profile-a.js";
 const profile = JSON.parse(await readFile(new URL("../targets/blue-pill-rp2350a.json", import.meta.url), "utf8"));
 const image = Buffer.from("78a56e2b", "hex");
 
-function offlineTransport({ badImage = false, failScan = false, activePin = false, wrongId = false } = {}) {
+function offlineTransport({ badImage = false, failScan = false, activePin = false, wrongId = false, sampleBits = [] } = {}) {
     const events = [];
+    const capturedTdi = [];
     const discovery = Buffer.from("7704a03b41004116ffffffff", "hex");
     if (wrongId) discovery[4] ^= 2;
     const uid = Buffer.from("1f0037000831343039303142", "hex");
@@ -40,7 +41,11 @@ function offlineTransport({ badImage = false, failScan = false, activePin = fals
                 const count = (payload[1] & 63) || 64;
                 const response = Buffer.alloc(Math.ceil(count / 8));
                 for (let bit = 0; bit < count; bit++, capturedBits++) {
-                    response[bit >> 3] |= ((discovery[(capturedBits >> 3) % 12] >>> (capturedBits & 7)) & 1) << (bit & 7);
+                    capturedTdi.push((payload[2 + (bit >> 3)] >>> (bit & 7)) & 1);
+                    const tdo = capturedBits < 192 ? (discovery[(capturedBits >> 3) % 12] >>> (capturedBits & 7)) & 1 :
+                        sampleBits[capturedBits - 192];
+                    assert.ok(tdo === 0 || tdo === 1, "unexpected captured clock");
+                    response[bit >> 3] |= tdo << (bit & 7);
                 }
                 return response;
             }
@@ -74,7 +79,7 @@ function offlineTransport({ badImage = false, failScan = false, activePin = fals
             return response;
         }
     };
-    return { probe, events };
+    return { probe, events, capturedTdi };
 }
 
 const restoredOrder = ["open SWD", "select SWD", "release SWD", "open JTAG", "release JTAG",
@@ -122,5 +127,29 @@ test("both raw captures are saved even when their IDs fail validation", async ()
     assert.deepEqual(report.rawDiscoveryHex, saved);
     assert.match(report.errors[0], /Unexpected JTAG ID/);
     assert.equal(report.restored.ack, 14);
+    assert.deepEqual(events, restoredOrder);
+});
+
+test("passive SAMPLE puts the TDO-nearest Cortex-M3 in BYPASS and saves the aligned vector", async () => {
+    const sampleBits = [...Array(9).fill(0), 0, 1, 0];
+    const { probe, events, capturedTdi } = offlineTransport({ sampleBits });
+    const bsdl = { idCode: 0x16410041, idMask: 0xffffffff, sampleOpcode: 1, boundaryLength: 2,
+        channels: [{ channel: "D0", target: "PA0", packagePin: 2, cell: 0 }] };
+    const saved = [];
+    const report = await scanProfileA({ probe, profile, image, bsdl, saveRaw: async raw => saved.push(raw.toString("hex")) });
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(capturedTdi.slice(192), [1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
+    assert.equal(report.sample.bits, 3);
+    assert.equal(saved[2], "02");
+    assert.equal(report.sample.levels[0].observed, 1);
+    assert.deepEqual(events, restoredOrder);
+});
+
+test("a BSDL revision mismatch prevents selecting a boundary instruction", async () => {
+    const { probe, events, capturedTdi } = offlineTransport();
+    const report = await scanProfileA({ probe, profile, image, bsdl: { idCode: 0x06410041, idMask: 0xffffffff } });
+    assert.match(report.errors[0], /BSDL ID does not match/);
+    assert.equal(capturedTdi.length, 192);
+    assert.equal(report.sample, undefined);
     assert.deepEqual(events, restoredOrder);
 });
