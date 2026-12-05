@@ -189,6 +189,40 @@ export class SwdMemory {
         await this.transfer(false, true, 12);
     }
 
+    /** @param {number} address @param {Buffer} data @param {{verify?:boolean}} [options] */
+    async write32Block(address, data, { verify = true } = {}) {
+        if (!Buffer.isBuffer(data) || !Number.isInteger(address) || address < 0x20000000 ||
+            address % 4 || data.length < 4 || data.length % 4 ||
+            address + data.length > 0x20005000) {
+            throw new RangeError("Expected an aligned bounded SRAM block write");
+        }
+        const words = data.length / 4;
+        let batches = 0;
+        if (this.batchEnabled) {
+            for (let offset = 0; offset < data.length;) {
+                const count = Math.min((data.length - offset) / 4, 14,
+                    (1024 - ((address + offset) & 1023)) / 4);
+                await this.setCsw(WORD_CSW);
+                const operations = [{ ap: true, read: false, address: 4, value: address + offset }];
+                for (let index = 0; index < count; index++) {
+                    operations.push({ ap: true, read: false, address: 12, value: data.readUInt32LE(offset + index * 4) });
+                }
+                operations.push({ ap: false, read: true, address: 12, value: 0 });
+                await this.batch(operations);
+                batches++;
+                offset += count * 4;
+            }
+        } else {
+            for (let offset = 0; offset < data.length; offset += 4) {
+                await this.write32(address + offset, data.readUInt32LE(offset));
+            }
+        }
+        if (verify && !(await this.readMemory(address, data.length)).equals(data)) {
+            throw new Error("SWD SRAM block write verification failed");
+        }
+        return Object.freeze({ bytes: data.length, words, batches, batched: this.batchEnabled });
+    }
+
     /** @param {number} address @param {number} value */
     async write16(address, value) {
         if (!Number.isInteger(address) || address < 0x08000000 || address > 0x0801fffe || address % 2 ||
