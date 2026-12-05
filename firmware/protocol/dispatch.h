@@ -41,7 +41,7 @@ typedef struct {
 
 typedef struct {
     probe_packet packet;
-    uint8_t data[2 + 16 * PROBE_TIMING_LIMIT];
+    uint8_t data[PROBE_MAX_PAYLOAD];
     bool self_test;
     bool enter_bootsel;
 } probe_reply;

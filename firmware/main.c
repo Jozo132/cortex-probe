@@ -125,6 +125,7 @@ void tud_cdc_tx_complete_cb(uint8_t interface) {
 }
 
 static void master_service(uint64_t now) {
+    static probe_reply reply;
     const unsigned urgent = (1u << (EVENT_STOP - 1)) | (1u << (EVENT_EXPIRY - 1)) | (1u << (EVENT_STIMULUS - 1));
     if (!bootsel_deadline && tx_offset == tx_size && !(pending_events & urgent)) {
         if (ingress_offset == ingress_size) {
@@ -137,7 +138,6 @@ static void master_service(uint64_t now) {
             if (received == PROBE_RX_INVALID) {
                 ++state.bad_frames;
             } else if (received == PROBE_RX_PACKET) {
-                probe_reply reply;
                 bool loopback = state.session.loopback;
                 bool stopped = state.session.stopped;
                 probe_dispatch(&state, &request, &reply, now);
