@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 1,
+  "source": "physical",
+  "mode": "chain",
+  "state": 2,
+  "status": 0,
+  "serial": "06CA3118C2203560",
+  "addresses": {
+    "loadAddress": 536871936,
+    "vectorAddress": 536871936,
+    "entryAddress": 536874993,
+    "returnTrapAddress": 536877309,
+    "bssStart": 536877312,
+    "bssLength": 2088,
+    "stackBottom": 536887296,
+    "stackPointer": 536891392,
+    "resultAddress": 536886784,
+    "resultLength": 512,
+    "completionAddress": 536886784,
+    "completionValue": 1397899597
+  },
+  "agentSha256": "6eb4528b4454f8d9978ea614b374189c634dd1c736c67ff88e558c75f7fbb3a6",
+  "observerSha256": "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375",
+  "target": {
+    "deviceId": 537093136,
+    "uid": "1f0037000831343039303142",
+    "systemClockHz": 8000000
+  },
+  "swd": {
+    "halfPeriodUs": 2
+  },
+  "clockSnapshot": {
+    "rccCr": 13955,
+    "rccCfgr": 0
+  },
+  "upload": {
+    "bytes": 5376,
+    "writeMs": 2016.3608419999996,
+    "readMs": 398.5394720000004,
+    "writeBytesPerSecond": 2666.1894478508234,
+    "readBytesPerSecond": 13489.253581386776
+  },
+  "cleanup": "full-sram-and-core-restored-flash-observer-acknowledged",
+  "seed": 0,
+  "batch": 2,
+  "resultChecksum": 1406563823,
+  "rawMailbox": "TUFSUwEAAAAAAgAAAgAAAAIAAAAAAAAAAwAAAAAAAAAAAAAABgAAAAASegAAAAAAAAsAAEAHAAAABgAAiQMAAEADAACjAgAAgAEAAJcHAABAAQAANwcAACABAACfAgAAAAAAAAAAAAAAAAAAAAAAAAcAAAAIAAAAAQAAAAAAAAA/AAAABgAAAFNaAADBWgAA3gXfBeAF4QXgBeAF4AXgBQcAAAABAAAAAQAAAAAAAAA3AAAAAAAAAAAAAAAAAAAA3gX+yv7K/sr+yv7K/sr+ygcAAAAEAAAAAQAAAAAAAAA3AAAAAAAAAAAAAAAAAAAA4AXgBeAF4QX+yv7K/sr+ygcAAAACAAAAAQAAAAAAAAA/AAAABgAAAEceAACvHgAA3gXgBf7K/sr+yv7K/sr+ygcAAAAGAAAAAQAAAAAAAAA/AAAABgAAAFc+AAC/PgAA3gXgBeAF3wXgBeAF/sr+ygcAAAADAAAAAQAAAAAAAAA3AAAAAAAAAAAAAAAAAAAA3gXhBeIF/sr+yv7K/sr+ygAAAAAAAAAAAAAAAA0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADFNU1KFOuAU73XWUwIAAAA=",
+  "results": [
+    {
+      "sequence": 2,
+      "batch": "chain-held-out",
+      "index": 0,
+      "parameters": {
+        "itemCount": 2816,
+        "repetitions": 1856
+      },
+      "effectiveSeed": 7,
+      "itemCount": 8,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 63,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 23123,
+      "secondaryCycles": 23233,
+      "expectedChecksum": 98502110,
+      "forwardChecksum": 98633184,
+      "reverseChecksum": 98567648,
+      "timerTicks": 98567648
+    },
+    {
+      "sequence": 2,
+      "batch": "chain-held-out",
+      "index": 1,
+      "parameters": {
+        "itemCount": 1536,
+        "repetitions": 905
+      },
+      "effectiveSeed": 7,
+      "itemCount": 1,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 55,
+      "measurementOverheadCycles": 0,
+      "primaryCycles": 0,
+      "secondaryCycles": 0,
+      "expectedChecksum": 3405645278,
+      "forwardChecksum": 3405695742,
+      "reverseChecksum": 3405695742,
+      "timerTicks": 3405695742
+    },
+    {
+      "sequence": 2,
+      "batch": "chain-held-out",
+      "index": 2,
+      "parameters": {
+        "itemCount": 832,
+        "repetitions": 675
+      },
+      "effectiveSeed": 7,
+      "itemCount": 4,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 55,
+      "measurementOverheadCycles": 0,
+      "primaryCycles": 0,
+      "secondaryCycles": 0,
+      "expectedChecksum": 98567648,
+      "forwardChecksum": 98633184,
+      "reverseChecksum": 3405695742,
+      "timerTicks": 3405695742
+    },
+    {
+      "sequence": 2,
+      "batch": "chain-held-out",
+      "index": 3,
+      "parameters": {
+        "itemCount": 384,
+        "repetitions": 1943
+      },
+      "effectiveSeed": 7,
+      "itemCount": 2,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 63,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 7751,
+      "secondaryCycles": 7855,
+      "expectedChecksum": 98567646,
+      "forwardChecksum": 3405695742,
+      "reverseChecksum": 3405695742,
+      "timerTicks": 3405695742
+    },
+    {
+      "sequence": 2,
+      "batch": "chain-held-out",
+      "index": 4,
+      "parameters": {
+        "itemCount": 320,
+        "repetitions": 1847
+      },
+      "effectiveSeed": 7,
+      "itemCount": 6,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 63,
+      "measurementOverheadCycles": 6,
+      "primaryCycles": 15959,
+      "secondaryCycles": 16063,
+      "expectedChecksum": 98567646,
+      "forwardChecksum": 98502112,
+      "reverseChecksum": 98567648,
+      "timerTicks": 3405695742
+    },
+    {
+      "sequence": 2,
+      "batch": "chain-held-out",
+      "index": 5,
+      "parameters": {
+        "itemCount": 288,
+        "repetitions": 671
+      },
+      "effectiveSeed": 7,
+      "itemCount": 3,
+      "repetitions": 1,
+      "status": 0,
+      "flags": 55,
+      "measurementOverheadCycles": 0,
+      "primaryCycles": 0,
+      "secondaryCycles": 0,
+      "expectedChecksum": 98633182,
+      "forwardChecksum": 3405645282,
+      "reverseChecksum": 3405695742,
+      "timerTicks": 3405695742
+    }
+  ]
+}
