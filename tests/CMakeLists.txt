@@ -23,6 +23,15 @@ target_include_directories(probe_connected_tests PRIVATE ../firmware)
 target_compile_definitions(probe_connected_tests PRIVATE PROBE_PROFILE_CONNECTED=1 PROBE_PROFILE_NAME="blackpill-bluepill-profile-a")
 target_compile_options(probe_connected_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_connected_core COMMAND probe_connected_tests)
+add_executable(probe_capture_sim_tests test_capture_sim.c ../firmware/analyzer/capture.c
+	../firmware/protocol/wire.c ../firmware/protocol/dispatch.c ../firmware/resource/manager.c
+	../firmware/board/gpio_lease.c ../firmware/safety/session.c ../firmware/scheduler/timing.c)
+set_target_properties(probe_capture_sim_tests PROPERTIES C_STANDARD 11)
+target_include_directories(probe_capture_sim_tests PRIVATE mocks ../firmware)
+target_compile_definitions(probe_capture_sim_tests PRIVATE PROBE_CAPTURE_WORDS=4096 PROBE_PROFILE_CONNECTED=1
+	PROBE_PROFILE_NAME="blackpill-bluepill-profile-a")
+target_compile_options(probe_capture_sim_tests PRIVATE ${PROBE_TEST_OPTIONS})
+add_test(NAME probe_capture_sim COMMAND probe_capture_sim_tests)
 add_executable(probe_board_tests test_onboard.c ../firmware/board/onboard.c ../firmware/board/gpio_lease.c
 			   ../firmware/resource/manager.c ../firmware/safety/session.c)
 target_include_directories(probe_board_tests PRIVATE mocks ../firmware)

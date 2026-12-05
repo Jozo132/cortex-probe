@@ -366,6 +366,34 @@ export class CortexProbe extends EventEmitter {
         cancel: async () => { await this.request(0x0603); }
     };
 
+    captureStream = {
+        /** @param {{hz: number, width: number, mask?: number}} config */
+        start: async ({ hz, width, mask = (1 << width) - 1 }) => {
+            if (!Number.isInteger(hz) || hz < 10000 || hz > 200000 || ![1, 2, 4, 8, 16].includes(width) ||
+                !Number.isInteger(mask) || mask < 1 || mask >= 2 ** width) throw new RangeError("Invalid capture stream configuration");
+            const data = Buffer.alloc(7);
+            data.writeUInt32LE(hz);
+            data.writeUInt16LE(mask, 4);
+            data[6] = width;
+            await this.request(0x0620, data);
+        },
+        status: async () => {
+            const data = await this.request(0x0621);
+            if (data.length !== 18 || ![0, 1, 3].includes(data[0])) throw new Error("Invalid capture stream status");
+            const divisor256 = data.readUInt32LE(6);
+            return { state: data[0] === 0 ? "idle" : data[0] === 1 ? "running" : "overflow", width: data[1],
+                sampleHz: divisor256 ? 256 * data.readUInt32LE(2) / divisor256 : 0,
+                blocksRead: data.readUInt32LE(10), overruns: data.readUInt32LE(14) };
+        },
+        read: async () => {
+            const data = await this.request(0x0622);
+            if (!data.length) return null;
+            if (data.length !== 516) throw new Error("Invalid capture stream block");
+            return { sequence: data.readUInt32LE(), packed: data.subarray(4) };
+        },
+        cancel: async () => { await this.request(0x0623); }
+    };
+
     timing = {
         /** @param {number[]} offsetsUs */
         start: async offsetsUs => {

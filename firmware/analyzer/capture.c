@@ -21,12 +21,39 @@ static struct {
     pio_program_t program;
 } capture;
 
+enum { STREAM_RING_BITS = 9, STREAM_WORDS = (1 << STREAM_RING_BITS) / sizeof(uint32_t),
+       STREAM_REPLY_SIZE = sizeof(uint32_t) * (1 + STREAM_WORDS) };
+_Static_assert(STREAM_REPLY_SIZE <= sizeof(((probe_reply *)0)->data), "stream block exceeds reply buffer");
+static _Alignas(1 << STREAM_RING_BITS) uint32_t stream_blocks[2][STREAM_WORDS];
+static struct {
+    probe_pio_dma lease;
+    pio_program_t program;
+    uint16_t instruction;
+    uint32_t dma_mask, stall, sequence, word_mask, clock, divisor;
+    uint8_t width, state;
+} stream;
+
+static void stream_stop(probe_resources *resources, uint8_t state) {
+    if (stream.lease.pio) {
+        stream.lease.pio->fdebug = stream.stall;
+        probe_pio_dma_release(resources, &stream.lease);
+        dma_hw->intr = stream.dma_mask;
+    }
+    stream.state = state;
+}
+
+static bool stream_overrun(void) {
+    return (dma_hw->intr & stream.dma_mask) == stream.dma_mask ||
+        (stream.lease.pio->fdebug & stream.stall);
+}
+
 static void release(probe_resources *resources) {
     capture.lease.pio->fdebug = UINT32_C(1) << (PIO_FDEBUG_RXSTALL_LSB + capture.lease.sms[0]);
     probe_pio_dma_release(resources, &capture.lease);
 }
 
 void probe_capture_cancel(probe_resources *resources) {
+    stream_stop(resources, CAP_IDLE);
     if (capture.state == CAP_RUNNING) release(resources);
     capture.state = CAP_IDLE;
     capture.total = 0;
@@ -36,6 +63,7 @@ void probe_capture_cancel(probe_resources *resources) {
 }
 
 void probe_capture_service(probe_resources *resources) {
+    if (stream.state == CAP_RUNNING && stream_overrun()) stream_stop(resources, CAP_OVERFLOW);
     if (capture.state != CAP_RUNNING) return;
     uint32_t stall = UINT32_C(1) << (PIO_FDEBUG_RXSTALL_LSB + capture.lease.sms[0]);
     uint8_t next = CAP_RUNNING;
@@ -62,7 +90,7 @@ static uint16_t start(probe_resources *resources, const probe_packet *request) {
         (width ? (mode == 4 || (mask & ~((UINT32_C(1) << width) - 1))) : total > CAP_SAMPLES) ||
         (mode == 4 && total < 5) ||
         ((mode == 1 || mode == 2) ? pin > 15 : pin != 0)) return STATUS_INVALID;
-    if (capture.state == CAP_RUNNING) return STATUS_CONFLICT;
+    if (capture.state == CAP_RUNNING || stream.state == CAP_RUNNING) return STATUS_CONFLICT;
 
     uint32_t clock = clock_get_hz(clk_sys);
     uint32_t divisor = (uint32_t)(((uint64_t)clock * 256 + hz) / (2 * hz));
@@ -123,11 +151,99 @@ static uint16_t sample_at(uint index) {
     return (uint16_t)(capture.samples[word] >> shift) & capture.mask;
 }
 
+static uint16_t stream_command(probe_resources *resources, const probe_packet *request,
+                               uint8_t *reply, size_t capacity, uint32_t *reply_size) {
+    if (request->command == CMD_STREAM_START) {
+        if (request->size != 7) return STATUS_INVALID;
+        uint32_t hz = probe_get32(request->payload);
+        uint16_t mask = probe_get16(request->payload + 4);
+        uint8_t width = request->payload[6];
+        if (width != 1 && width != 2 && width != 4 && width != 8 && width != 16) return STATUS_INVALID;
+        if (hz < 10000 || hz > 200000 || !mask || (mask >> width)) return STATUS_INVALID;
+        if (capture.state == CAP_RUNNING || stream.state == CAP_RUNNING) return STATUS_CONFLICT;
+        stream.instruction = pio_encode_in(pio_pins, width);
+        stream.program = (pio_program_t){.instructions = &stream.instruction, .length = 1, .origin = -1};
+        probe_claim claims[17] = {{RES_BUFFER, 0, true}};
+        for (uint8_t pin = 0; pin < width; ++pin) claims[pin + 1] = (probe_claim){RES_GPIO, pin, false};
+        if (!probe_pio_dma_claim(resources, &stream.lease, CAP_OWNER, &stream.program, 1, 2, claims, width + 1u))
+            return STATUS_CONFLICT;
+
+        PIO pio = stream.lease.pio;
+        uint sm = stream.lease.sms[0];
+        stream.clock = clock_get_hz(clk_sys);
+        stream.divisor = (uint32_t)(((uint64_t)stream.clock * 256 + hz / 2) / hz);
+        stream.width = width;
+        stream.sequence = stream.word_mask = stream.dma_mask = 0;
+        for (uint shift = 0; shift < 32; shift += width) stream.word_mask |= (uint32_t)mask << shift;
+        pio_sm_config config = pio_get_default_sm_config();
+        sm_config_set_in_pins(&config, 0);
+        sm_config_set_in_shift(&config, true, true, 32);
+        sm_config_set_fifo_join(&config, PIO_FIFO_JOIN_RX);
+        sm_config_set_wrap(&config, stream.lease.offset, stream.lease.offset);
+        sm_config_set_clkdiv_int_frac8(&config, stream.divisor / 256, (uint8_t)stream.divisor);
+        pio_sm_init(pio, sm, stream.lease.offset, &config);
+        stream.stall = UINT32_C(1) << (PIO_FDEBUG_RXSTALL_LSB + sm);
+        pio->fdebug = stream.stall;
+        for (uint index = 0; index < 2; ++index) {
+            uint channel = stream.lease.channels[index];
+            stream.dma_mask |= UINT32_C(1) << channel;
+            dma_channel_config dma = dma_channel_get_default_config(channel);
+            channel_config_set_read_increment(&dma, false);
+            channel_config_set_write_increment(&dma, true);
+            channel_config_set_ring(&dma, true, STREAM_RING_BITS);
+            channel_config_set_chain_to(&dma, stream.lease.channels[index ^ 1u]);
+            channel_config_set_dreq(&dma, pio_get_dreq(pio, sm, false));
+            dma_channel_configure(channel, &dma, stream_blocks[index], &pio->rxf[sm], STREAM_WORDS, false);
+        }
+        dma_hw->intr = stream.dma_mask;
+        dma_channel_start(stream.lease.channels[0]);
+        pio_sm_set_enabled(pio, sm, true);
+        stream.state = CAP_RUNNING;
+    } else if (request->size) {
+        return STATUS_INVALID;
+    } else if (request->command == CMD_STREAM_CANCEL) {
+        stream_stop(resources, CAP_IDLE);
+    } else if (request->command == CMD_STREAM_STATUS) {
+        if (capacity < 18) return STATUS_INVALID;
+        reply[0] = stream.state;
+        reply[1] = stream.width;
+        probe_put32(reply + 2, stream.clock);
+        probe_put32(reply + 6, stream.divisor);
+        probe_put32(reply + 10, stream.sequence);
+        probe_put32(reply + 14, stream.state == CAP_OVERFLOW ? 1 : 0);
+        *reply_size = 18;
+    } else if (stream.state != CAP_RUNNING) {
+        return STATUS_CONFLICT;
+    } else {
+        uint index = stream.sequence & 1u;
+        uint32_t flag = UINT32_C(1) << stream.lease.channels[index];
+        if (!(dma_hw->intr & flag)) return 0;
+        if (!stream_overrun()) {
+            if (capacity < STREAM_REPLY_SIZE) return STATUS_INVALID;
+            probe_put32(reply, stream.sequence);
+            for (uint word = 0; word < STREAM_WORDS; ++word) {
+                probe_put32(reply + 4 + word * 4, stream_blocks[index][word] & stream.word_mask);
+            }
+            if (!stream_overrun()) {
+                dma_hw->intr = flag;
+                ++stream.sequence;
+                *reply_size = STREAM_REPLY_SIZE;
+                return 0;
+            }
+        }
+        stream_stop(resources, CAP_OVERFLOW);
+        return STATUS_CONFLICT;
+    }
+    return 0;
+}
+
 uint16_t probe_capture_command(probe_resources *resources, const probe_packet *request,
-                               uint8_t *reply, uint32_t *reply_size) {
+                               uint8_t *reply, size_t capacity, uint32_t *reply_size) {
+    if (request->command >= CMD_STREAM_START && request->command <= CMD_STREAM_CANCEL)
+        return stream_command(resources, request, reply, capacity, reply_size);
     if (request->command == CMD_CAPTURE_START) return start(resources, request);
     if (request->command == CMD_CAPTURE_LIMITS) {
-        if (request->size) return STATUS_INVALID;
+        if (request->size || capacity < 3) return STATUS_INVALID;
         probe_put16(reply, PROBE_CAPTURE_WORDS);
         reply[2] = capture.width;
         *reply_size = 3;
@@ -136,7 +252,8 @@ uint16_t probe_capture_command(probe_resources *resources, const probe_packet *r
         if (capture.state != CAP_DONE || !capture.width) return STATUS_CONFLICT;
         uint offset = probe_get16(request->payload), count = probe_get16(request->payload + 2);
         uint bits = (uint)capture.total * capture.width, words = (bits + 31) / 32;
-        if (!count || count > 64 || offset >= words || count > words - offset) return STATUS_INVALID;
+        if (!count || count > 64 || offset >= words || count > words - offset || count > capacity / 4)
+            return STATUS_INVALID;
         uint32_t word_mask = 0;
         for (uint shift = 0; shift < 32; shift += capture.width) word_mask |= (uint32_t)capture.mask << shift;
         for (uint index = 0; index < count; ++index) {
@@ -149,7 +266,8 @@ uint16_t probe_capture_command(probe_resources *resources, const probe_packet *r
         if (request->size != 4) return STATUS_INVALID;
         if (capture.state != CAP_DONE) return STATUS_CONFLICT;
         uint offset = probe_get16(request->payload), max_runs = probe_get16(request->payload + 2);
-        if (!max_runs || max_runs > 64 || offset >= capture.total) return STATUS_INVALID;
+        if (!max_runs || max_runs > 64 || offset >= capture.total || capacity < 2 || max_runs > (capacity - 2) / 4)
+            return STATUS_INVALID;
         uint limit = offset + 1024;
         if (limit > capture.total) limit = capture.total;
         uint runs = 0;
@@ -167,7 +285,8 @@ uint16_t probe_capture_command(probe_resources *resources, const probe_packet *r
         if (request->size != 4) return STATUS_INVALID;
         uint16_t offset = probe_get16(request->payload), count = probe_get16(request->payload + 2);
         if (capture.state != CAP_DONE) return STATUS_CONFLICT;
-        if (!count || count > CAP_MAX_READ || offset > capture.total || count > capture.total - offset) return STATUS_INVALID;
+        if (!count || count > CAP_MAX_READ || offset > capture.total || count > capture.total - offset || count > capacity / 2)
+            return STATUS_INVALID;
         for (uint16_t index = 0; index < count; ++index) {
             probe_put16(reply + index * 2, sample_at(offset + index));
         }
@@ -177,6 +296,7 @@ uint16_t probe_capture_command(probe_resources *resources, const probe_packet *r
     } else if (request->command == CMD_CAPTURE_CANCEL) {
         probe_capture_cancel(resources);
     } else {
+        if (capacity < 19) return STATUS_INVALID;
         reply[0] = capture.state;
         probe_put16(reply + 1, capture.total);
         probe_put32(reply + 3, capture.clock);

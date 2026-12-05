@@ -462,6 +462,33 @@ test("target metadata remains offline and board policies deny target operations"
     assert.equal(target.memory[0].size, 65536);
 });
 
+test("capture stream reports empty reads, ordered block identifiers and overruns", async () => {
+    const channel = link();
+    const probe = await CortexProbe.connect({ transport: channel.transport });
+    const exchange = async (pending, command, payload, reply) => {
+        await Promise.resolve();
+        const packet = channel.requests.shift();
+        assert.equal(packet.command, command);
+        assert.deepEqual(packet.payload, payload);
+        channel.send({ ...packet, flags: 1, payload: reply });
+        return pending;
+    };
+    const empty = Buffer.alloc(0);
+    await exchange(probe.captureStream.start({ hz: 10000, width: 2, mask: 1 }), 0x0620, Buffer.of(16, 39, 0, 0, 1, 0, 2), empty);
+    assert.equal(await exchange(probe.captureStream.read(), 0x0622, empty, empty), null);
+    const block = Buffer.alloc(516, 0x55);
+    block.writeUInt32LE(7);
+    assert.deepEqual(await exchange(probe.captureStream.read(), 0x0622, empty, block), { sequence: 7, packed: block.subarray(4) });
+    const status = Buffer.alloc(18);
+    status[0] = 3;
+    status.writeUInt32LE(8, 10);
+    status.writeUInt32LE(1, 14);
+    assert.deepEqual(await exchange(probe.captureStream.status(), 0x0621, empty, status),
+        { state: "overflow", width: 0, sampleHz: 0, blocksRead: 8, overruns: 1 });
+    await exchange(probe.captureStream.cancel(), 0x0623, empty, empty);
+    await probe.close();
+});
+
 test("bounded stimulus uses timed events, job IDs and independent completion notifications", async () => {
     const channel = link();
     const probe = await CortexProbe.connect({ transport: channel.transport });

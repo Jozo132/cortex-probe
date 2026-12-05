@@ -15,6 +15,7 @@ enum {
     CMD_CAPTURE_START = 0x0600, CMD_CAPTURE_STATUS, CMD_CAPTURE_READ, CMD_CAPTURE_CANCEL,
     CMD_CAPTURE_PACKED_READ, CMD_CAPTURE_LIMITS, CMD_CAPTURE_RLE_READ,
     CMD_STIMULUS_START = 0x0610, CMD_STIMULUS_STATUS, CMD_STIMULUS_CANCEL,
+    CMD_STREAM_START = 0x0620, CMD_STREAM_STATUS, CMD_STREAM_READ, CMD_STREAM_CANCEL,
     CMD_LOOPBACK = 0x0700, CMD_AUTHORIZE = 0x0800,
     CMD_KEEPALIVE, CMD_RELEASE, CMD_STOP, CMD_RECOVER, CMD_BOOTSEL = 0x0a00, CMD_EVENT = 0x00f0
 };
@@ -34,7 +35,7 @@ typedef struct {
     uint8_t (*internal_test)(probe_resources *resources, uint8_t test, uint32_t *detail);
     size_t (*platform_report)(uint8_t *data);
     size_t (*cpu_activity)(uint8_t *data);
-    uint16_t (*capture_command)(probe_resources *, const probe_packet *, uint8_t *, uint32_t *);
+    uint16_t (*capture_command)(probe_resources *, const probe_packet *, uint8_t *, size_t, uint32_t *);
     uint16_t (*swd_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     void (*quiesce)(probe_resources *);
 } probe_state;

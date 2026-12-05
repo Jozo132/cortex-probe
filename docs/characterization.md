@@ -28,6 +28,22 @@ Values alternated between zero and the mask. Finite capture, Master status, and 
 
 Two unchanged `--suite all` passes completed 566 frames each without reflashing between runs (23.87 and 23.90 frames/s; 73,601 SWD transfers each). Fresh exact-image replay of each pass produced 558 matches and eight inconclusive VREFINT cases, with no mismatches. The asynchronous timing and recovery observations concern the RP2350 probe and are not replayed by the STM32 emulator.
 
+## Continuous Capture Investigation
+
+Probe build `128b8bd9ebc37234b083d41e` stopped answering Master requests during passive streaming at 10 kHz, width 16, mask 1. The installer ELF, map, UF2, configuration, source diff, and SDK revision `a1438dff1d38bd9c65dbd693f0e5db4b9ae91779` are retained locally under `build/evidence-archive/stream-lockup-128b8bd9ebc37234b083d41e/`. The matching application UF2 SHA-256 is `07fd1eb21bc06525d44540827251ef8f61cefccbaf3ff59b53fe13159e585557`.
+
+The `probe_capture_sim` CTest compiles the production capture and dispatcher code against a deterministic SDK shim. With the archived header, AddressSanitizer reports a write past the reply object on the first full stream read: the payload is 516 bytes and the original reply storage is 258 bytes. With protocol-sized reply storage, the native scenario passes eight ordered blocks, host-stall overrun, restart, cancellation, injected RX stall, and lease expiry. Master keeps the larger reply in static storage rather than stacking it with the encoder's scratch buffer.
+
+| Validation layer | Status |
+| --- | --- |
+| Native capture/dispatch with ASan and UBSan | Original overflow reproduced; corrected scenario passes |
+| Connected Profile A firmware build | Corrected image compiles; not deployed |
+| Original RP2350 firmware binary in Cortex-emu | Exact first-block fault reproduced; see [archive replay](rp2350-streaming.md) |
+| Corrected exact-binary virtual USB/PIO/DMA | Ordered blocks, paced IN, 80 ms IN stall, overflow, and restart passed |
+| Corrected physical streaming and watchdog recovery | Not verified |
+
+Do not deploy experimental streaming builds before native and binary simulation gates pass. If Master remains unresponsive, use the physical ROM BOOTSEL procedure and the retained verified connected-profile image `0ae982081fbbb64fb08beade`; never restore the legacy standalone backup with the target attached.
+
 ## Earlier STM32F103 Characterization
 
 These observations are from one connected Profile A assembly, not a population study. The target reports DP ID `1ba01477`, MEM-AP ID `14770011`, CPUID `411fc231`, DBGMCU ID `20036410` and UID `0037001f3034310842313039`. Its flash-size word reports 128 KiB although the board is nominally an STM32F103C8 (64 KiB); this does not establish device authenticity or usable capacity beyond the tested region.

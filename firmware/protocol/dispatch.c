@@ -44,7 +44,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"asyncStimulus\":" SWD_CONFIGURED ","
     "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
-    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true}";
+    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true}";
 
 static void put_time(uint8_t *data, uint64_t time) {
     probe_put32(data, (uint32_t)time);
@@ -81,6 +81,7 @@ static bool allowed_during_stimulus(uint16_t command) {
         case CMD_SWD_STATS:
         case CMD_CAPTURE_START: case CMD_CAPTURE_STATUS: case CMD_CAPTURE_READ: case CMD_CAPTURE_CANCEL:
         case CMD_CAPTURE_PACKED_READ: case CMD_CAPTURE_LIMITS: case CMD_CAPTURE_RLE_READ:
+        case CMD_STREAM_START: case CMD_STREAM_STATUS: case CMD_STREAM_READ: case CMD_STREAM_CANCEL:
         case CMD_STIMULUS_STATUS: case CMD_STIMULUS_CANCEL:
         case CMD_KEEPALIVE: case CMD_RELEASE: case CMD_STOP:
             return true;
@@ -90,12 +91,15 @@ static bool allowed_during_stimulus(uint16_t command) {
 
 void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply *reply,
                     uint64_t now) {
+    _Static_assert(sizeof(info) - 1 <= PROBE_MAX_PAYLOAD, "info exceeds protocol payload");
+    _Static_assert(sizeof(capabilities) - 1 <= PROBE_MAX_PAYLOAD, "capabilities exceed protocol payload");
+    _Static_assert(2 + 16 * PROBE_TIMING_LIMIT <= sizeof(reply->data), "timing read exceeds reply buffer");
     probe_session *session = &state->session;
     reply->packet = (probe_packet){PROBE_VERSION, PROBE_RESPONSE, request->command, request->id, 0, NULL};
     reply->self_test = false;
     reply->enter_bootsel = false;
     uint16_t status = 0;
-    if (request->flags || !request->id) {
+    if (request->flags || !request->id || request->size > PROBE_MAX_PAYLOAD || (request->size && !request->payload)) {
         status = STATUS_INVALID;
     } else if (request->version != PROBE_VERSION) {
         status = STATUS_VERSION;
@@ -344,12 +348,17 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_CAPTURE_PACKED_READ:
             case CMD_CAPTURE_LIMITS:
             case CMD_CAPTURE_RLE_READ:
+            case CMD_STREAM_START:
+            case CMD_STREAM_STATUS:
+            case CMD_STREAM_READ:
+            case CMD_STREAM_CANCEL:
                 if (!state->capture_command) {
                     status = STATUS_UNSUPPORTED;
                 } else if (session->mode != PROBE_OBSERVE && !probe_gpio_service(&state->gpio_lease, now)) {
                     status = STATUS_DENIED;
                 } else {
-                    status = state->capture_command(&session->resources, request, reply->data, &reply->packet.size);
+                    status = state->capture_command(&session->resources, request, reply->data,
+                                                    sizeof reply->data, &reply->packet.size);
                 }
                 break;
             case CMD_TIMING_READ:
@@ -394,10 +403,15 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 break;
         }
     }
+    if (!status && (reply->packet.size > PROBE_MAX_PAYLOAD ||
+                    (!reply->packet.payload && reply->packet.size > sizeof(reply->data)))) {
+        status = STATUS_INVALID;
+    }
     if (status) {
         reply->packet.flags |= PROBE_ERROR;
         probe_put16(reply->data, status);
         reply->packet.size = 2;
+        reply->packet.payload = reply->data;
     }
     if (!reply->packet.payload && reply->packet.size) {
         reply->packet.payload = reply->data;
