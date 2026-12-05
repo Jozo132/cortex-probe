@@ -8,7 +8,7 @@
 
 enum {
     CMD_INFO = 1, CMD_CAPABILITIES, CMD_SELF_TEST, CMD_DIAGNOSTICS, CMD_ECHO, CMD_NEGOTIATE,
-    CMD_INTERNAL_TEST, CMD_PLATFORM_REPORT, CMD_CPU_ACTIVITY,
+    CMD_INTERNAL_TEST, CMD_PLATFORM_REPORT, CMD_CPU_ACTIVITY, CMD_RECOVERY_STATUS,
     CMD_GPIO_INPUT = 0x0100, CMD_GPIO_STATUS, CMD_GPIO_RECEIVE, CMD_GPIO_SNAPSHOT, CMD_GPIO_RELEASE, CMD_GPIO_DRIVE_BATCH,
     CMD_SWD_BEGIN = 0x0400, CMD_SWD_SELECT, CMD_SWD_TRANSFER, CMD_SWD_STATS, CMD_SWD_BATCH,
     CMD_TIMING_START = 0x0500, CMD_TIMING_READ, CMD_TIMING_CANCEL,
@@ -25,6 +25,8 @@ typedef struct {
     probe_session session;
     probe_timing timing;
     probe_gpio_lease gpio_lease;
+    uint32_t reset_reason, reset_progress;
+    bool recovery_only;
     const probe_gpio_io *gpio_io;
     uint16_t (*gpio_drive_batch)(probe_gpio_lease *, const probe_packet *);
     uint16_t (*stimulus_command)(probe_gpio_lease *, const probe_packet *, uint8_t *, uint32_t *);

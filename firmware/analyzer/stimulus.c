@@ -4,13 +4,13 @@
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
-#include "hardware/watchdog.h"
 #include "pico/time.h"
 #include "protocol/dispatch.h"
 #include "resource/pio_dma.h"
+#include "safety/progress_watchdog.h"
 #include "swd/master.h"
 
-enum { STIMULUS_OWNER = 6, MAX_PATTERNS = 64, MAX_DRIVE_US = 8000, WATCHDOG_MS = 20 };
+enum { STIMULUS_OWNER = 6, MAX_PATTERNS = 64, MAX_DRIVE_US = 8000 };
 
 enum { PATTERN_PULL = 4, PATTERN_WAIT = 7, PROGRAM_HALT = 12 };
 static uint16_t code[PROGRAM_HALT + 1];
@@ -33,7 +33,7 @@ bool probe_stimulus_active(void) {
 static void finish(uint16_t result) {
     bool passive = board_data_prepare(job.mask) && board_data_inputs_valid(job.mask);
     probe_pio_dma_release(job.resources, &job.engine);
-    if (passive) watchdog_disable();
+    probe_watchdog_end_drive(passive);
     job.result = passive ? result : STATUS_CONFLICT;
     job.completion = job.report;
 }
@@ -97,8 +97,7 @@ static uint16_t start(probe_gpio_lease *lease, uint32_t mask, uint32_t count, ui
     dma_channel_configure(channel, &dma, &pio->txf[sm], job.patterns, count, true);
 
     if (board_data_inputs_valid(mask) && probe_swd_master_locked_inputs(lease->session, mask, time_us_64()) &&
-        probe_gpio_service(lease, time_us_64())) {
-        watchdog_enable(WATCHDOG_MS, false);
+        probe_gpio_service(lease, time_us_64()) && probe_watchdog_begin_drive()) {
         for (unsigned pin = 0; pin < 16; ++pin) {
             if (!(mask & (UINT32_C(1) << pin))) continue;
             gpio_set_drive_strength(pin, GPIO_DRIVE_STRENGTH_2MA);

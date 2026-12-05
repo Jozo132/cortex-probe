@@ -41,7 +41,7 @@ The `probe_capture_sim` CTest compiles the production capture and dispatcher cod
 | Original RP2350 firmware binary in Cortex-emu | Exact first-block fault reproduced; see [archive replay](rp2350-streaming.md) |
 | Corrected exact-binary virtual USB/PIO/DMA | Ordered blocks, paced IN, 80 ms IN stall, overflow, and restart passed |
 | Corrected physical streaming | Passed on connected Profile A; see below |
-| System watchdog recovery | Not verified |
+| System watchdog recovery | Exact Profile A ELF passed virtual core 0 and core 1 stall recovery and capture restart after an explicit virtual power cycle; not verified on hardware |
 
 Do not deploy experimental streaming builds before native and binary simulation gates pass. If Master remains unresponsive, use the physical ROM BOOTSEL procedure and the retained verified connected-profile image `0ae982081fbbb64fb08beade`; never restore the legacy standalone backup with the target attached.
 
@@ -52,6 +52,18 @@ The original passive settings (10 kHz, width 16, mask 1) returned the first 512-
 At width 16, two-second runs at 25, 50, 100, and 200 kHz delivered approximately 50, 100, 200, and 400 kB/s packed, respectively. The 200 kHz run received 1,562 ordered blocks and 98 overlapping INFO replies (worst measured latency 0.62 ms), with no reported overrun. Firmware allocates two 512-byte DMA blocks; no instrument measured occupancy high-water marks or the exact dropped-sample count after overflow. The original passive failure did not recur on this tested setup.
 
 Two subsequent full characterization passes completed 566 frames each without reflashing either MCU between runs (23.39 and 23.38 frames/s). Fresh differential replay produced 558 matches, eight inconclusive VREFINT cases, and no mismatches per pass. The STM32 observer image was not rewritten. Raw reports and flash backup remain outside Git.
+
+### Experimental System Watchdog
+
+`PROBE_SYSTEM_WATCHDOG` defaults to OFF. The experiment only feeds after a completed foreground pass and a fresh worker acknowledgment. An active stimulus retains its existing 20 ms drive watchdog and cannot renew the system progress deadline. A system watchdog reboot keeps external operations disabled and reports the retained reset reason and last progress stage through Master command `0x000a` (reason and stage as little-endian 32-bit values, then a one-byte recovery flag). Stage values are 1 boot, 2 USB, 3 capture, 4 Master, 5 worker, and 6 stimulus drive. Recovery blocks experiments and DAP while keeping read-only Master identification and BOOTSEL available.
+
+Native tests verify recovery authorization, watchdog countdown and pause, timeout and forced reset causes, scratch retention, and GPIO output-enable reset. The exact watchdog-enabled `blackpill-bluepill-profile-a` ELF (`watchdog-experiment`) had SHA-256 `bd494fe557b6c0865d7b64ba75259973fa06e771856579e87236b1d8d30318b5`. The virtual runs used A2 ROM and the pinned Cortex-emu revision `6d2d9b6472c7923b6311823cb62888c956831968`. The configured system watchdog timeout was 1,000 ms.
+
+The image survived paced USB IN, 80 ms of IN starvation with overflow and stream restart, and 1.1 seconds of virtual idle without reset. The emulated watchdog countdown expired in each independent core-stall run during continuous capture. For both cores, the last firmware `WATCHDOG_LOAD` write was observed 149,999,920 shared clock cycles before reset (approximately 1.000000 s at 150 MHz); the last pre-reset timer sample was 1,000,000 virtual microseconds after the reload sample. Both reboots re-enumerated USB and reported the timer cause and retained stage (4 after the core 0 stall, 2 after the core 1 stall). The stage identifies the last recorded activity, not the stalled core.
+
+Post-reboot GPIO register readback through the normal Master SDK showed passive configuration on all 26 checked pins (GP0-28 except GP23-25): SIO, input enabled, output disabled, and no pulls. Recovery denied new capture and continued to answer INFO. To exit recovery, the runner explicitly power-cycled the virtual probe with the same ELF, re-enumerated USB, and confirmed that recovery status cleared. In each fresh session, the normal Master SDK read ordered capture blocks 0-3 and received INFO after canceling capture.
+
+The [RP2350 watchdog model](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf) covers the SDK whole-chip selection, not arbitrary partial PSM resets or software warm reset. The virtual power cycle is not an in-band Master command. The broader fault matrix and physical release and recovery remain unverified. The experiment has not been installed on either MCU.
 
 ## Earlier STM32F103 Characterization
 

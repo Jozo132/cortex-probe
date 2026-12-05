@@ -1,12 +1,14 @@
 #include "pico/stdlib.h"
 #include "pico/bootrom.h"
 #include "pico/unique_id.h"
+#include "hardware/watchdog.h"
 #include "tusb.h"
 
 #include "board/onboard.h"
 #include "analyzer/capture.h"
 #include "diagnostics/internal.h"
 #include "protocol/dispatch.h"
+#include "safety/progress_watchdog.h"
 #include "usb/dap.h"
 #if PROBE_PROFILE_CONNECTED
 #include "analyzer/stimulus.h"
@@ -222,9 +224,84 @@ static void dap_service(void) {
     }
 }
 
+enum { DRIVE_WATCHDOG_MS = 20 };
+#if PROBE_SYSTEM_WATCHDOG
+enum { WATCHDOG_MS = 1000, WATCHDOG_CHECK_US = 100000,
+       PROGRESS_BOOT = 1, PROGRESS_USB, PROGRESS_CAPTURE, PROGRESS_MASTER, PROGRESS_WORKER, PROGRESS_DRIVE };
+static const uint32_t watchdog_marker = UINT32_C(0x43505744);
+static uint64_t watchdog_deadline, watchdog_next_check;
+static unsigned watchdog_challenge;
+static bool watchdog_waiting, watchdog_drive;
+
+static void watchdog_mark(unsigned progress) {
+    if (!state.recovery_only && !watchdog_drive) watchdog_hw->scratch[1] = progress;
+}
+
+static void watchdog_feed_progress(uint64_t now) {
+    watchdog_enable(WATCHDOG_MS, false);
+    watchdog_deadline = now + WATCHDOG_MS * 1000u;
+    watchdog_next_check = now + WATCHDOG_CHECK_US;
+}
+
+static void watchdog_start(void) {
+    state.reset_reason = watchdog_hw->reason;
+    state.recovery_only = watchdog_enable_caused_reboot() && watchdog_hw->scratch[0] == watchdog_marker;
+    if (state.recovery_only) {
+        state.reset_progress = watchdog_hw->scratch[1];
+        state.session.stopped = true;
+    } else {
+        watchdog_hw->scratch[0] = watchdog_marker;
+        watchdog_mark(PROGRESS_BOOT);
+    }
+    watchdog_feed_progress(time_us_64());
+}
+
+static void watchdog_service_progress(uint64_t now) {
+    if (watchdog_drive || now >= watchdog_deadline || now < watchdog_next_check) return;
+    if (state.recovery_only) {
+        watchdog_feed_progress(now);
+    } else if (!watchdog_waiting) {
+        watchdog_waiting = true;
+        watchdog_mark(PROGRESS_WORKER);
+        probe_core_worker_challenge(++watchdog_challenge);
+    } else if (probe_core_worker_answered(watchdog_challenge)) {
+        watchdog_waiting = false;
+        watchdog_feed_progress(now);
+    } else {
+        watchdog_mark(PROGRESS_WORKER);
+    }
+}
+#endif
+
+bool probe_watchdog_begin_drive(void) {
+#if PROBE_SYSTEM_WATCHDOG
+    uint64_t now = time_us_64();
+    if (watchdog_drive || now >= watchdog_deadline || watchdog_deadline - now < DRIVE_WATCHDOG_MS * 1000u) return false;
+    watchdog_mark(PROGRESS_DRIVE);
+    watchdog_drive = true;
+#endif
+    watchdog_enable(DRIVE_WATCHDOG_MS, false);
+    return true;
+}
+
+void probe_watchdog_end_drive(bool passive) {
+    if (!passive) return;
+#if PROBE_SYSTEM_WATCHDOG
+    uint64_t now = time_us_64();
+    if (now >= watchdog_deadline || watchdog_deadline - now < 1000u) return;
+    watchdog_enable((uint32_t)((watchdog_deadline - now) / 1000u), false);
+    watchdog_drive = false;
+#else
+    watchdog_disable();
+#endif
+}
+
 int main(void) {
     board_init();
-    probe_internal_init();
+#if PROBE_SYSTEM_WATCHDOG
+    watchdog_start();
+#endif
+    if (!state.recovery_only) probe_internal_init();
     pico_get_unique_board_id_string(serial, sizeof(serial));
     if (!tusb_init()) {
         for (;;) {
@@ -232,6 +309,9 @@ int main(void) {
         }
     }
     for (;;) {
+    #if PROBE_SYSTEM_WATCHDOG
+        watchdog_mark(PROGRESS_USB);
+    #endif
         bool usb_ready = tud_task_event_ready();
         uint32_t start = usb_ready ? time_us_32() : 0;
         tud_task();
@@ -266,6 +346,9 @@ int main(void) {
                 signal_event(EVENT_SHORT, now);
             }
         }
+    #if PROBE_SYSTEM_WATCHDOG
+        watchdog_mark(PROGRESS_CAPTURE);
+    #endif
         probe_timing_service(&state.timing, time_us_64());
         probe_capture_service(&state.session.resources);
     #if PROBE_PROFILE_CONNECTED
@@ -274,6 +357,9 @@ int main(void) {
             signal_event(EVENT_STIMULUS, time_us_64());
     #endif
         if (connected) {
+    #if PROBE_SYSTEM_WATCHDOG
+            watchdog_mark(PROGRESS_MASTER);
+    #endif
             bool ready = (tx_offset < tx_size && tud_cdc_n_write_available(MASTER)) ||
                 (tx_offset == tx_size && !bootsel_deadline &&
                  (pending_events || ingress_offset < ingress_size || tud_cdc_n_available(MASTER)));
@@ -281,12 +367,15 @@ int main(void) {
             master_service(time_us_64());
             if (ready) core_usb_busy_us += time_us_32() - start;
         }
-        if (tud_mounted()) {
+        if (tud_mounted() && !state.recovery_only) {
             bool ready = tud_cdc_n_available(TUNNEL) || tud_vendor_available();
             start = ready ? time_us_32() : 0;
             tunnel_service();
             dap_service();
             if (ready) core_usb_busy_us += time_us_32() - start;
         }
+        #if PROBE_SYSTEM_WATCHDOG
+            watchdog_service_progress(time_us_64());
+        #endif
     }
 }

@@ -274,6 +274,18 @@ static uint8_t check_peripheral(probe_resources *resources, uint8_t test, uint8_
 }
 
 static atomic_uint core_request, core_reply, core_busy_us;
+#if PROBE_SYSTEM_WATCHDOG
+static atomic_uint progress_request, progress_reply;
+
+void probe_core_worker_challenge(unsigned challenge) {
+    atomic_store_explicit(&progress_request, challenge, memory_order_release);
+    __sev();
+}
+
+bool probe_core_worker_answered(unsigned challenge) {
+    return atomic_load_explicit(&progress_reply, memory_order_acquire) == challenge;
+}
+#endif
 
 uint32_t probe_core_worker_busy_us(void) {
     return atomic_load_explicit(&core_busy_us, memory_order_relaxed);
@@ -286,6 +298,10 @@ static unsigned core_result(unsigned token, unsigned core) {
 static void core_worker(void) {
     unsigned previous = 0, busy = 0;
     for (;;) {
+#if PROBE_SYSTEM_WATCHDOG
+        unsigned challenge = atomic_load_explicit(&progress_request, memory_order_acquire);
+        atomic_store_explicit(&progress_reply, challenge, memory_order_release);
+#endif
         unsigned token = atomic_load_explicit(&core_request, memory_order_acquire);
         if (token != previous) {
             uint32_t start = time_us_32();

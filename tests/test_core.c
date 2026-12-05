@@ -661,7 +661,17 @@ int main(void) {
     check_teardown();
     check_stimulus_dispatch();
     check_dap();
-    check_bootsel();
+        check_bootsel();
+        probe_state recovery = {.reset_reason = 1, .reset_progress = 3, .recovery_only = true};
+        assert(dispatch(&recovery, CMD_STREAM_START, NULL, 0) == STATUS_DENIED);
+        assert(dispatch(&recovery, CMD_RECOVER, NULL, 0) == STATUS_DENIED);
+        assert(dispatch(&recovery, CMD_SWD_BEGIN, NULL, 0) == STATUS_DENIED);
+        assert(!dispatch(&recovery, CMD_INFO, NULL, 0));
+        const probe_packet recovery_request = {PROBE_VERSION, 0, CMD_RECOVERY_STATUS, 1, 0, NULL};
+        probe_reply recovery_reply;
+        probe_dispatch(&recovery, &recovery_request, &recovery_reply, 0);
+        assert(recovery_reply.packet.size == 9 && probe_get32(recovery_reply.data) == 1 &&
+            probe_get32(recovery_reply.data + 4) == 3 && recovery_reply.data[8] == 1);
     assert(probe_crc32((const uint8_t *)"123456789", 9) == UINT32_C(0xcbf43926));
     uint8_t payload[PROBE_MAX_PAYLOAD], frame[PROBE_MAX_FRAME];
     memset(payload, 0x7f, sizeof(payload));

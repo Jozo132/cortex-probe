@@ -89,6 +89,16 @@ static bool allowed_during_stimulus(uint16_t command) {
     }
 }
 
+static bool allowed_in_recovery(uint16_t command) {
+    switch (command) {
+        case CMD_INFO: case CMD_CAPABILITIES: case CMD_NEGOTIATE: case CMD_DIAGNOSTICS:
+        case CMD_GPIO_STATUS: case CMD_RECOVERY_STATUS: case CMD_BOOTSEL:
+            return true;
+        default:
+            return false;
+    }
+}
+
 void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply *reply,
                     uint64_t now) {
     _Static_assert(sizeof(info) - 1 <= PROBE_MAX_PAYLOAD, "info exceeds protocol payload");
@@ -103,6 +113,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
         status = STATUS_INVALID;
     } else if (request->version != PROBE_VERSION) {
         status = STATUS_VERSION;
+    } else if (state->recovery_only && !allowed_in_recovery(request->command)) {
+        status = STATUS_DENIED;
     } else if (session->dap_owned && (request->command == CMD_BOOTSEL || request->command == CMD_RELEASE ||
                 request->command == CMD_RECOVER || request->command == CMD_KEEPALIVE)) {
         status = STATUS_CONFLICT;
@@ -111,6 +123,16 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
     } else {
         ++state->requests;
         switch (request->command) {
+            case CMD_RECOVERY_STATUS:
+                if (request->size) {
+                    status = STATUS_INVALID;
+                } else {
+                    probe_put32(reply->data, state->reset_reason);
+                    probe_put32(reply->data + 4, state->reset_progress);
+                    reply->data[8] = state->recovery_only;
+                    reply->packet.size = 9;
+                }
+                break;
             case CMD_BOOTSEL:
                 if (request->size != 7 || memcmp(request->payload, "BOOTSEL", 7)) {
                     status = STATUS_INVALID;
