@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-05",
+  "serial": "06CA3118C2203560",
+  "probeBuildId": "d8ddef73b9155bd2df1384cf",
+  "agentSha256": "58fe2bc95bb0f780dc8ff5b810a3b84ce24bfc13b5a62afad0714baa2ed7daf4",
+  "observerSha256": "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375",
+  "cortexEmuBefore": "f7fc91cb4f0b488256982b34b24c8a6e1d3522a6",
+  "cortexEmuAfter": "88318229bad96ef1da70fa0aea4fb57715e7bd4d",
+  "wasmSha256After": "6926e798ca21d041ebe9e91c0353dfbe657af2caabd4a338747de53c074653e7",
+  "beforeFixReplay": {
+    "counts": {
+      "match": 292,
+      "mismatch": 59,
+      "inconclusive": 0
+    },
+    "matrixOutcomes": {
+      "match": 13,
+      "timingQualified": 16,
+      "mismatch": 22,
+      "inconclusive": 0,
+      "blocked": 4,
+      "untested": 4
+    }
+  },
+  "primary": {
+    "seed": 539365893,
+    "throughput": {
+      "totalCases": 354,
+      "uniqueCases": 346,
+      "totalMs": 7485.01,
+      "uniqueCasesPerSec": 46.23,
+      "setupMs": 3802.33,
+      "executionMs": 737.43,
+      "drainMs": 882.63,
+      "captureMs": 738.76,
+      "replayMs": 0
+    },
+    "abaControls": {
+      "total": 8,
+      "passed": 7
+    },
+    "replay": {
+      "replayMs": 320.44,
+      "casesPerSec": 1104.73,
+      "counts": {
+        "match": 352,
+        "mismatch": 0,
+        "inconclusive": 2
+      },
+      "matrixOutcomes": {
+        "match": 36,
+        "timingQualified": 16,
+        "mismatch": 0,
+        "inconclusive": 2,
+        "blocked": 4,
+        "untested": 1
+      }
+    }
+  },
+  "heldOut": {
+    "seed": 3381557843,
+    "throughput": {
+      "totalCases": 354,
+      "uniqueCases": 346,
+      "totalMs": 7471.38,
+      "uniqueCasesPerSec": 46.31,
+      "setupMs": 3783.37,
+      "executionMs": 734.67,
+      "drainMs": 883.64,
+      "captureMs": 735.45,
+      "replayMs": 0
+    },
+    "abaControls": {
+      "total": 8,
+      "passed": 7
+    },
+    "replay": {
+      "replayMs": 321.73,
+      "casesPerSec": 1100.3,
+      "counts": {
+        "match": 352,
+        "mismatch": 0,
+        "inconclusive": 2
+      },
+      "matrixOutcomes": {
+        "match": 36,
+        "timingQualified": 16,
+        "mismatch": 0,
+        "inconclusive": 2,
+        "blocked": 4,
+        "untested": 1
+      }
+    }
+  },
+  "baseline566": {
+    "frames": 566,
+    "matches": 558,
+    "mismatches": 0,
+    "unsupported": 0,
+    "inconclusive": 8
+  },
+  "postflight": {
+    "flashCr": 128,
+    "exactImage": true,
+    "request": 1,
+    "ack": 1
+  }
+}

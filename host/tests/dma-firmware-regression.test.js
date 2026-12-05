@@ -50,7 +50,7 @@ test("DMA channel reuse publishes both copies and buffer guards through the inde
         applyStimulus: () => {},
     };
     const result = await compareFirmware({ wasm, baseline, candidate, profile, scenario: dmaChannelReuse });
-    assert.equal(sha256(wasm), "863ec19475af0a5cb85f6ad5a84bbe713c832c0c4a4e23ce0eb79279b5e60e00");
+    assert.equal(sha256(wasm), "6926e798ca21d041ebe9e91c0353dfbe657af2caabd4a338747de53c074653e7");
     assert.equal(result.exitCode, 0);
     assert.equal(result.report.wasmSha256, sha256(wasm));
     assert.equal(result.report.baseline.verdict, "fail");
