@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { GAF_OP, generateCampaign } from "../src/gpio-af-generator.js";
 import { createEmuSession, runCaseInEmu } from "../src/gpio-af-replay.js";
@@ -23,8 +27,18 @@ test("generator produces deterministic, ownership-safe smoke/full/held-out plans
     assert.equal(single.cases[0].id, "tim2-etr-extclk2-pa0");
 });
 
-test("resident GPIO/AF agent executes cleanly in cortex-emu WASM for core opcodes", async () => {
-    const binary = await readFile(new URL("../../build/gpio-af-agent/agent.bin", import.meta.url));
+test("resident GPIO/AF agent executes cleanly in cortex-emu WASM for core opcodes", async context => {
+    for (const command of ["make", "arm-none-eabi-gcc", "arm-none-eabi-objcopy", "arm-none-eabi-nm"]) {
+        const check = spawnSync(command, ["--version"]);
+        if (check.error?.code === "ENOENT") return context.skip(`${command} not installed`);
+        assert.equal(check.status, 0, String(check.stderr));
+    }
+    const directory = await mkdtemp(join(tmpdir(), "probe-gpio-af-agent-"));
+    context.after(() => rm(directory, { recursive: true, force: true }));
+    const makefile = fileURLToPath(new URL("../../targets/stm32f103c8/gpio-af-agent/Makefile", import.meta.url));
+    const built = spawnSync("make", ["-f", makefile, `OUT_DIR=${directory}`]);
+    assert.equal(built.status, 0, `${built.stdout}\n${built.stderr}`);
+    const binary = await readFile(join(directory, "agent.bin"));
     const { emu } = await createEmuSession();
     const plan = generateCampaign({ seed: 42, mode: "smoke" });
     const sampleIds = ["gpio-pp-high-D0", "gpio-lock-unlocked-check", "exti-swier-L0", "rcc-mco-hsi-pa8"];

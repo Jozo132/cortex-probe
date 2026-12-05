@@ -33,6 +33,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: host/package-lock.json
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
       - run: npm --prefix host ci && npm --prefix host test
       - uses: actions/upload-artifact@v4
         with:
