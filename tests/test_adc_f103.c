@@ -15,6 +15,7 @@ int main(void) {
     if (!emu) return 1;
     cortex_emu_configure(emu, CORTEX_EMU_CORE_M3, 0x08000000u, 65536, 0x20000000u, 20480, 8000000);
     if (cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32F103)) return 1;
+    if (cortex_emu_load_device_profile(emu)) return 1;
     cortex_emu_load_flash(emu, 0, 0x20005000u);
     cortex_emu_load_flash(emu, 4, 0x08000009u);
     cortex_emu_load_flash(emu, 8, 0xe7fee7feu);

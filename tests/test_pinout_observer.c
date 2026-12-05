@@ -221,7 +221,10 @@ int main(int argc, char **argv) {
     cortex_emu_t *emu = cortex_emu_create();
     assert(emu);
     cortex_emu_configure(emu, CORTEX_EMU_CORE_M3, 0x08000000u, 65536, SRAM, 20480, 8000000);
-    if (argc >= 3) assert(cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32F103) == 0);
+    if (argc >= 3) {
+        assert(cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32F103) == 0);
+        assert(cortex_emu_load_device_profile(emu) == 0);
+    }
     unsigned char bytes[4];
     uint32_t offset = 0;
     size_t count;

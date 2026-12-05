@@ -113,7 +113,13 @@ The binary SHA-256 is `b909df9211c92a3385ebef75eb47861025781e8db0a564b85e8234afd
 
 The original CPU replay exposed an emulator bug: `MRS APSR` included the Thumb execution-state bit. After correction, all 15 measured words match. This covers only the instructions and initial state in the fixture, not the complete Cortex-M3 architecture. The observer v1 image is fixed to SHA-256 `27efa14333d33af227636d0f268a8b624d9a34fa9ebf65c614a1a50a7abcbc4c`; its linked mailbox ends at `0x20000018` and stack top is `0x20005000`. Scratch addresses are unused by that exact image but are not allocator-reserved. Capture runners verify the exact observer and selected target before use.
 
-The ADC differential test selects the experimental F103 emulator profile and checks the physical ADC1 single-channel software-trigger sequence: before trigger SR `0x00`, after conversion `0x12`, and after DR read `0x10`. The test is registered in CTest. The generic M3 ADC behavior remains unchanged. Input codes are supplied to the emulator, not predicted; ADC2, conversion timing, scan, injected and DMA behavior are not yet modeled as F103-specific features. Other F103 peripherals still use generic models.
+### Runtime MCU profiles
+
+The ADC differential test and the existing observer replay select the emulator's runtime F103 profile. ADC1 inherits its handler from the family map. The original software-trigger expectations are unchanged: before trigger SR `0x00`, after conversion `0x12`, and after DR read `0x10`. The original Profile A replay retains 468 matches and eight inconclusive VREFINT cases; the ADC extension retains 90 matches. The generic M3 ADC path is unchanged. Input codes are supplied to the emulator, not predicted.
+
+The verified Cortex-emu pin is `f7fc91cb4f0b488256982b34b24c8a6e1d3522a6`. The single WASM build used for runtime profile, ADC1 and RP2350 watchdog checks had SHA-256 `863ec19475af0a5cb85f6ad5a84bbe713c832c0c4a4e23ce0eb79279b5e60e00`. Two runtime device profiles loaded against that artifact: one inherited its family's handlers, and the other overrode one handler while retaining unrelated defaults. The regression also checks added, replaced and disabled instances, unowned accesses, zero-valued reads, reset, IRQ routing and instance isolation.
+
+The [runtime profile API and example](../tools/cortex-emu/README.md#runtime-family-and-device-profiles) describe the extension limits. Other F103 windows used by replay retain explicit legacy compatibility, not fully independent peripheral lifecycles. This milestone does not add ADC analog accuracy, full ADC trigger or IRQ coverage, or new physical validation.
 
 ## Coverage status
 
