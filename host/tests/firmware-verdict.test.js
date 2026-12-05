@@ -14,7 +14,7 @@ const linkerPath = new URL("targets/stm32f103c8/experiments/adc1-publication.ld"
 const cliPath = fileURLToPath(new URL("../cli/compare-firmware.js", import.meta.url));
 const profile = "stm32f103c8";
 const scenario = "adc1-publication-v1";
-const pinnedWasmSha256 = "6926e798ca21d041ebe9e91c0353dfbe657af2caabd4a338747de53c074653e7";
+const pinnedWasmSha256 = "9dcef90e69d77d11d533325e0084185a8436d361d14a804300934ef9c822afa2";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 

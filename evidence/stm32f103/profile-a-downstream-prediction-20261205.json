@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "kind": "frozen-downstream-prediction",
+  "frozenAt": "2026-12-05T13:56:59.947Z",
+  "profileId": "blackpill-bluepill-profile-a",
+  "probeHead": "4c009fb80afc6393e81bfacaf80dc2e97142c13b",
+  "cortexEmuHead": "88318229bad96ef1da70fa0aea4fb57715e7bd4d",
+  "wasmSha256": "9dcef90e69d77d11d533325e0084185a8436d361d14a804300934ef9c822afa2",
+  "seed": 305419896,
+  "scenarios": {
+    "usart1-remap-rx": {
+      "label": "synthetic-functional",
+      "stimulus": {
+        "mask": 4096,
+        "dwellUs": 52,
+        "values": [
+          4096,
+          4096,
+          4096,
+          0,
+          4096,
+          0,
+          4096,
+          0,
+          0,
+          4096,
+          0,
+          4096,
+          4096,
+          4096
+        ],
+        "byte": 165
+      },
+      "baseline": {
+        "elfSha256": "91430fa280bd29d9c4a87b2939a45cfffc4868c27afb3564a44ad6e4488ab1b8",
+        "binSha256": "83285c904fa4617903a47c02a8652a3e7c73769adb0e53caa242f591562818eb",
+        "verdict": "fail",
+        "timingInterval": null,
+        "decoded": {
+          "verdict": "fail",
+          "rxGot": 0,
+          "rxByte": 0,
+          "usartSr": 192,
+          "waitCycles": 128013,
+          "remapBit": 0
+        }
+      },
+      "candidate": {
+        "elfSha256": "547d6d2effdf4f3dd04bd39f42cc38fdc5b71130ca4f5bd4cabafa8252ed1e7a",
+        "binSha256": "a164c217b5f89348516641073dff8f76552a2318e1a653dffe439d99b618818a",
+        "verdict": "pass",
+        "timingInterval": null,
+        "decoded": {
+          "verdict": "pass",
+          "rxGot": 1,
+          "rxByte": 165,
+          "usartSr": 224,
+          "waitCycles": 5636,
+          "remapBit": 4
+        }
+      },
+      "expectedFirstDivergence": {
+        "field": "rxGot/rxByte",
+        "baseline": "0/0x0",
+        "candidate": "1/0xa5"
+      }
+    },
+    "dma-deadline-width": {
+      "label": "synthetic-timing-sensitive",
+      "stimulus": null,
+      "baseline": {
+        "elfSha256": "7b5441e7b31972e4662ddd76692b3881c55dd1a79b6d7bfc6c83dac5bb6f763e",
+        "binSha256": "05625535134bc696d88c0acf3d78b3cff22913523df251757dfa2f21a245a655",
+        "verdict": "fail",
+        "timingInterval": [
+          1577,
+          1643
+        ],
+        "decoded": {
+          "verdict": "fail",
+          "dataOk": true,
+          "deadlineMet": false,
+          "elapsedCycles": 1610,
+          "dwtOverhead": 2,
+          "deadlineCycles": 1000,
+          "widthBits": 8,
+          "transferCount": 256,
+          "dmaIsr": 7,
+          "actualHash": 3452077050,
+          "expectHash": 3452077050
+        }
+      },
+      "candidate": {
+        "elfSha256": "51f2cd833b96c3630f9e1c877fa4307ff8f850ae13420a96d77f6df49a3830e9",
+        "binSha256": "1c078cff5895bb4479239b6e87c3876d82a6d1478c50129b4dee9531e42214b6",
+        "verdict": "pass",
+        "timingInterval": [
+          384,
+          436
+        ],
+        "decoded": {
+          "verdict": "pass",
+          "dataOk": true,
+          "deadlineMet": true,
+          "elapsedCycles": 410,
+          "dwtOverhead": 2,
+          "deadlineCycles": 1000,
+          "widthBits": 32,
+          "transferCount": 64,
+          "dmaIsr": 7,
+          "actualHash": 3452077050,
+          "expectHash": 3452077050
+        }
+      },
+      "expectedFirstDivergence": {
+        "field": "elapsedCycles<=deadline",
+        "baseline": "1610>1000",
+        "candidate": "410<=1000"
+      }
+    }
+  }
+}

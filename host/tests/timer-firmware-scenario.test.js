@@ -22,7 +22,7 @@ test("TIM2 start/stop firmware comparison distinguishes a running baseline", asy
         if (error.code !== "ENOENT") throw error;
     });
     if (!wasm) return context.skip("parent emulator WASM artifact not available");
-    assert.equal(sha256(wasm), "6926e798ca21d041ebe9e91c0353dfbe657af2caabd4a338747de53c074653e7");
+    assert.equal(sha256(wasm), "9dcef90e69d77d11d533325e0084185a8436d361d14a804300934ef9c822afa2");
 
     const directory = await mkdtemp(join(tmpdir(), "probe-tim2-elf-"));
     context.after(() => rm(directory, { recursive: true, force: true }));

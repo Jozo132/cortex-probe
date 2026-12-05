@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "kind": "downstream-silicon-verification",
+  "recordedAt": "2026-12-05T13:57:14.851Z",
+  "serial": "06CA3118C2203560",
+  "master": {
+    "product": "cortex-probe",
+    "firmware": "0.1.0",
+    "board": "rp2350a-blackpill",
+    "protocol": 1,
+    "buildId": "d8ddef73b9155bd2df1384cf",
+    "profile": "blackpill-bluepill-profile-a"
+  },
+  "predictionSha256": "dfb0ee9ce4127ca3a9ad7e20d921e229b42d529559164a4f3be9a8277cf7e274",
+  "preflight": {
+    "flashCr": 128,
+    "exactImage": true,
+    "request": 2,
+    "ack": 2
+  },
+  "postflight": {
+    "flashCr": 128,
+    "exactImage": true,
+    "request": 1,
+    "ack": 1
+  },
+  "observed": {
+    "scenarios": {
+      "usart1-remap-rx": {
+        "baseline": {
+          "binSha256": "83285c904fa4617903a47c02a8652a3e7c73769adb0e53caa242f591562818eb",
+          "verdict": "fail",
+          "decoded": {
+            "verdict": "fail",
+            "rxGot": 0,
+            "rxByte": 0,
+            "usartSr": 192,
+            "waitCycles": 128019,
+            "remapBit": 0
+          }
+        },
+        "candidate": {
+          "binSha256": "a164c217b5f89348516641073dff8f76552a2318e1a653dffe439d99b618818a",
+          "verdict": "pass",
+          "decoded": {
+            "verdict": "pass",
+            "rxGot": 1,
+            "rxByte": 165,
+            "usartSr": 224,
+            "waitCycles": 65813,
+            "remapBit": 4
+          }
+        }
+      },
+      "dma-deadline-width": {
+        "baseline": {
+          "binSha256": "05625535134bc696d88c0acf3d78b3cff22913523df251757dfa2f21a245a655",
+          "verdict": "fail",
+          "decoded": {
+            "verdict": "fail",
+            "dataOk": true,
+            "deadlineMet": false,
+            "elapsedCycles": 1635,
+            "dwtOverhead": 1,
+            "deadlineCycles": 1000,
+            "widthBits": 8,
+            "transferCount": 256,
+            "dmaIsr": 7,
+            "actualHash": 3452077050,
+            "expectHash": 3452077050
+          }
+        },
+        "candidate": {
+          "binSha256": "1c078cff5895bb4479239b6e87c3876d82a6d1478c50129b4dee9531e42214b6",
+          "verdict": "pass",
+          "decoded": {
+            "verdict": "pass",
+            "dataOk": true,
+            "deadlineMet": true,
+            "elapsedCycles": 419,
+            "dwtOverhead": 1,
+            "deadlineCycles": 1000,
+            "widthBits": 32,
+            "transferCount": 64,
+            "dmaIsr": 7,
+            "actualHash": 3452077050,
+            "expectHash": 3452077050
+          }
+        }
+      }
+    }
+  },
+  "score": {
+    "allMatched": true,
+    "rows": [
+      {
+        "scenario": "usart1-remap-rx",
+        "variant": "baseline",
+        "predictedVerdict": "fail",
+        "observedVerdict": "fail",
+        "verdictMatch": true,
+        "predictedCycles": null,
+        "observedCycles": null,
+        "timingInterval": null,
+        "timingErrorCycles": null,
+        "withinInterval": null
+      },
+      {
+        "scenario": "usart1-remap-rx",
+        "variant": "candidate",
+        "predictedVerdict": "pass",
+        "observedVerdict": "pass",
+        "verdictMatch": true,
+        "predictedCycles": null,
+        "observedCycles": null,
+        "timingInterval": null,
+        "timingErrorCycles": null,
+        "withinInterval": null
+      },
+      {
+        "scenario": "dma-deadline-width",
+        "variant": "baseline",
+        "predictedVerdict": "fail",
+        "observedVerdict": "fail",
+        "verdictMatch": true,
+        "predictedCycles": 1610,
+        "observedCycles": 1635,
+        "timingInterval": [
+          1577,
+          1643
+        ],
+        "timingErrorCycles": -25,
+        "withinInterval": true
+      },
+      {
+        "scenario": "dma-deadline-width",
+        "variant": "candidate",
+        "predictedVerdict": "pass",
+        "observedVerdict": "pass",
+        "verdictMatch": true,
+        "predictedCycles": 410,
+        "observedCycles": 419,
+        "timingInterval": [
+          384,
+          436
+        ],
+        "timingErrorCycles": -9,
+        "withinInterval": true
+      }
+    ]
+  }
+}
