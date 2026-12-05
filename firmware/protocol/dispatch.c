@@ -52,6 +52,7 @@ static void put_time(uint8_t *data, uint64_t time) {
 }
 
 void probe_release_state(probe_state *state) {
+    if (state->cnc_cancel) state->cnc_cancel();
     if (state->stimulus_cancel) state->stimulus_cancel();
     if (state->gpio_lease.session) probe_gpio_release(&state->gpio_lease);
     if (state->quiesce) state->quiesce(&state->session.resources);
@@ -72,6 +73,15 @@ void probe_emergency(probe_state *state) {
     }
     probe_release_state(state);
     state->session.stopped = true;
+}
+
+static bool allowed_during_cnc(uint16_t command) {
+    switch (command) {
+        case CMD_CNC_STATUS: case CMD_CNC_READ: case CMD_CNC_STOP:
+        case CMD_KEEPALIVE: case CMD_RELEASE: case CMD_STOP:
+            return true;
+        default: return false;
+    }
 }
 
 static bool allowed_during_stimulus(uint16_t command) {
@@ -119,6 +129,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 request->command == CMD_RECOVER || request->command == CMD_KEEPALIVE)) {
         status = STATUS_CONFLICT;
     } else if (state->stimulus_active && state->stimulus_active() && !allowed_during_stimulus(request->command)) {
+        status = STATUS_CONFLICT;
+    } else if (state->cnc_active && state->cnc_active() && !allowed_during_cnc(request->command)) {
         status = STATUS_CONFLICT;
     } else {
         ++state->requests;
@@ -225,6 +237,10 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 } else {
                     status = state->stimulus_command(&state->gpio_lease, request, reply->data, &reply->packet.size);
                 }
+                break;
+            case CMD_CNC_START: case CMD_CNC_STATUS: case CMD_CNC_READ: case CMD_CNC_STOP:
+                if (!state->cnc_command) status = STATUS_UNSUPPORTED;
+                else status = state->cnc_command(&state->gpio_lease, request, reply->data, &reply->packet.size);
                 break;
             case CMD_PLATFORM_REPORT:
             case CMD_CPU_ACTIVITY: {

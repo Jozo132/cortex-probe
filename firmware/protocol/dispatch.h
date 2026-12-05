@@ -17,6 +17,7 @@ enum {
     CMD_CAPTURE_PACKED_READ, CMD_CAPTURE_LIMITS, CMD_CAPTURE_RLE_READ,
     CMD_STIMULUS_START = 0x0610, CMD_STIMULUS_STATUS, CMD_STIMULUS_CANCEL,
     CMD_STREAM_START = 0x0620, CMD_STREAM_STATUS, CMD_STREAM_READ, CMD_STREAM_CANCEL,
+    CMD_CNC_START = 0x0630, CMD_CNC_STATUS, CMD_CNC_READ, CMD_CNC_STOP,
     CMD_LOOPBACK = 0x0700, CMD_AUTHORIZE = 0x0800,
     CMD_KEEPALIVE, CMD_RELEASE, CMD_STOP, CMD_RECOVER, CMD_BOOTSEL = 0x0a00, CMD_EVENT = 0x00f0
 };
@@ -33,6 +34,9 @@ typedef struct {
     uint16_t (*stimulus_command)(probe_gpio_lease *, const probe_packet *, uint8_t *, uint32_t *);
     bool (*stimulus_active)(void);
     void (*stimulus_cancel)(void);
+    uint16_t (*cnc_command)(probe_gpio_lease *, const probe_packet *, uint8_t *, uint32_t *);
+    bool (*cnc_active)(void);
+    void (*cnc_cancel)(void);
     uint32_t bad_frames, requests, stops, expiries, button_presses;
     bool (*gpio_status)(uint8_t pin, uint8_t *status);
     uint8_t (*internal_test)(probe_resources *resources, uint8_t test, uint32_t *detail);

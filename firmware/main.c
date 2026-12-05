@@ -11,6 +11,7 @@
 #include "safety/progress_watchdog.h"
 #include "usb/dap.h"
 #if PROBE_PROFILE_CONNECTED
+#include "analyzer/cnc_run.h"
 #include "analyzer/stimulus.h"
 #include "swd/master.h"
 
@@ -45,6 +46,7 @@ static probe_state state = {.gpio_status = board_gpio_status,
 #if PROBE_PROFILE_CONNECTED
     , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver, .gpio_drive_batch = probe_stimulus_batch
     , .stimulus_command = probe_stimulus_command, .stimulus_active = probe_stimulus_active, .stimulus_cancel = probe_stimulus_cancel
+    , .cnc_command = probe_cnc_command, .cnc_active = probe_cnc_active, .cnc_cancel = probe_cnc_cancel
 #endif
 };
 static probe_rx rx;
@@ -207,7 +209,7 @@ static void tunnel_service(void) {
 
 static void dap_service(void) {
 #if PROBE_PROFILE_CONNECTED
-    if (probe_stimulus_active()) return;
+    if (probe_stimulus_active() || probe_cnc_active()) return;
 #endif
     if (tud_vendor_write_available() >= PROBE_DAP_SIZE && tud_vendor_available()) {
         uint8_t packet[PROBE_DAP_SIZE];
@@ -284,6 +286,15 @@ bool probe_watchdog_begin_drive(void) {
     return true;
 }
 
+bool probe_watchdog_progress_drive(void) {
+#if PROBE_SYSTEM_WATCHDOG
+    uint64_t now = time_us_64();
+    if (!watchdog_drive || now >= watchdog_deadline || watchdog_deadline - now < DRIVE_WATCHDOG_MS * 1000u) return false;
+#endif
+    watchdog_update();
+    return true;
+}
+
 void probe_watchdog_end_drive(bool passive) {
     if (!passive) return;
 #if PROBE_SYSTEM_WATCHDOG
@@ -352,6 +363,7 @@ int main(void) {
         probe_timing_service(&state.timing, time_us_64());
         probe_capture_service(&state.session.resources);
     #if PROBE_PROFILE_CONNECTED
+        probe_cnc_service(time_us_64());
         probe_stimulus_service(time_us_64());
         if (probe_stimulus_take_completion(&stimulus_event_id, &stimulus_event_result) && connected)
             signal_event(EVENT_STIMULUS, time_us_64());

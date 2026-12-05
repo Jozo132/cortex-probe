@@ -649,6 +649,23 @@ static void check_bootsel(void) {
     assert(!state.session.resources.observers[0]);
 }
 
+static void check_cnc_dispatch(void) {
+    unsigned releases = 0;
+    const probe_gpio_io io = {.context = &releases, .prepare = mock_stimulus_prepare,
+        .release = mock_stimulus_release, .read = mock_stimulus_read};
+    probe_state state = {.cnc_active = mock_stimulus_active, .cnc_cancel = mock_stimulus_cancel,
+        .swd_command = mock_swd};
+    assert(probe_authorize_swd(&state.session, 250, 0));
+    assert(probe_gpio_acquire(&state.gpio_lease, &state.session, &io, 1, 0));
+    stimulus_running = true;
+    assert(dispatch(&state, CMD_SWD_TRANSFER, NULL, 0) == STATUS_CONFLICT);
+    assert(dispatch(&state, CMD_GPIO_RELEASE, NULL, 0) == STATUS_CONFLICT);
+    assert(dispatch(&state, CMD_CAPTURE_START, NULL, 0) == STATUS_CONFLICT);
+    assert(dispatch(&state, CMD_BOOTSEL, NULL, 0) == STATUS_CONFLICT);
+    assert(!dispatch(&state, CMD_RELEASE, NULL, 0));
+    assert(!stimulus_running && releases == 1 && !state.gpio_lease.session);
+}
+
 int main(void) {
     check_swd();
     check_swd_bitbang();
@@ -660,6 +677,7 @@ int main(void) {
     check_dispatch();
     check_teardown();
     check_stimulus_dispatch();
+    check_cnc_dispatch();
     check_dap();
         check_bootsel();
         probe_state recovery = {.reset_reason = 1, .reset_progress = 3, .recovery_only = true};

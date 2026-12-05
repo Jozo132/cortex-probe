@@ -62,6 +62,12 @@ static void check_profile_a_inputs(void) {
 }
 
 int main(void) {
+    assert(probe_profile_a_encoder_receivers(3, 0x10003, 0, 0x22aa4444, 0));
+    assert(probe_profile_a_encoder_receivers(0x1800, 0, 0x100c0, 0, 0x44000002));
+    assert(!probe_profile_a_encoder_receivers(1, 0x10003, 0, 0x44444444, 0));
+    assert(!probe_profile_a_encoder_receivers(0x103, 0x10103, 0, 0x44444444, 0));
+    assert(!probe_profile_a_encoder_receivers(3, 3, 0, 0x44444444, 0));
+    assert(!probe_profile_a_encoder_receivers(3, 0x10003, 0, 0x44444442, 0));
     check_profile_a_inputs();
     mock_gpio gpio = {.receiver_safe = true, .input = 0xaaaa};
     const probe_gpio_io io = {&gpio, prepare, drive, release, verify, read_inputs};

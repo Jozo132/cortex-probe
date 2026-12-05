@@ -1,0 +1,27 @@
+{
+  "serial": "06CA3118C2203560",
+  "gcode": "G1 X0.12 F600\n",
+  "seed": 42,
+  "plant": { "tickUs": 100, "delayTicks": 1, "acceleration": 256, "maxSpeed": 256, "edgesPerStep": 1 },
+  "targetImageSha256": "5dd5f4a0a6631694017554a34bcd6bf9dc2831da1e85e5cb66d1cf6f0a6ed642",
+  "firstFailure": {
+    "build": "4392907c206a6f668cdee84e",
+    "disturbance": null,
+    "faults": 4,
+    "steps": 0,
+    "events": [{ "us": 15212760, "levels": 4, "changed": 0 }],
+    "rawReport": "build/cnc/physical-smoke-first.json"
+  },
+  "hardwareAlarmFollowUp": {
+    "build": "32dcf3bc2b70f70d134008a4",
+    "faults": 2,
+    "steps": 1,
+    "dirRisingIrqUs": 60094738,
+    "stepRisingIrqUs": 60094752,
+    "pioSampleHz": 1000000,
+    "pioDirSetupSamples": 20,
+    "pioFirstStepHighSamples": 20,
+    "rawReport": "build/cnc/physical-smoke-pio.json"
+  },
+  "reproducer": "node host/cli/cnc-smoke.js --serial 06CA3118C2203560 --image build/cnc/cnc.bin --output build/cnc/smoke-repro.json"
+}

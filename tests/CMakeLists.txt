@@ -40,6 +40,13 @@ target_compile_definitions(probe_board_tests PRIVATE PROBE_BUTTON_PIN=23 PROBE_L
 target_compile_options(probe_board_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_board_release COMMAND probe_board_tests)
 
+add_executable(probe_cnc_tests test_cnc_plant.c ../firmware/analyzer/cnc_plant.c
+	../targets/stm32f103c8/cnc/controller.c)
+target_include_directories(probe_cnc_tests PRIVATE ../firmware/analyzer ../targets/stm32f103c8/cnc)
+target_compile_options(probe_cnc_tests PRIVATE ${PROBE_TEST_OPTIONS})
+add_test(NAME probe_cnc_offline COMMAND probe_cnc_tests)
+add_test(NAME probe_cnc_queue_stress COMMAND probe_cnc_tests stress)
+
 add_executable(probe_gpio_lease_tests test_gpio_lease.c ../firmware/board/gpio_lease.c ../firmware/board/profile_a_input.c ../firmware/resource/manager.c ../firmware/safety/session.c)
 target_include_directories(probe_gpio_lease_tests PRIVATE ../firmware)
 target_compile_options(probe_gpio_lease_tests PRIVATE ${PROBE_TEST_OPTIONS})
@@ -83,6 +90,10 @@ endfunction()
 
 add_emulated_probe_test(probe_tim2 test_tim2.c)
 add_emulated_probe_test(probe_adc_f103 test_adc_f103.c)
+add_emulated_probe_test(probe_cnc_emu_check check_cnc_emu.c)
+target_sources(probe_cnc_emu_check_tests PRIVATE ../firmware/analyzer/cnc_plant.c
+	../targets/stm32f103c8/cnc/controller.c)
+target_include_directories(probe_cnc_emu_check_tests PRIVATE ../firmware/analyzer ../targets/stm32f103c8/cnc)
 
 set(PROBE_PINOUT_OBSERVER_IMAGE "" CACHE FILEPATH "Wicro-built observer binary for optional observer test")
 find_program(PROBE_NODE_EXECUTABLE node)

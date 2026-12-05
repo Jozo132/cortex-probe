@@ -137,13 +137,32 @@ static bool memory_read32(uint32_t address, uint32_t *value) {
            transfer((uint8_t[]){0, 1, 12}, value) == PROBE_SWD_OK;
 }
 
+bool probe_swd_master_encoder_lease(probe_session *session, uint64_t now) {
+    return session && !jtag_active && lease.session == session && lease.owner == PROBE_SWD_OWNER_MASTER &&
+           !session->stopped && !session->dap_owned && session->mode == PROBE_COOPERATIVE &&
+           !probe_deadline_reached(session, now);
+}
+
+static bool memory_prepare(void) {
+    uint32_t select = 0, csw = 0x23000052u, value;
+    return transfer((uint8_t[]){0, 0, 8}, &select) == PROBE_SWD_OK &&
+           transfer((uint8_t[]){1, 0, 0}, &csw) == PROBE_SWD_OK &&
+           transfer((uint8_t[]){0, 1, 12}, &value) == PROBE_SWD_OK;
+}
+
+bool probe_swd_master_encoder_inputs(probe_session *session, uint32_t mask, uint64_t now) {
+    uint32_t lock_a, lock_b, crl_a, crl_b, flash;
+    return mask && !(mask & ~PROBE_PROFILE_A_ENCODER_MASK) &&
+           probe_swd_master_encoder_lease(session, now) && memory_prepare() &&
+           memory_read32(0x40010818u, &lock_a) && memory_read32(0x40010c18u, &lock_b) &&
+           memory_read32(0x40010800u, &crl_a) && memory_read32(0x40010c00u, &crl_b) &&
+           memory_read32(0x40022010u, &flash) && (flash & 0x80u) &&
+           probe_profile_a_encoder_receivers(mask, lock_a, lock_b, crl_a, crl_b);
+}
+
 bool probe_swd_master_locked_inputs(probe_session *session, uint32_t mask, uint64_t now) {
-    if (jtag_active || lease.session != session || lease.owner != PROBE_SWD_OWNER_MASTER || session->stopped ||
-        session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now)) return false;
-    uint32_t select = 0, csw = 0x23000052u, value, lock_a, lock_b, modes[4];
-    if (transfer((uint8_t[]){0, 0, 8}, &select) != PROBE_SWD_OK ||
-        transfer((uint8_t[]){1, 0, 0}, &csw) != PROBE_SWD_OK ||
-        transfer((uint8_t[]){0, 1, 12}, &value) != PROBE_SWD_OK) return false;
+    if (!probe_swd_master_encoder_lease(session, now) || !memory_prepare()) return false;
+    uint32_t lock_a, lock_b, modes[4];
     return memory_read32(0x40010818u, &lock_a) && (lock_a & 0x107ffu) == 0x107ffu &&
            memory_read32(0x40010c18u, &lock_b) && (lock_b & 0x103c1u) == 0x103c1u &&
            memory_read32(0x40010800u, &modes[0]) && memory_read32(0x40010804u, &modes[1]) &&

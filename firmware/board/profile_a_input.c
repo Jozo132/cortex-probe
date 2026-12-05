@@ -1,5 +1,17 @@
 #include "profile_a_input.h"
 
+bool probe_profile_a_encoder_receivers(uint32_t channels, uint32_t lock_a, uint32_t lock_b,
+                                       uint32_t crl_a, uint32_t crl_b) {
+    if (!channels || (channels & ~PROBE_PROFILE_A_ENCODER_MASK)) return false;
+    const uint32_t pairs[] = {0x0003, 0x00c0, 0x1800};
+    for (unsigned axis = 0; axis < sizeof pairs / sizeof pairs[0]; ++axis)
+        if ((channels & pairs[axis]) && (channels & pairs[axis]) != pairs[axis]) return false;
+    uint32_t need_a = channels & 0xc3u, need_b = (channels >> 5) & 0xc0u;
+    if ((need_a && (lock_a & (0x10000u | need_a)) != (0x10000u | need_a)) ||
+        (need_b && (lock_b & (0x10000u | need_b)) != (0x10000u | need_b))) return false;
+    return probe_profile_a_receivers_valid(channels, crl_a, 0, crl_b, 0, false);
+}
+
 bool probe_profile_a_inputs_valid(uint32_t channels, uint32_t gpioa_crl, uint32_t gpioa_crh,
                                   uint32_t gpiob_crl, uint32_t gpiob_crh) {
     return probe_profile_a_receivers_valid(channels, gpioa_crl, gpioa_crh, gpiob_crl, gpiob_crh, false);
