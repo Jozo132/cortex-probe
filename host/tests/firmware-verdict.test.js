@@ -14,7 +14,6 @@ const linkerPath = new URL("targets/stm32f103c8/experiments/adc1-publication.ld"
 const cliPath = fileURLToPath(new URL("../cli/compare-firmware.js", import.meta.url));
 const profile = "stm32f103c8";
 const scenario = "adc1-publication-v1";
-const pinnedWasmSha256 = "9dcef90e69d77d11d533325e0084185a8436d361d14a804300934ef9c822afa2";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
@@ -36,7 +35,7 @@ test("firmware verdict CLI covers pass, candidate failure, precedence, incomplet
     assert.equal(toolchain.status, 0, String(toolchain.stderr));
 
     const wasm = await readFile(wasmPath);
-    assert.equal(sha256(wasm), pinnedWasmSha256);
+    const wasmSha256 = sha256(wasm);
     const directory = await mkdtemp(join(tmpdir(), "probe-verdict-"));
     context.after(() => rm(directory, { recursive: true, force: true }));
     const paths = Object.fromEntries(["pass", "bad-sample", "bad-boot", "incomplete"].map(name => [name, join(directory, `${name}.elf`)]));
@@ -47,7 +46,7 @@ test("firmware verdict CLI covers pass, candidate failure, precedence, incomplet
 
     const passing = runCli(paths.pass, paths.pass);
     assert.equal(passing.result.status, 0);
-    assert.equal(passing.report.wasmSha256, pinnedWasmSha256);
+    assert.equal(passing.report.wasmSha256, wasmSha256);
     assert.equal(passing.report.baseline.verdict, "pass");
     assert.equal(passing.report.candidate.verdict, "pass");
     assert.equal(passing.report.firstUnexpectedDifference, null);

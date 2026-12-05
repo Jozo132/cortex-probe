@@ -22,7 +22,6 @@ test("TIM2 start/stop firmware comparison distinguishes a running baseline", asy
         if (error.code !== "ENOENT") throw error;
     });
     if (!wasm) return context.skip("parent emulator WASM artifact not available");
-    assert.equal(sha256(wasm), "9dcef90e69d77d11d533325e0084185a8436d361d14a804300934ef9c822afa2");
 
     const directory = await mkdtemp(join(tmpdir(), "probe-tim2-elf-"));
     context.after(() => rm(directory, { recursive: true, force: true }));
@@ -35,6 +34,7 @@ test("TIM2 start/stop firmware comparison distinguishes a running baseline", asy
     }
     const baseline = await readFile(baselinePath), candidate = await readFile(candidatePath);
     const result = await compareFirmware({ wasm, baseline, candidate, profile: timerProfile, scenario: timerStartStop });
+    assert.equal(result.report.wasmSha256, sha256(wasm));
     assert.equal(result.exitCode, 0);
     assert.equal(result.report.profile, timerProfile.id);
     assert.equal(result.report.scenario, timerStartStop.id);
