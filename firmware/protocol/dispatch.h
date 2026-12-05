@@ -14,6 +14,7 @@ enum {
     CMD_TIMING_START = 0x0500, CMD_TIMING_READ, CMD_TIMING_CANCEL,
     CMD_CAPTURE_START = 0x0600, CMD_CAPTURE_STATUS, CMD_CAPTURE_READ, CMD_CAPTURE_CANCEL,
     CMD_CAPTURE_PACKED_READ, CMD_CAPTURE_LIMITS, CMD_CAPTURE_RLE_READ,
+    CMD_STIMULUS_START = 0x0610, CMD_STIMULUS_STATUS, CMD_STIMULUS_CANCEL,
     CMD_LOOPBACK = 0x0700, CMD_AUTHORIZE = 0x0800,
     CMD_KEEPALIVE, CMD_RELEASE, CMD_STOP, CMD_RECOVER, CMD_BOOTSEL = 0x0a00, CMD_EVENT = 0x00f0
 };
@@ -25,6 +26,9 @@ typedef struct {
     probe_gpio_lease gpio_lease;
     const probe_gpio_io *gpio_io;
     uint16_t (*gpio_drive_batch)(probe_gpio_lease *, const probe_packet *);
+    uint16_t (*stimulus_command)(probe_gpio_lease *, const probe_packet *, uint8_t *, uint32_t *);
+    bool (*stimulus_active)(void);
+    void (*stimulus_cancel)(void);
     uint32_t bad_frames, requests, stops, expiries, button_presses;
     bool (*gpio_status)(uint8_t pin, uint8_t *status);
     uint8_t (*internal_test)(probe_resources *resources, uint8_t test, uint32_t *detail);

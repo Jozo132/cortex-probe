@@ -19,7 +19,7 @@ const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid 
 Commands: list, info, capabilities, self-test, diagnostics, gpio D0..D15,
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
           stop, recover, bootsel --yes, capture [self-test | packed-self-test] [--vcd PATH],
-          pinout-evidence PATH, pinout-walk PATH, characterize --suite all|gpio|exti|timers|uart|spi|i2c|adc|dma|cpu|system|safety,
+          pinout-evidence PATH, pinout-walk PATH, characterize --suite all|gpio|exti|timers|uart|spi|i2c|adc|dma|cpu|system|safety|async,
           program, debug, hil`;
 
 /** @param {import('../src/index.js').Transport} tunnel */

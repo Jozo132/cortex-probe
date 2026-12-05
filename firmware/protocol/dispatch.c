@@ -41,6 +41,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     ",\"led2Configured\":" LED2_CONFIGURED ","
     "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":" SWD_CONFIGURED ","
     "\"gpioReceiveLease\":" SWD_CONFIGURED ",\"gpioDriveBatch\":" SWD_CONFIGURED ","
+    "\"asyncStimulus\":" SWD_CONFIGURED ","
     "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"jtag\":false,\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true}";
@@ -51,6 +52,7 @@ static void put_time(uint8_t *data, uint64_t time) {
 }
 
 void probe_release_state(probe_state *state) {
+    if (state->stimulus_cancel) state->stimulus_cancel();
     if (state->gpio_lease.session) probe_gpio_release(&state->gpio_lease);
     if (state->quiesce) state->quiesce(&state->session.resources);
     probe_timing_cancel(&state->timing);
@@ -72,6 +74,20 @@ void probe_emergency(probe_state *state) {
     state->session.stopped = true;
 }
 
+static bool allowed_during_stimulus(uint16_t command) {
+    switch (command) {
+        case CMD_INFO: case CMD_CAPABILITIES: case CMD_DIAGNOSTICS: case CMD_ECHO:
+        case CMD_PLATFORM_REPORT: case CMD_CPU_ACTIVITY: case CMD_GPIO_STATUS: case CMD_GPIO_SNAPSHOT:
+        case CMD_SWD_STATS:
+        case CMD_CAPTURE_START: case CMD_CAPTURE_STATUS: case CMD_CAPTURE_READ: case CMD_CAPTURE_CANCEL:
+        case CMD_CAPTURE_PACKED_READ: case CMD_CAPTURE_LIMITS: case CMD_CAPTURE_RLE_READ:
+        case CMD_STIMULUS_STATUS: case CMD_STIMULUS_CANCEL:
+        case CMD_KEEPALIVE: case CMD_RELEASE: case CMD_STOP:
+            return true;
+        default: return false;
+    }
+}
+
 void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply *reply,
                     uint64_t now) {
     probe_session *session = &state->session;
@@ -85,6 +101,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
         status = STATUS_VERSION;
     } else if (session->dap_owned && (request->command == CMD_BOOTSEL || request->command == CMD_RELEASE ||
                 request->command == CMD_RECOVER || request->command == CMD_KEEPALIVE)) {
+        status = STATUS_CONFLICT;
+    } else if (state->stimulus_active && state->stimulus_active() && !allowed_during_stimulus(request->command)) {
         status = STATUS_CONFLICT;
     } else {
         ++state->requests;
@@ -171,6 +189,15 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     status = STATUS_DENIED;
                 } else {
                     status = state->gpio_drive_batch(&state->gpio_lease, request);
+                }
+                break;
+            case CMD_STIMULUS_START:
+            case CMD_STIMULUS_STATUS:
+            case CMD_STIMULUS_CANCEL:
+                if (!state->stimulus_command) {
+                    status = STATUS_UNSUPPORTED;
+                } else {
+                    status = state->stimulus_command(&state->gpio_lease, request, reply->data, &reply->packet.size);
                 }
                 break;
             case CMD_PLATFORM_REPORT:

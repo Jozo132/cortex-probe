@@ -462,6 +462,41 @@ test("target metadata remains offline and board policies deny target operations"
     assert.equal(target.memory[0].size, 65536);
 });
 
+test("bounded stimulus uses timed events, job IDs and independent completion notifications", async () => {
+    const channel = link();
+    const probe = await CortexProbe.connect({ transport: channel.transport });
+    await assert.rejects(probe.stimulus.start({ mask: 3, repeat: 3, events: [{ value: 1, dwellUs: 2000 },
+        { value: 2, dwellUs: 1500 }] }), RangeError);
+    assert.equal(channel.requests.length, 0);
+
+    const started = probe.stimulus.start({ mask: 3, repeat: 2, events: [{ value: 1, dwellUs: 40 },
+        { value: 2, dwellUs: 120 }] });
+    await Promise.resolve();
+    const start = channel.requests[0];
+    assert.equal(start.command, 0x0610);
+    assert.deepEqual(start.payload, Buffer.from([3, 0, 2, 0, 1, 0, 40, 0, 2, 0, 120, 0]));
+    channel.send({ ...start, flags: 1, payload: Buffer.from([17, 0, 0, 0]) });
+    assert.equal(await started, 17);
+
+    const completed = once(probe, "stimulusComplete");
+    const canceled = probe.stimulus.cancel(17);
+    await Promise.resolve();
+    const cancel = channel.requests[1];
+    assert.equal(cancel.command, 0x0612);
+    assert.deepEqual(cancel.payload, Buffer.from([17, 0, 0, 0]));
+    channel.send({ ...cancel, flags: 1, payload: Buffer.from([0, 0, 4, 0]) });
+    assert.deepEqual(await canceled, { running: false, result: 4 });
+
+    const event = Buffer.alloc(15);
+    event[0] = 4;
+    event.writeBigUInt64LE(1234n, 1);
+    event.writeUInt32LE(17, 9);
+    event.writeUInt16LE(4, 13);
+    channel.send({ version: 1, flags: 4, command: 0x00f0, id: 0, payload: event });
+    assert.deepEqual(await completed, [{ id: 17, result: 4, timestampUs: 1234n }]);
+    await probe.close();
+});
+
 test("connected profile only executes the GPIO register diagnostic", async () => {
     const channel = link();
     const probe = await CortexProbe.connect({ transport: channel.transport });

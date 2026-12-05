@@ -456,6 +456,71 @@ static void check_teardown(void) {
     }
 }
 
+static bool stimulus_running;
+
+static bool mock_stimulus_active(void) { return stimulus_running; }
+static void mock_stimulus_cancel(void) { stimulus_running = false; }
+
+static uint16_t mock_stimulus_command(probe_gpio_lease *lease, const probe_packet *request,
+                                      uint8_t *data, uint32_t *size) {
+    (void)data; (void)size;
+    assert(lease->session && stimulus_running);
+    if (request->command == CMD_STIMULUS_CANCEL) mock_stimulus_cancel();
+    else assert(request->command == CMD_STIMULUS_STATUS);
+    return 0;
+}
+
+static bool mock_stimulus_prepare(void *context, uint32_t mask) {
+    (void)context;
+    return mask == 1;
+}
+
+static bool mock_stimulus_release(void *context, uint32_t mask) {
+    assert(!stimulus_running);
+    ++*(unsigned *)context;
+    return mask == 1;
+}
+
+static uint32_t mock_stimulus_read(void *context) { (void)context; return 0; }
+
+static void check_stimulus_dispatch(void) {
+    const uint16_t fenced[] = {CMD_SWD_BEGIN, CMD_SWD_TRANSFER, CMD_SWD_BATCH, CMD_GPIO_RECEIVE,
+        CMD_GPIO_RELEASE, CMD_GPIO_DRIVE_BATCH, CMD_STIMULUS_START, CMD_BOOTSEL};
+    const uint8_t job_id[] = {1, 0, 0, 0};
+    for (unsigned exit_path = 0; exit_path < 4; ++exit_path) {
+        unsigned releases = 0;
+        const probe_gpio_io io = {.context = &releases, .prepare = mock_stimulus_prepare,
+            .release = mock_stimulus_release, .read = mock_stimulus_read};
+        probe_state state = {.stimulus_active = mock_stimulus_active, .stimulus_cancel = mock_stimulus_cancel,
+            .stimulus_command = mock_stimulus_command, .swd_command = mock_swd};
+        assert(probe_authorize_swd(&state.session, 250, 0));
+        assert(probe_gpio_acquire(&state.gpio_lease, &state.session, &io, 1, 0));
+        stimulus_running = true;
+        for (size_t index = 0; index < sizeof fenced / sizeof fenced[0]; ++index) {
+            assert(dispatch(&state, fenced[index], NULL, 0) == STATUS_CONFLICT);
+        }
+        assert(!dispatch(&state, CMD_ECHO, NULL, 0));
+    #if PROBE_PROFILE_CONNECTED
+        assert(!dispatch(&state, CMD_SWD_STATS, NULL, 0));
+    #endif
+        assert(!dispatch(&state, CMD_STIMULUS_STATUS, job_id, sizeof job_id));
+        assert(stimulus_running && !releases);
+        if (exit_path == 0) {
+            assert(!dispatch(&state, CMD_STIMULUS_CANCEL, job_id, sizeof job_id));
+            assert(!stimulus_running && !releases && state.gpio_lease.session);
+            assert(!dispatch(&state, CMD_RELEASE, NULL, 0));
+        } else if (exit_path == 1) {
+            assert(!dispatch(&state, CMD_RELEASE, NULL, 0));
+        } else if (exit_path == 2) {
+            assert(!dispatch(&state, CMD_STOP, NULL, 0));
+        } else {
+            assert(probe_expire_state(&state, state.session.deadline_us));
+        }
+        assert(!stimulus_running && releases == 1 && !state.gpio_lease.session);
+        assert(!state.session.resources.driver[0]);
+    }
+}
+
 static void check_dispatch(void) {
     probe_state state = {.internal_test = mock_internal};
     const uint8_t enable[] = {1}, protected_pin[] = {23}, good_pin[] = {15};
@@ -594,6 +659,7 @@ int main(void) {
     check_resources();
     check_dispatch();
     check_teardown();
+    check_stimulus_dispatch();
     check_dap();
     check_bootsel();
     assert(probe_crc32((const uint8_t *)"123456789", 9) == UINT32_C(0xcbf43926));

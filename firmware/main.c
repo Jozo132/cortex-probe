@@ -34,7 +34,7 @@ static const probe_gpio_io gpio_receiver = {
 
 #endif
 
-enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3 };
+enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3, EVENT_STIMULUS = 4 };
 static void quiesce(probe_resources *resources);
 static size_t cpu_activity(uint8_t *data);
 static probe_state state = {.gpio_status = board_gpio_status,
@@ -42,6 +42,7 @@ static probe_state state = {.gpio_status = board_gpio_status,
     .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce
 #if PROBE_PROFILE_CONNECTED
     , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver, .gpio_drive_batch = probe_stimulus_batch
+    , .stimulus_command = probe_stimulus_command, .stimulus_active = probe_stimulus_active, .stimulus_cancel = probe_stimulus_cancel
 #endif
 };
 static probe_rx rx;
@@ -50,7 +51,9 @@ static size_t tx_size, tx_offset;
 static uint8_t ingress[256];
 static size_t ingress_size, ingress_offset;
 static uint8_t pending_events;
-static uint64_t event_times[EVENT_EXPIRY];
+static uint64_t event_times[EVENT_STIMULUS];
+static uint32_t stimulus_event_id;
+static uint16_t stimulus_event_result;
 static bool master_was_connected;
 static uint64_t bootsel_deadline;
 static bool bootsel_ack_sent;
@@ -122,7 +125,7 @@ void tud_cdc_tx_complete_cb(uint8_t interface) {
 }
 
 static void master_service(uint64_t now) {
-    const unsigned urgent = (1u << (EVENT_STOP - 1)) | (1u << (EVENT_EXPIRY - 1));
+    const unsigned urgent = (1u << (EVENT_STOP - 1)) | (1u << (EVENT_EXPIRY - 1)) | (1u << (EVENT_STIMULUS - 1));
     if (!bootsel_deadline && tx_offset == tx_size && !(pending_events & urgent)) {
         if (ingress_offset == ingress_size) {
             ingress_size = tud_cdc_n_read(MASTER, ingress, sizeof(ingress));
@@ -157,17 +160,23 @@ static void master_service(uint64_t now) {
         }
     }
     if (!bootsel_deadline && tx_offset == tx_size && pending_events) {
-        static const unsigned priority[] = {EVENT_STOP, EVENT_EXPIRY, EVENT_SHORT};
+        static const unsigned priority[] = {EVENT_STOP, EVENT_EXPIRY, EVENT_STIMULUS, EVENT_SHORT};
         for (size_t index = 0; index < sizeof(priority) / sizeof(priority[0]); ++index) {
             unsigned kind = priority[index];
             if (!(pending_events & (1u << (kind - 1)))) {
                 continue;
             }
-            uint8_t data[9] = {(uint8_t)kind};
+            uint8_t data[15] = {(uint8_t)kind};
             uint64_t time = event_times[kind - 1];
             probe_put32(data + 1, (uint32_t)time);
             probe_put32(data + 5, (uint32_t)(time >> 32));
-            probe_packet packet = {PROBE_VERSION, PROBE_EVENT, CMD_EVENT, 0, sizeof(data), data};
+            uint32_t size = 9;
+            if (kind == EVENT_STIMULUS) {
+                probe_put32(data + 9, stimulus_event_id);
+                probe_put16(data + 13, stimulus_event_result);
+                size = sizeof(data);
+            }
+            probe_packet packet = {PROBE_VERSION, PROBE_EVENT, CMD_EVENT, 0, size, data};
             tx_size = probe_encode(&packet, tx);
             tx_offset = 0;
             pending_events &= (uint8_t)~(1u << (kind - 1));
@@ -195,6 +204,9 @@ static void tunnel_service(void) {
 }
 
 static void dap_service(void) {
+#if PROBE_PROFILE_CONNECTED
+    if (probe_stimulus_active()) return;
+#endif
     if (tud_vendor_write_available() >= PROBE_DAP_SIZE && tud_vendor_available()) {
         uint8_t packet[PROBE_DAP_SIZE];
         uint32_t size = tud_vendor_read(packet, sizeof(packet));
@@ -256,6 +268,11 @@ int main(void) {
         }
         probe_timing_service(&state.timing, time_us_64());
         probe_capture_service(&state.session.resources);
+    #if PROBE_PROFILE_CONNECTED
+        probe_stimulus_service(time_us_64());
+        if (probe_stimulus_take_completion(&stimulus_event_id, &stimulus_event_result) && connected)
+            signal_event(EVENT_STIMULUS, time_us_64());
+    #endif
         if (connected) {
             bool ready = (tx_offset < tx_size && tud_cdc_n_write_available(MASTER)) ||
                 (tx_offset == tx_size && !bootsel_deadline &&

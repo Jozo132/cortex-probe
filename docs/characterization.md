@@ -14,6 +14,20 @@ The I2C1 PB6/PB7 pull-up qualification checked idle-high and separately driven-l
 
 The archived run completed 476 frames with 57,883 successful SWD transfers, no SWD errors, retries or recoveries, and both sides returned to passive inputs. Earlier iterations caught a cross-port waveform alignment error, a flash erase verification failure while a previous image had armed the IWDG (recovered after idle reset and verified programming), and a DMA channel reuse failure (fixed by disabling the channel before clearing its configuration). Superseded raw runs stay under the ignored build directory.
 
+## Asynchronous Stimulus
+
+Run `characterize --suite async` on the verified Profile A series-resistor harness. Probe build `0ae982081fbbb64fb08beade` was installed by serial with flash readback and both CDC functions verified. The STM32 image was unchanged (SHA-256 `9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375`).
+
+| Mask | Configured dwell (us), repeated twice | Interior dwell observed (us), 200 kHz capture |
+| --- | --- | --- |
+| `0001` | 400, 1200, 800, 1600 | 1200, 800, 1600, 400, 1200, 800 |
+| `003f` | 400, 1200, 800, 1600 | 1200, 800, 1600, 400, 1200, 800 |
+| `ffff` | 400, 1200, 800, 1600 | 1200, 800, 1600, 400, 1200, 800 |
+
+Values alternated between zero and the mask. Finite capture, Master status, and local SWD counter reads overlapped the active jobs; SWD bus transfers were rejected. Explicit cancellation and cooperative lease expiry both interrupted active single-channel jobs. GPIO register readback was passive after cleanup and later jobs could acquire the resources again. First and last dwell, physical high impedance, and forced watchdog release were not measured. Do not infer oscilloscope accuracy from the 5 us capture interval.
+
+Two unchanged `--suite all` passes completed 566 frames each without reflashing between runs (23.87 and 23.90 frames/s; 73,601 SWD transfers each). Fresh exact-image replay of each pass produced 558 matches and eight inconclusive VREFINT cases, with no mismatches. The asynchronous timing and recovery observations concern the RP2350 probe and are not replayed by the STM32 emulator.
+
 ## Earlier STM32F103 Characterization
 
 These observations are from one connected Profile A assembly, not a population study. The target reports DP ID `1ba01477`, MEM-AP ID `14770011`, CPUID `411fc231`, DBGMCU ID `20036410` and UID `0037001f3034310842313039`. Its flash-size word reports 128 KiB although the board is nominally an STM32F103C8 (64 KiB); this does not establish device authenticity or usable capacity beyond the tested region.
@@ -73,9 +87,9 @@ The ADC differential test selects the experimental F103 emulator profile and che
 | SRAM | Small reversible physical scratch test only |
 | ADC1 internal reference | Raw regular-conversion/status observations; explicit F103 single-channel emulator regression passes |
 | GPIO pinout and electrical safety | Continuity reported by operator; no external bias and no driven pinout pass claimed |
-| GPIO output engine | Masked RP2350 primitives and software lease tested with mocks only; not exposed to hosts. Hardware receiver verification and independent target watchdog are not implemented |
+| GPIO output engine | Bounded synchronous and asynchronous PIO/DMA under the cooperative lease. Physical async capture, USB overlap, cancellation and lease expiry verified; forced watchdog release unmeasured |
 | EXTI and reset | EXTI0-10 software-pending checks and GDB software reset verified; no external edge tests or physical reset drive |
-| GPIO output, external timing, communication, external ADC inputs and target DMA | Not physically characterized |
+| GPIO output, external timing, communication, external ADC inputs and target DMA | Covered for the Profile A cases listed above; instrument timing and applied levels are not calibrated |
 | Versioned resident characterization agent and broader experiment framework | Observer v1 and limited runners only; independent target-side leases for pin driving are not implemented |
 
 ## Evidence retention

@@ -171,6 +171,74 @@ async function readCapture(probe) {
     return { sampleHz: capture.sampleHz, captureArmedUs: capture.armedUs.toString(), runs };
 }
 
+async function verifyAsyncStimulus(memory, probe, descriptor, nextSequence, baseline, report) {
+    assert.equal((await probe.system.capabilities()).asyncStimulus, true);
+    try {
+        const sequence = nextSequence();
+        await submit(memory, sequence, 4, 0, 0, 0);
+        assert.equal((await readResult(memory, sequence)).status, 1);
+        assert.deepEqual([await memory.read32(0x40010818), await memory.read32(0x40010c18)], [0x107ff, 0x103c1]);
+        for (const mask of [1, 0x003f, 0xffff]) {
+            const events = [400, 1200, 800, 1600].map((dwellUs, index) => ({ value: index % 2 ? mask : 0, dwellUs }));
+            await probe.capture.start({ hz: sampleHz, count: captureCount, width: 16, mask });
+            const id = await probe.stimulus.start({ mask, events, repeat: 2 });
+            assert.equal((await probe.stimulus.status(id)).running, true, "USB status did not overlap stimulus");
+            await memory.stats();
+            await assert.rejects(() => probe.request(0x0402, Buffer.from([0, 1, 0, 0, 0, 0, 0])), { status: 5 });
+            assert.equal((await probe.stimulus.status(id)).running, true, "SWD checks did not overlap stimulus");
+            const capture = await readCapture(probe);
+            assert.deepEqual(await probe.stimulus.status(id), { running: false, result: 0 });
+            const widthsUs = capture.runs.slice(1, -1).map(run => ({ value: run.value & mask,
+                dwellUs: run.length * 1e6 / capture.sampleHz }));
+            const interior = [...events, ...events].slice(1, -1);
+            const first = widthsUs.findIndex((run, index) => interior.every((expected, offset) =>
+                widthsUs[index + offset]?.value === expected.value &&
+                Math.abs(widthsUs[index + offset].dwellUs - expected.dwellUs) <= 2e6 / capture.sampleHz));
+            assert.ok(first >= 0, `Missing timed transitions for mask ${mask}: ${JSON.stringify(widthsUs)}`);
+            await checkInputs(probe, descriptor);
+            assert.deepEqual(await modes(memory), baseline);
+            report.cases.push({ suite: "async", mask, id, configured: { events, repeat: 2 }, sampleHz: capture.sampleHz,
+                observed: widthsUs.slice(first, first + interior.length), activeUsbStatus: true, swdFenced: true });
+        }
+        const id = await probe.stimulus.start({ mask: 1, repeat: 2,
+            events: [{ value: 1, dwellUs: 2000 }, { value: 0, dwellUs: 2000 }] });
+        assert.equal((await probe.stimulus.status(id)).running, true);
+        assert.deepEqual(await probe.stimulus.cancel(id), { running: false, result: 4 });
+        await checkInputs(probe, descriptor);
+        assert.deepEqual(await modes(memory), baseline);
+        report.cases.push({ suite: "async", case: "cancel", id, passiveRegisterReadback: true });
+
+        await memory.close();
+        let expiryTimestamp;
+        const recordExpiry = event => { if (event.kind === 3) expiryTimestamp = event.timestampUs; };
+        probe.on("event", recordExpiry);
+        try {
+            await probe.request(0x0400, Buffer.from([250, 0, 0, 0, 2, 0, 0, 0]));
+            await probe.gpio.receive(1);
+            await probe.safety.keepalive();
+            await delay(244);
+            const expiringId = await probe.stimulus.start({ mask: 1, repeat: 2,
+                events: [{ value: 1, dwellUs: 2000 }, { value: 0, dwellUs: 2000 }] });
+            await delay(15);
+            assert.deepEqual(await probe.stimulus.status(expiringId), { running: false, result: 4 });
+            assert.equal(typeof expiryTimestamp, "bigint");
+            assert.equal((await probe.gpio.status(0)).outputEnabled, false);
+            await assert.rejects(() => probe.safety.keepalive(), { status: 4 });
+            report.cases.push({ suite: "async", case: "lease-expiry", id: expiringId,
+                expiryTimestampUs: expiryTimestamp.toString(), passiveRegisterReadback: true });
+        } finally {
+            probe.off("event", recordExpiry);
+            await memory.close();
+            await memory.open({ halfPeriodUs: 2 });
+            await probe.gpio.receive(0xffff);
+        }
+    } finally {
+        await delay(25);
+        await probe.capture.cancel();
+        await resetIdle(memory, probe, descriptor);
+    }
+}
+
 async function runFrame(memory, probe, sequence, mask, expected, baseline, record) {
     await writeWords(memory, patternAddress, expected);
     await writeWords(memory, slotAddress + 4, [3, mask, expected.length, dwellUs, 0]);
@@ -599,7 +667,7 @@ export async function characterize(options) {
     const direction = options.direction ?? "both";
     const seed = Number(options.seed ?? 0x6d2b79f5);
     const repeat = Number(options.repeat ?? 1);
-    const available = ["gpio", "timers", "exti", "adc", "dma", "uart", "spi", "cpu", "system", "safety"];
+    const available = ["gpio", "timers", "exti", "adc", "dma", "uart", "spi", "cpu", "system", "safety", "async"];
     const unavailable = ["i2c"];
     assert.ok(["all", ...available, ...unavailable].includes(suite), "Unknown characterization suite");
     assert.ok(["forward", "reverse", "both"].includes(direction), "Direction must be forward, reverse, or both");
@@ -654,6 +722,7 @@ export async function characterize(options) {
             stage = "test";
             testStarted = performance.now();
             const nextSequence = () => sequence = ((sequence + 1) >>> 0) || 1;
+            if (suite === "async") await verifyAsyncStimulus(memory, probe, descriptor, nextSequence, baseline, report);
             if (suite === "all" || suite === "safety") {
                 await verifyTargetCancellation({ memory, probe, baseline, nextSequence, report,
                     verifyReceivers: () => checkInputs(probe, descriptor), readModes: () => modes(memory),

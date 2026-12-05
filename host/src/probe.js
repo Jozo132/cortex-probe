@@ -9,6 +9,22 @@ import { Decoder, encode } from "./wire.js";
  * onDisconnect(fn: (error?: Error) => void): void, close(): Promise<void>}} Transport */
 /** @typedef {{resolve: (data: Buffer) => void, reject: (error: Error) => void, command: number}} Pending */
 
+/** @param {number} id */
+function stimulusId(id) {
+    if (!Number.isInteger(id) || id < 1 || id > 0xffffffff) throw new RangeError("Invalid stimulus job ID");
+    const data = Buffer.alloc(4);
+    data.writeUInt32LE(id);
+    return data;
+}
+
+/** @param {Buffer} data */
+function stimulusStatus(data) {
+    if (data.length !== 4 || data.readUInt16LE(0) > 1 || data.readUInt16LE(2) > 5) {
+        throw new Error("Invalid stimulus status reply");
+    }
+    return { running: Boolean(data.readUInt16LE(0)), result: data.readUInt16LE(2) };
+}
+
 export class ProbeError extends Error {
     /** @param {number} status @param {number} command */
     constructor(status, command) {
@@ -31,8 +47,15 @@ export class CortexProbe extends EventEmitter {
         this.transport = transport;
         transport.onData(data => this.#decoder.feed(data, packet => {
             if (this.#closed || packet.version !== 1) return;
-            if (packet.flags === 4 && packet.command === 0x00f0 && packet.id === 0 && packet.payload.length === 9) {
-                this.emit("event", { kind: packet.payload[0], timestampUs: packet.payload.readBigUInt64LE(1) });
+            if (packet.flags === 4 && packet.command === 0x00f0 && packet.id === 0) {
+                const { payload } = packet;
+                const kind = payload[0];
+                if (kind === 4 && payload.length === 15) {
+                    this.emit("stimulusComplete", { id: payload.readUInt32LE(9), result: payload.readUInt16LE(13),
+                        timestampUs: payload.readBigUInt64LE(1) });
+                } else if (kind !== 4 && payload.length === 9) {
+                    this.emit("event", { kind, timestampUs: payload.readBigUInt64LE(1) });
+                }
                 return;
             }
             const request = this.#pending.get(packet.id);
@@ -183,6 +206,33 @@ export class CortexProbe extends EventEmitter {
         release: async () => { await this.request(0x0802); },
         stop: async () => { await this.request(0x0803); },
         recover: async () => { await this.request(0x0804); }
+    };
+
+    stimulus = {
+        /** @param {{mask: number, repeat?: number, events: {value: number, dwellUs: number}[]}} config */
+        start: async ({ mask, repeat = 1, events }) => {
+            if (!Number.isInteger(mask) || mask < 1 || mask > 0xffff || !Number.isInteger(repeat) || repeat < 1 ||
+                !Array.isArray(events) || !events.length || events.length * repeat > 64 || events.some(event =>
+                    !event || !Number.isInteger(event.value) || event.value < 0 || event.value > 0xffff || (event.value & ~mask) ||
+                    !Number.isInteger(event.dwellUs) || event.dwellUs < 40 || event.dwellUs > 2000) ||
+                events.reduce((duration, event) => duration + event.dwellUs, 0) * repeat > 8000) {
+                throw new RangeError("Invalid bounded stimulus sequence");
+            }
+            const data = Buffer.alloc(4 + 4 * events.length);
+            data.writeUInt16LE(mask);
+            data.writeUInt16LE(repeat, 2);
+            for (const [index, event] of events.entries()) {
+                data.writeUInt16LE(event.value, 4 + 4 * index);
+                data.writeUInt16LE(event.dwellUs, 6 + 4 * index);
+            }
+            const reply = await this.request(0x0610, data);
+            if (reply.length !== 4 || !reply.readUInt32LE()) throw new Error("Invalid stimulus start reply");
+            return reply.readUInt32LE();
+        },
+        /** @param {number} id */
+        status: async id => stimulusStatus(await this.request(0x0611, stimulusId(id))),
+        /** @param {number} id */
+        cancel: async id => stimulusStatus(await this.request(0x0612, stimulusId(id))),
     };
 
     gpio = {
