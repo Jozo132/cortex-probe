@@ -9,7 +9,7 @@ import { checkBoundaryVector, parseProfileBsdl } from "../src/jtag-boundary.js";
 import { decodeJtagIds } from "../src/jtag.js";
 import { SwdMemory } from "../src/swd.js";
 
-async function activePins(probe) {
+export async function activePins(probe) {
     const active = [];
     for (let pin = 0; pin <= 28; pin++) {
         const status = await probe.gpio.status(pin);
@@ -18,7 +18,7 @@ async function activePins(probe) {
     return active;
 }
 
-async function verifyObserver(probe, image) {
+export async function verifyObserver(probe, image) {
     const memory = new SwdMemory(probe);
     try {
         await memory.open({ halfPeriodUs: 2 });
