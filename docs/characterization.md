@@ -40,9 +40,18 @@ The `probe_capture_sim` CTest compiles the production capture and dispatcher cod
 | Connected Profile A firmware build | Corrected image compiles; not deployed |
 | Original RP2350 firmware binary in Cortex-emu | Exact first-block fault reproduced; see [archive replay](rp2350-streaming.md) |
 | Corrected exact-binary virtual USB/PIO/DMA | Ordered blocks, paced IN, 80 ms IN stall, overflow, and restart passed |
-| Corrected physical streaming and watchdog recovery | Not verified |
+| Corrected physical streaming | Passed on connected Profile A; see below |
+| System watchdog recovery | Not verified |
 
 Do not deploy experimental streaming builds before native and binary simulation gates pass. If Master remains unresponsive, use the physical ROM BOOTSEL procedure and the retained verified connected-profile image `0ae982081fbbb64fb08beade`; never restore the legacy standalone backup with the target attached.
+
+Probe `06CA3118C2203560` was responsive after the earlier lockup and accepted software BOOTSEL. ROM verified RP2350 A2, QFN60, 4 MiB flash, and the expected chip ID. A complete flash backup was verified before RP2350-only installation; the sector-preserving write also passed readback. The installed simulation-verified Profile A build `27daef79898597979a16d3a5` reported 26 checked GPIOs as passive inputs with no pulls. The `last-known-good` alias still identifies the failing archive; use the explicitly versioned and hash-checked connected recovery image instead.
+
+The original passive settings (10 kHz, width 16, mask 1) returned the first 512-byte block and kept Master responsive. The [passive bench runner](../host/cli/capture-stream-check.js) verified sequence continuity and rollover at widths 1, 2, 4, 8, and 16. Seven blocks followed by an 80 ms host-consumption stall reported one overrun, after which cancellation, restart at sequence zero, and INFO worked. Linux host pacing does not prove that the controller withheld physical IN tokens; that condition was exercised in the virtual USB regression.
+
+At width 16, two-second runs at 25, 50, 100, and 200 kHz delivered approximately 50, 100, 200, and 400 kB/s packed, respectively. The 200 kHz run received 1,562 ordered blocks and 98 overlapping INFO replies (worst measured latency 0.62 ms), with no reported overrun. Firmware allocates two 512-byte DMA blocks; no instrument measured occupancy high-water marks or the exact dropped-sample count after overflow. The original passive failure did not recur on this tested setup.
+
+Two subsequent full characterization passes completed 566 frames each without reflashing either MCU between runs (23.39 and 23.38 frames/s). Fresh differential replay produced 558 matches, eight inconclusive VREFINT cases, and no mismatches per pass. The STM32 observer image was not rewritten. Raw reports and flash backup remain outside Git.
 
 ## Earlier STM32F103 Characterization
 
