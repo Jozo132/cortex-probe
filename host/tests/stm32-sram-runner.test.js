@@ -1,0 +1,217 @@
+// @ts-check
+"use strict";
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import { runSramAgent, STM32F103C8_LAYOUT as layout } from "../src/stm32-sram-runner.js";
+
+const serial = "0123456789abcdef";
+const uid = "00112233445566778899aabb";
+const addresses = Object.freeze({ loadAddress: 0x20000400, entryAddress: 0x20000409, vectorAddress: 0x20000400,
+    returnTrapAddress: 0x20000411, bssStart: 0x20000600, bssLength: 0x100,
+    stackBottom: 0x20004000, stackPointer: 0x20005000, resultAddress: 0x20003e00, resultLength: 0x200,
+    completionAddress: 0x20003e00, completionValue: 0x5352414d });
+
+function digest(data) { return createHash("sha256").update(data).digest("hex"); }
+
+function createFixture({ hang = false, failRestore = false, mutateFlash = false, returnOnRun = false } = {}) {
+    const observerImage = Buffer.from([0x46, 0x31, 0x30, 0x33, 0x4f, 0x42, 0x53, 0x31]);
+    const image = Buffer.alloc(512, 0x00);
+    image.writeUInt32LE(addresses.stackPointer, 0);
+    image.writeUInt32LE(addresses.entryAddress, 4);
+    image.writeUInt16LE(0xbe00, addresses.returnTrapAddress - layout.agentBase - 1);
+    const sram = Buffer.alloc(layout.sramSize);
+    for (let index = 0; index < sram.length; index++) sram[index] = index % 251;
+    sram.writeUInt32LE(0x4350504f, 0);
+    sram.writeUInt32LE(1, 4);
+    sram.fill(0, 0x100, 0x100 + 216);
+    sram.writeUInt32LE(0x43505254, 0x100);
+    sram.writeUInt32LE(1, 0x104);
+    sram.writeUInt32LE(4, 0x108);
+    sram.writeUInt32LE(48, 0x10c);
+    sram.fill(0x5a, addresses.bssStart - layout.sramBase, addresses.bssStart - layout.sramBase + addresses.bssLength);
+    const flash = Buffer.alloc(layout.flashSize, 0xff);
+    observerImage.copy(flash);
+    const registers = Array.from({ length: 23 }, (_, index) => (0x1000 + index) >>> 0);
+    registers[13] = addresses.stackPointer - 16;
+    registers[15] = 0x08000101;
+    registers[16] = 0x01000000;
+    const values = new Map([
+        [layout.deviceIdAddress, layout.expectedDeviceId], [layout.rccCrAddress, 2], [layout.rccCfgrAddress, 0],
+        [layout.vtor, 0x08000000], [layout.dhcsr, 0x00010000]
+    ]);
+    const debug = { dcrdr: 0, dcrsr: 0, halted: false, started: false, resetCount: 0, openOptions: null,
+        closeCount: 0, bssZeroAtStart: false };
+    const memory = {
+        probe: {
+            system: {
+                info: async () => ({ profile: "blackpill-bluepill-profile-a" }),
+                capabilities: async () => ({ swd: true })
+            }
+        },
+        open: async options => { debug.openOptions = options; },
+        close: async () => { debug.closeCount++; },
+        async readMemory(address, length) {
+            if (address >= layout.sramBase && address + length <= layout.sramBase + sram.length) {
+                return Buffer.from(sram.subarray(address - layout.sramBase, address - layout.sramBase + length));
+            }
+            if (address >= layout.flashBase && address + length <= layout.flashBase + flash.length) {
+                return Buffer.from(flash.subarray(address - layout.flashBase, address - layout.flashBase + length));
+            }
+            if (address === layout.uidAddress && length === 12) return Buffer.from(uid, "hex");
+            if (length === 4) return wordBuffer(await this.read32(address));
+            throw new Error(`Unexpected read 0x${address.toString(16)}+${length}`);
+        },
+        async read32(address) {
+            if (address === layout.dhcsr) return 0x00010000 | (debug.halted ? 0x00020000 : 0);
+            if (address === layout.dcrdr) return debug.dcrdr;
+            if (address === layout.dcrsr) return debug.dcrsr;
+            if (address === layout.observerMailbox + 8) return sram.readUInt32LE(8);
+            if (address === layout.observerMailbox + 12) return sram.readUInt32LE(12);
+            if (address >= layout.sramBase && address + 4 <= layout.sramBase + sram.length) return sram.readUInt32LE(address - layout.sramBase);
+            return values.get(address) ?? 0;
+        },
+        async write32(address, value) {
+            if (address === layout.dcrdr) { debug.dcrdr = value >>> 0; return; }
+            if (address === layout.dcrsr) {
+                const index = value & 0x1f;
+                debug.dcrsr = value >>> 0;
+                if (value & 0x10000) registers[index] = debug.dcrdr;
+                else debug.dcrdr = registers[index] ?? 0;
+                return;
+            }
+            if (address === layout.dhcsr) {
+                if (value === 0xa05f0003) debug.halted = true;
+                if (value === 0xa05f0001) {
+                    debug.halted = false;
+                    if (!debug.started) {
+                        debug.started = true;
+                        debug.bssZeroAtStart = sram.subarray(addresses.bssStart - layout.sramBase,
+                            addresses.bssStart - layout.sramBase + addresses.bssLength).every(value => value === 0);
+                        debug.returnTrapAtStart = registers[14];
+                        if (failRestore) sram.writeUInt32LE(0xaaaaaaaa, 0);
+                        if (mutateFlash) flash[0] ^= 0xff;
+                        if (!hang && !returnOnRun) {
+                            sram.writeUInt32LE(addresses.completionValue, addresses.completionAddress - layout.sramBase);
+                            sram.writeUInt32LE(0xdeadbeef, 0x1000);
+                        }
+                        if (returnOnRun) debug.halted = true;
+                    }
+                }
+                return;
+            }
+            if (address === layout.aircr) {
+                debug.resetCount++;
+                debug.halted = false;
+                sram.writeUInt32LE(0x4350504f, 0);
+                sram.writeUInt32LE(1, 4);
+                return;
+            }
+            if (address >= layout.sramBase && address + 4 <= layout.sramBase + sram.length) {
+                const offset = address - layout.sramBase;
+                if (failRestore && debug.started && address === layout.sramBase) throw new Error("Injected SRAM restore failure");
+                sram.writeUInt32LE(value >>> 0, offset);
+                if (address === layout.observerMailbox + 8) sram.writeUInt32LE(value >>> 0, offset + 4);
+                return;
+            }
+            values.set(address, value >>> 0);
+        }
+    };
+    return { memory, image, observerImage, sram, debug, beforeAgentWorkspace: Buffer.from(sram.subarray(0x400, 0x5000)) };
+}
+
+function wordBuffer(value) {
+    const data = Buffer.alloc(4);
+    data.writeUInt32LE(value >>> 0);
+    return data;
+}
+
+function optionsFor(fixture, extra = {}) {
+    return { serial, image: fixture.image, expectedAgentSha256: digest(fixture.image), observerImage: fixture.observerImage,
+        observerSha256: digest(fixture.observerImage), expectedUid: uid, addresses, memory: fixture.memory,
+        timeoutMs: 40, pollIntervalMs: 1, ...extra };
+}
+
+test("runs a pinned SRAM image, verifies its result, and restores observer SRAM/core state", async () => {
+    const fixture = createFixture();
+    const result = await runSramAgent(optionsFor(fixture));
+    assert.equal(result.agentSha256, digest(fixture.image));
+    assert.equal(result.cleanup, "full-sram-and-core-restored-flash-observer-acknowledged");
+    assert.equal(result.result.readUInt32LE(0), addresses.completionValue);
+    assert.ok(result.result.subarray(4).every(value => value === 0));
+    assert.equal(fixture.debug.openOptions.halfPeriodUs, 2);
+    assert.equal(fixture.debug.closeCount, 1);
+    assert.equal(fixture.debug.resetCount, 0);
+    assert.equal(fixture.debug.bssZeroAtStart, true);
+    assert.equal(digest(fixture.sram.subarray(0x400, 0x5000)), digest(fixture.beforeAgentWorkspace));
+});
+
+test("times out a nonreturning agent and restores the observer without retrying execution", async () => {
+    const fixture = createFixture({ hang: true });
+    await assert.rejects(runSramAgent(optionsFor(fixture, { timeoutMs: 10 })), /execution timeout/);
+    assert.equal(digest(fixture.sram.subarray(0x400, 0x5000)), digest(fixture.beforeAgentWorkspace));
+    assert.equal(fixture.debug.resetCount, 0);
+    assert.equal(fixture.debug.closeCount, 1);
+});
+
+test("falls back to the pinned flash observer when SRAM restoration fails", async () => {
+    const fixture = createFixture({ failRestore: true });
+    await assert.rejects(runSramAgent(optionsFor(fixture)), /pinned flash observer reset and verified/);
+    assert.equal(fixture.debug.resetCount, 1);
+});
+
+test("does not report observer recovery if the agent changed flash", async () => {
+    const fixture = createFixture({ mutateFlash: true });
+    await assert.rejects(runSramAgent(optionsFor(fixture)), /pinned flash observer recovery failed/);
+    assert.equal(fixture.debug.resetCount, 1);
+});
+
+test("routes an unexpected agent return to the in-image BKPT trap", async () => {
+    const fixture = createFixture({ returnOnRun: true });
+    await assert.rejects(runSramAgent(optionsFor(fixture)), /without publishing its completion marker/);
+    assert.equal(fixture.debug.returnTrapAtStart, addresses.returnTrapAddress);
+});
+
+test("connects only through the explicitly selected probe serial", async () => {
+    const fixture = createFixture();
+    let selectedSerial = "";
+    await assert.rejects(runSramAgent(optionsFor(fixture, { memory: undefined, connect: async options => {
+        selectedSerial = options.serial;
+        throw new Error("offline connector stub");
+    } })), /offline connector stub/);
+    assert.equal(selectedSerial, serial);
+});
+
+test("rejects unsafe addresses, mismatched image digests, clocks, and target identity before execution", async t => {
+    const badAddresses = { ...addresses, vectorAddress: addresses.vectorAddress + 4 };
+    const cases = [
+        ["vector layout", { addresses: badAddresses }, /Vector table/],
+        ["missing address", { addresses: { ...addresses, vectorAddress: undefined } }, /vectorAddress must be/],
+        ["agent digest", { expectedAgentSha256: "0".repeat(64) }, /Agent image SHA-256/],
+        ["clock source", { memory: createFixtureClockMismatch().memory }, /clock must use/],
+        ["target identity", { memory: createFixtureDeviceMismatch().memory }, /debug ID/]
+    ];
+    for (const [name, overrides, pattern] of cases) {
+        await t.test(name, async () => {
+            const fixture = createFixture();
+            const opts = optionsFor(fixture, overrides);
+            await assert.rejects(runSramAgent(opts), pattern);
+            assert.equal(fixture.debug.started, false);
+        });
+    }
+});
+
+function createFixtureClockMismatch() {
+    const fixture = createFixture();
+    const original = fixture.memory.read32;
+    fixture.memory.read32 = async address => address === layout.rccCfgrAddress ? 0x8 : original.call(fixture.memory, address);
+    return fixture;
+}
+
+function createFixtureDeviceMismatch() {
+    const fixture = createFixture();
+    const original = fixture.memory.read32;
+    fixture.memory.read32 = async address => address === layout.deviceIdAddress ? 0x20036411 : original.call(fixture.memory, address);
+    return fixture;
+}
