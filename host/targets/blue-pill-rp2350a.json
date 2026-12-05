@@ -4,6 +4,7 @@
   "targetId": "st.stm32f103c8t6",
   "jtag": {
     "package": "LQFP48",
+    "reference": "ST RM0008 Rev 21 (February 2021), sections 31.5-31.7 and Figure 363: https://www.st.com/resource/en/reference_manual/cd00171190.pdf",
     "tdoFirst": [
       { "name": "cortex-m3", "irBits": 4, "idCode": "0x3BA00477", "idMask": "0xFFFFFFFF", "bypass": 15 },
       { "name": "boundary", "irBits": 5, "idCode": "0x06410041", "idMask": "0x0FFFFFFF" }

@@ -91,31 +91,66 @@ export function matchDescriptions(chain, descriptions) {
     }));
 }
 
-export async function exploreSample(jtag, chain, source, save) {
-    assert.ok(typeof source.reference === "string" && source.reference.trim() &&
-        source.behavior === "sample-preload-no-pad-drive", "A documented no-drive SAMPLE source is required");
-    assert.deepEqual(matchDescriptions(chain, [source]), [source], "SAMPLE source does not match the discovered chain");
+function verifyLayout(chain, source) {
+    assert.ok(typeof source.reference === "string" && source.reference.trim(), "Documented layout reference is required");
+    assert.deepEqual(matchDescriptions(chain, [source]), [source], "Layout source does not match the discovered chain");
     assert.ok(source.tdoFirst.every(tap => /^0x[0-9a-f]{8}$/i.test(tap.idCode) &&
         (tap.idMask === undefined || (/^0x[0-9a-f]{8}$/i.test(tap.idMask) &&
             (Number(tap.idMask) & 0x0fffffff) === 0x0fffffff)) &&
         Number.isInteger(tap.irBits) && tap.irBits >= 2 && tap.irBits <= 32), "Incomplete documented TAP identity or IR layout");
-    assert.ok(Number.isInteger(source.sampleTap) && source.sampleTap >= 0 && source.sampleTap < source.tdoFirst.length,
-        "Invalid SAMPLE TAP index");
-    const sampleBits = source.tdoFirst[source.sampleTap].irBits;
-    assert.ok(Number.isInteger(source.sampleOpcode) && source.sampleOpcode > 0 && source.sampleOpcode < 2 ** sampleBits - 1,
-        "SAMPLE opcode must be distinct from all-zero and BYPASS");
+}
+
+export function inferIrSplits(ir, tapCount) {
+    const captures = ir.trials.map(trial => Buffer.from(trial.captureHex, "hex"));
+    const possibleStarts = Array.from({ length: ir.measuredBits - 1 }, (_, index) => index)
+        .filter(index => captures.every(capture => bit(capture, index) === 1 && bit(capture, index + 1) === 0));
+    const candidates = [];
+    let remaining = 8192, truncated = false;
+    function partition(offset, widths) {
+        if (--remaining < 0 || candidates.length >= 64) { truncated = true; return; }
+        if (widths.length === tapCount - 1) {
+            if (possibleStarts.includes(offset) && ir.measuredBits - offset >= 2)
+                candidates.push([...widths, ir.measuredBits - offset]);
+        } else if (possibleStarts.includes(offset)) {
+            for (const next of possibleStarts) {
+                if (next < offset + 2) continue;
+                if (next > ir.measuredBits - 2 * (tapCount - widths.length - 1)) break;
+                partition(next, [...widths, next - offset]);
+                if (truncated) break;
+            }
+        }
+    }
+    partition(0, []);
+    return { candidates, truncated };
+}
+
+export async function exploreLayout(jtag, chain, source, save) {
+    verifyLayout(chain, source);
     const irBits = source.tdoFirst.reduce((total, tap) => total + tap.irBits, 0);
     const ir = await measureShift(jtag, { bound: irBits, register: "IR", trailingOnes: irBits,
         prepare: () => jtag.reset(), save: trial => save("ir", trial) });
     assert.equal(ir.measuredBits, irBits, "Measured IR path disagrees with documented layout");
     const bypass = await measureShift(jtag, { bound: source.tdoFirst.length, save: trial => save("bypass", trial) });
     assert.equal(bypass.measuredBits, source.tdoFirst.length, "All-BYPASS path disagrees with documented TAP count");
+    return { source, ir, bypass, irSplits: inferIrSplits(ir, bypass.measuredBits) };
+}
+
+export async function exploreSample(jtag, chain, source, save) {
+    verifyLayout(chain, source);
+    assert.equal(source.behavior, "sample-preload-no-pad-drive", "A documented no-drive SAMPLE source is required");
+    assert.ok(Number.isInteger(source.sampleTap) && source.sampleTap >= 0 && source.sampleTap < source.tdoFirst.length,
+        "Invalid SAMPLE TAP index");
+    const sampleBits = source.tdoFirst[source.sampleTap].irBits;
+    assert.ok(Number.isInteger(source.sampleOpcode) && source.sampleOpcode > 0 && source.sampleOpcode < 2 ** sampleBits - 1,
+        "SAMPLE opcode must be distinct from all-zero and BYPASS");
+    const { ir, bypass, irSplits } = await exploreLayout(jtag, chain, source, save);
+    const irBits = ir.measuredBits;
     const instruction = packBits(source.tdoFirst.flatMap((tap, index) => Array.from({ length: tap.irBits }, (_, bitIndex) =>
         index === source.sampleTap ? (source.sampleOpcode >>> bitIndex) & 1 : 1)));
     const data = await measureShift(jtag, { bound: source.maxDataBits ?? 1024,
         prepare: () => jtag.scan("IR", instruction, irBits), save: trial => save("sample", trial) });
     const bypassBits = bypass.measuredBits - 1;
     assert.ok(data.measuredBits === null || data.measuredBits > bypassBits, "SAMPLE path is shorter than its BYPASS prefix/suffix");
-    return { source, ir, bypass, data, bypassBits, leadingBypassBits: source.sampleTap,
+    return { source, ir, bypass, irSplits, data, bypassBits, leadingBypassBits: source.sampleTap,
         boundaryBits: data.measuredBits === null ? null : data.measuredBits - bypassBits };
 }

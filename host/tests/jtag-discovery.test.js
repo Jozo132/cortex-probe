@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeResetChain, exploreSample, findDelays, matchDescriptions, measureShift, packBits } from "../src/jtag-discovery.js";
+import { decodeResetChain, exploreSample, findDelays, inferIrSplits, matchDescriptions, measureShift, packBits } from "../src/jtag-discovery.js";
 
 function shiftingChain(prefix) {
     return { async scan(register, input, count) {
@@ -13,6 +13,12 @@ function shiftingChain(prefix) {
 }
 
 const idBits = id => Array.from({ length: 32 }, (_, index) => (id >>> index) & 1);
+
+test("Capture-IR can constrain a split without uniquely measuring per-TAP lengths", () => {
+    const trial = { captureHex: "1500" };
+    assert.deepEqual(inferIrSplits({ measuredBits: 9, trials: [trial, trial] }, 2),
+        { candidates: [[2, 7], [4, 5]], truncated: false });
+});
 
 test("blind discovery recovers a mixed IDCODE and BYPASS path in TDO-first order", async () => {
     const trials = [];
