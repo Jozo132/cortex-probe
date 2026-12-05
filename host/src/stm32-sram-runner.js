@@ -246,6 +246,7 @@ async function verifyTarget(memory, observerImage, observerSha256, expectedUid, 
     }
     assert.equal(expectedClockHz, layout.hsiHz, "Expected target clock must match the checked HSI layout");
     await waitObserver(memory, 1000, 2);
+    return Object.freeze({ rccCr, rccCfgr });
 }
 
 /** @param {{memory: import('./swd.js').SwdMemory, registers: number[], vtor: number, sram: Buffer, timeoutMs: number, pollIntervalMs: number, observerTimeoutMs: number, observerImage: Buffer, observerSha256: string, expectedUid: string, expectedDeviceId: number, expectedClockHz: number}} state */
@@ -316,22 +317,26 @@ function normalizeResidentJobs(jobs) {
         throw new RangeError(`Resident jobs must contain 1-${RESIDENT_MAX_JOBS} requests`);
     }
     return jobs.map((job, jobIndex) => {
-        if (!job || ![1, 2].includes(job.mode) || !Array.isArray(job.cases) || job.cases.length < 1 || job.cases.length > 8) {
-            throw new RangeError(`Resident job ${jobIndex} must have mode 1/2 and 1-8 cases`);
+        if (!job || ![1, 2, 3, 4].includes(job.mode) || !Array.isArray(job.cases) || job.cases.length < 1 || job.cases.length > 8) {
+            throw new RangeError(`Resident job ${jobIndex} must have mode 1-4 and 1-8 cases`);
         }
         const seed = job.seed ?? 0;
         const seedMode = job.seedMode ?? 0;
         boundedInteger(seed, `Resident job ${jobIndex} seed`, 0, 0xffffffff);
         boundedInteger(seedMode, `Resident job ${jobIndex} seed mode`, 0, 1);
         if ((job.mode === 1 && (seed === 0 || seedMode > 1)) ||
-            (job.mode === 2 && (seed !== 0 || seedMode !== 0))) {
+            (job.mode !== 1 && (seed !== 0 || seedMode !== 0))) {
             throw new RangeError(`Resident job ${jobIndex} has an invalid mode/seed combination`);
         }
         const cases = job.cases.map((entry, caseIndex) => {
+            if (job.mode === 4 && (![0, 8, 16, 32].includes(entry?.itemCount) || entry.repetitions !== 1)) {
+                throw new RangeError(`Resident job ${jobIndex} case ${caseIndex} has an invalid DWT length`);
+            }
             const maximum = job.mode === 1 ? 256 : 8192;
-            const minimum = job.mode === 1 ? 1 : 8;
+            const minimum = job.mode === 1 ? 1 : job.mode === 4 ? 0 : 8;
             boundedInteger(entry?.itemCount, `Resident job ${jobIndex} case ${caseIndex} item count`, minimum, maximum);
-            boundedInteger(entry?.repetitions, `Resident job ${jobIndex} case ${caseIndex} repetitions`, 1, 8);
+            boundedInteger(entry?.repetitions, `Resident job ${jobIndex} case ${caseIndex} repetitions`, 1,
+                job.mode === 3 ? 0x7ff : 8);
             return Object.freeze({ itemCount: entry.itemCount, repetitions: entry.repetitions });
         });
         return Object.freeze({ mode: job.mode, seed, seedMode, cases: Object.freeze(cases) });
@@ -474,7 +479,7 @@ async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessio
  * completionAddress: number, completionValue: number}, memory?: import('./swd.js').SwdMemory,
  * connect?: (options: {serial: string}) => Promise<import('./index.js').CortexProbe>, halfPeriodUs?: number,
  * timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
- * request?: Buffer, quietMs?: number}} options
+ * request?: Buffer, quietMs?: number, beforeObserverResume?: (memory: import('./swd.js').SwdMemory) => Promise<void>}} options
  */
 async function runSramAgentTransaction(options, residentJobs = null) {
     if (!options || !/^[0-9a-f]{16}$/i.test(options.serial ?? "")) throw new Error("Select one explicit 16-hex-digit probe serial");
@@ -525,6 +530,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
     let resultBytes = null;
     let residentResult = null;
     let upload;
+    let clockSnapshot;
     let transactionError = null;
     let cleanupError = null;
     let cleanup = "not-started";
@@ -541,7 +547,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         if (probeInfo.profile !== "blackpill-bluepill-profile-a" || capabilities.swd !== true) {
             throw new Error("Connected Profile A SWD probe is required");
         }
-        await verifyTarget(memory, options.observerImage, options.observerSha256, options.expectedUid,
+        clockSnapshot = await verifyTarget(memory, options.observerImage, options.observerSha256, options.expectedUid,
             expectedDeviceId, expectedClockHz);
         await checkObserver(memory, observerTimeoutMs, pollIntervalMs);
         await assertIdleObserver(memory);
@@ -563,6 +569,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         modified = true;
         const uploadStarted = performance.now();
         await writeBuffer(memory, options.addresses.loadAddress, paddedImage);
+        if ("flushWrites" in memory && typeof memory.flushWrites === "function") await memory.flushWrites();
         const readbackStarted = performance.now();
         assert.ok((await memory.readMemory(options.addresses.loadAddress, paddedLength)).equals(paddedImage), "Agent image readback mismatch");
         const writeMs = readbackStarted - uploadStarted;
@@ -625,6 +632,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
     if (memory && (halted || haltRequested || modified)) {
         try {
             if (modified && sramSnapshot && savedRegisters) {
+                await options.beforeObserverResume?.(memory);
                 await restoreAndResume({ memory, registers: savedRegisters, vtor: savedVtor, sram: sramSnapshot,
                     timeoutMs: 2000, pollIntervalMs, observerTimeoutMs, observerImage: options.observerImage,
                     observerSha256: options.observerSha256, expectedUid: options.expectedUid,
@@ -639,6 +647,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
             haltRequested = false;
         } catch (error) {
             try {
+                await options.beforeObserverResume?.(memory);
                 await resetToObserver({ memory, observerImage: options.observerImage, observerSha256: options.observerSha256,
                     expectedUid: options.expectedUid, expectedDeviceId, expectedClockHz, timeoutMs: 5000,
                     pollIntervalMs, observerTimeoutMs });
@@ -669,6 +678,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         observerSha256: options.observerSha256.toLowerCase(),
         target: Object.freeze({ deviceId: expectedDeviceId, uid: options.expectedUid.toLowerCase(), systemClockHz: expectedClockHz }),
         swd: Object.freeze({ halfPeriodUs: expectedHalfPeriodUs }),
+        clockSnapshot,
         upload,
         ...(residentResult ? { resident: residentResult } : { result: resultBytes }),
         cleanup
@@ -696,7 +706,7 @@ export async function runSramAgent(options) {
  * memory?: import('./swd.js').SwdMemory, connect?: (options: {serial: string}) => Promise<import('./index.js').CortexProbe>,
  * halfPeriodUs?: number, timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
  * jobTimeoutMs?: number, sessionTimeoutMs?: number,
- * jobs: Array<{mode: 1|2, seed?: number, seedMode?: 0|1, cases: Array<{itemCount: number, repetitions: number}>}>}} options
+ * jobs: Array<{mode: 1|2|3|4, seed?: number, seedMode?: 0|1, cases: Array<{itemCount: number, repetitions: number}>}>}} options
  * @example
  * await runSramAgentResident({...pinnedTargetOptions, jobs: [
  *   {mode: 1, seed: 0x6d2b79f5, cases: [{itemCount: 31, repetitions: 2}]},

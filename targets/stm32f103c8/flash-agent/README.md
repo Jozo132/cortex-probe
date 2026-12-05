@@ -29,7 +29,7 @@ image_sha=9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375
 agent_template_sha=$(sha256sum "$agent/agent.bin" | cut -d' ' -f1)
 ```
 
-Each command requires the exact span explicitly. `skip` verifies identity and performs zero flash erase/program operations (the controller is still checked and left locked). `padding-cycle` temporarily changes halfword `0xa55a` at offset 6960 (`0x08001b30`) and restores it with a page-preserving rewrite. `rewrite` forces all seven occupied pages to be erased and the 6,956-byte image rewritten. Both mutating jobs require `--confirm-write`.
+Each command requires the exact span explicitly. `skip` verifies identity and performs zero flash erase/program operations. `padding-cycle` changes the `.ARM.exidx` metadata halfword at image offset 6952 (`0x08001b28`) from `0x0001` to `0xa55a`. The SRAM agent verifies the complete changed page and rewrites that same page with its original contents before the host resumes the observer. `rewrite` forces all seven occupied pages to be erased and the 6,956-byte image rewritten. Both mutating jobs require `--confirm-write`.
 
 ```sh
 node host/cli/run-f103-flash-agent.js --serial "$serial" --expected-uid "$uid" --image "$image" \
@@ -46,4 +46,4 @@ node host/cli/run-f103-flash-agent.js --serial "$serial" --expected-uid "$uid" -
   --span-length 6956 --mode rewrite --confirm-write --output /tmp/f103-flash-rewrite.json
 ```
 
-Every job preflights the full seven-page snapshot and erased padding, then requires agent readback, one-shot SRAM/core restoration, a second full-page SWD readback equal to the preflight snapshot, and a locked controller. Reports include upload batch counts, flash polls, page erases, programmed halfwords, readback digests, and cleanup outcome. This source/build has only offline unit-test coverage; no physical job or performance claim has been made.
+Every job preflights the full seven-page snapshot and erased padding. The host independently verifies all seven pages and the lock before resuming the observer, then reacquires SWD for a postflight readback. Reports include phase times, SWD requests and transactions, flash operation counts, readback digests, and cleanup outcome.

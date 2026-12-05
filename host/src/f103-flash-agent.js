@@ -13,7 +13,7 @@ export const F103_FLASH_AGENT_AUTHORIZATION = Object.freeze({
     pageBytes: 1024,
     pageCount: 7,
     payloadBytes: 7168,
-    paddingOffset: 6960,
+    paddingOffset: 6952,
     paddingValue: 0xa55a,
     mailboxBytes: 512,
     completionMagic: 0x4652414d,
@@ -188,12 +188,19 @@ export function createBufferedSramMemory(memory) {
 
     return Object.freeze({
         probe: memory.probe,
-        open: options => memory.open(options),
+        flushWrites: flush,
+        open: async options => {
+            if (closed) throw new Error("Cannot reopen a closed buffered SRAM session");
+            return memory.open(options);
+        },
         close: async () => {
             if (closed) return;
-            await flush();
             closed = true;
-            await memory.close();
+            try {
+                await flush();
+            } finally {
+                await memory.close();
+            }
         },
         read32: async address => {
             await flush();

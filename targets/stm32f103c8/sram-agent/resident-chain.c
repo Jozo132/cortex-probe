@@ -277,8 +277,11 @@ static void clear_chain_result(volatile f103_sram_agent_chain_result_t *result) 
     result->timer_start_to_first_irq_cycles = 0u;
     result->timer_start_to_completion_cycles = 0u;
     result->dwt_read_overhead_cycles = 0u;
+    result->dma_flags = 0u;
+    result->guard_before = 0xc36a9455u;
+    result->guard_after = 0x5ca368aau;
     for (uint32_t index = 0; index < F103_SRAM_AGENT_CHAIN_MAX_CONVERSIONS; ++index) {
-        result->samples[index] = 0u;
+        result->samples[index] = 0xcafeu;
     }
 }
 
@@ -527,6 +530,7 @@ static uint32_t run_chain_case(const f103_sram_agent_chain_case_t *request,
     (void)irq_save_and_disable();
     if (active_done == 0u) {
         uint32_t dma_flags = MMIO_READ(DMA1_ISR) & DMA_ISR_CHANNEL1_MASK;
+        result->dma_flags = dma_flags;
         status = (dma_flags & DMA_ISR_TEIF1) != 0u ?
             F103_SRAM_AGENT_STATUS_DMA_ERROR :
             (dma_flags & DMA_ISR_TCIF1) != 0u ? F103_SRAM_AGENT_STATUS_IRQ_TIMEOUT :
@@ -541,6 +545,12 @@ static uint32_t run_chain_case(const f103_sram_agent_chain_case_t *request,
     }
     result->transferred_count = request->conversion_count -
         MMIO_READ(DMA1_CHANNEL1 + 4u);
+    int guards_valid = result->guard_before == 0xc36a9455u && result->guard_after == 0x5ca368aau;
+    for (uint32_t index = request->conversion_count; index < F103_SRAM_AGENT_CHAIN_MAX_CONVERSIONS; ++index) {
+        if (result->samples[index] != 0xcafeu) guards_valid = 0;
+    }
+    if (guards_valid) result->flags |= F103_SRAM_AGENT_CHAIN_RESULT_GUARDS_VERIFIED;
+    else if (status == F103_SRAM_AGENT_STATUS_OK) status = F103_SRAM_AGENT_STATUS_GUARD_CORRUPT;
     if (status == F103_SRAM_AGENT_STATUS_OK &&
         result->transferred_count == request->conversion_count &&
         result->irq_count == 1u) {
@@ -590,6 +600,7 @@ void DMA1_Channel1_IRQHandler(void) {
         return;
     }
     active_result->irq_count += 1u;
+    active_result->dma_flags = flags;
     if (active_dwt != 0u && active_result->irq_count == 1u) {
         data_barrier();
         active_result->timer_start_to_first_irq_cycles = cycle_count() - active_timer_start;
@@ -615,34 +626,42 @@ uint32_t f103_sram_agent_read_reset_flags(void) {
 }
 
 #ifndef F103_RESIDENT_CHAIN_TEST
-static uint32_t run_nop_instruction_block(void) {
-    uint32_t value;
-    __asm volatile(
-        "movs r0, #0\n"
-        ".rept 16\n"
-        "nop\n"
-        ".endr\n"
-        "mov %0, r0\n"
-        : "=&r"(value) :: "r0", "memory");
-    return value;
-}
-
-static uint32_t run_alu_instruction_block(void) {
-    uint32_t value;
-    __asm volatile(
-        "movs r0, #0\n"
-        ".rept 16\n"
-        "adds r0, #1\n"
-        ".endr\n"
-        "mov %0, r0\n"
-        : "=&r"(value) :: "r0", "cc", "memory");
-    return value;
-}
+#define DWT_INSTRUCTION_BLOCK(name, length, instruction) \
+    static uint32_t name##length(void) { \
+        uint32_t value; \
+        __asm volatile("movs r0, #0\n.rept " #length "\n" instruction "\n.endr\nmov %0, r0\n" \
+            : "=&r"(value) :: "r0", "cc", "memory"); \
+        return value; \
+    }
+DWT_INSTRUCTION_BLOCK(nop_block_, 0, "nop")
+DWT_INSTRUCTION_BLOCK(nop_block_, 8, "nop")
+DWT_INSTRUCTION_BLOCK(nop_block_, 16, "nop")
+DWT_INSTRUCTION_BLOCK(nop_block_, 32, "nop")
+DWT_INSTRUCTION_BLOCK(alu_block_, 0, "adds r0, #1")
+DWT_INSTRUCTION_BLOCK(alu_block_, 8, "adds r0, #1")
+DWT_INSTRUCTION_BLOCK(alu_block_, 16, "adds r0, #1")
+DWT_INSTRUCTION_BLOCK(alu_block_, 32, "adds r0, #1")
 #endif
 
-uint32_t f103_sram_agent_run_dwt_instruction_pair(
+uint32_t f103_sram_agent_run_dwt_instruction_pair_length(uint32_t length,
     volatile f103_sram_agent_dwt_pair_result_t *result) {
     if (result == 0) return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
+    uint32_t index;
+    switch (length) {
+        case 0u: index = 0u; break;
+        case 8u: index = 1u; break;
+        case 16u: index = 2u; break;
+        case 32u: index = 3u; break;
+        default: return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
+    }
+#ifdef F103_RESIDENT_CHAIN_TEST
+    (void)index;
+#else
+    static uint32_t (*const nop_blocks[])(void) = {nop_block_0, nop_block_8, nop_block_16, nop_block_32};
+    static uint32_t (*const alu_blocks[])(void) = {alu_block_0, alu_block_8, alu_block_16, alu_block_32};
+    uint32_t (*volatile nop_block)(void) = nop_blocks[index];
+    uint32_t (*volatile alu_block)(void) = alu_blocks[index];
+#endif
     result->status = F103_SRAM_AGENT_STATUS_NOT_RUN;
     result->flags = 0u;
     result->nop_result = 0u;
@@ -667,7 +686,7 @@ uint32_t f103_sram_agent_run_dwt_instruction_pair(
     f103_resident_chain_test_instruction_pair(&nop_result, &alu_result);
     result->nop_result = nop_result;
 #else
-    result->nop_result = run_nop_instruction_block();
+    result->nop_result = nop_block();
 #endif
     data_barrier();
     uint32_t finish = cycle_count();
@@ -678,7 +697,7 @@ uint32_t f103_sram_agent_run_dwt_instruction_pair(
 #ifdef F103_RESIDENT_CHAIN_TEST
     result->alu_result = alu_result;
 #else
-    result->alu_result = run_alu_instruction_block();
+    result->alu_result = alu_block();
 #endif
     data_barrier();
     finish = cycle_count();
@@ -688,4 +707,8 @@ uint32_t f103_sram_agent_run_dwt_instruction_pair(
     irq_restore(prior_primask);
     result->status = F103_SRAM_AGENT_STATUS_OK;
     return result->status;
+}
+
+uint32_t f103_sram_agent_run_dwt_instruction_pair(volatile f103_sram_agent_dwt_pair_result_t *result) {
+    return f103_sram_agent_run_dwt_instruction_pair_length(16u, result);
 }

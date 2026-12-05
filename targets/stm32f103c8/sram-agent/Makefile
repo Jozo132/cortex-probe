@@ -2,13 +2,20 @@ CROSS ?= arm-none-eabi-
 CC := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
 NM := $(CROSS)nm
-AGENT_OBJECTS ?=
 OUT_DIR ?= /tmp/cortex-probe-stm32-sram-agent
-LINKER_SCRIPT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))stm32f103c8-sram-agent.ld
+AGENT_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+LINKER_SCRIPT := $(AGENT_DIR)stm32f103c8-sram-agent.ld
+AGENT_OBJECTS ?= $(OUT_DIR)/main.o $(OUT_DIR)/resident-chain.o
+AGENT_CFLAGS := -std=c11 -mcpu=cortex-m3 -mthumb -Os -ffreestanding -fno-builtin \
+	-fno-unwind-tables -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -pedantic
 
 .PHONY: all clean
 
 all: $(OUT_DIR)/agent.bin
+
+$(OUT_DIR)/%.o: $(AGENT_DIR)%.c $(AGENT_DIR)agent.h
+	@mkdir -p "$(OUT_DIR)"
+	$(CC) $(AGENT_CFLAGS) -DSRAM_AGENT_WITH_CHAIN -c "$<" -o "$@"
 
 $(OUT_DIR)/agent.elf: $(AGENT_OBJECTS) $(LINKER_SCRIPT)
 	@test -n "$(strip $(AGENT_OBJECTS))" || { echo "Set AGENT_OBJECTS to the approved agent object files" >&2; exit 2; }
@@ -27,4 +34,5 @@ $(OUT_DIR)/agent.bin: $(OUT_DIR)/agent.elf
 	$(OBJCOPY) -O binary --gap-fill 0 "$<" "$@"
 
 clean:
-	rm -f "$(OUT_DIR)/agent.elf" "$(OUT_DIR)/agent.bin" "$(OUT_DIR)/agent.map"
+	rm -f "$(OUT_DIR)/agent.elf" "$(OUT_DIR)/agent.bin" "$(OUT_DIR)/agent.map" \
+		"$(OUT_DIR)/main.o" "$(OUT_DIR)/resident-chain.o"

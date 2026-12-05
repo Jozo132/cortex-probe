@@ -19,6 +19,36 @@ import {
 } from "../src/f103-flash-agent.js";
 
 const image = Buffer.from([1, 2, 3, 4]);
+
+test("preflight, buffered execution, and postflight each release exclusive SWD ownership", async () => {
+    let owner = null;
+    const transitions = [];
+    const phaseMemory = phase => ({
+        async open() {
+            assert.equal(owner, null, "SWD_BEGIN denied with an active lease");
+            owner = phase;
+            transitions.push(`acquire ${phase}`);
+        },
+        async close() {
+            assert.equal(owner, phase);
+            owner = null;
+            transitions.push(`release ${phase}`);
+        }
+    });
+    const preflight = phaseMemory("preflight");
+    const execution = createBufferedSramMemory(phaseMemory("execution"));
+    const postflight = phaseMemory("postflight");
+    await preflight.open();
+    await preflight.close();
+    await execution.open({});
+    await execution.close();
+    await assert.rejects(execution.open({}), /Cannot reopen/);
+    await postflight.open();
+    await postflight.close();
+    assert.deepEqual(transitions, ["acquire preflight", "release preflight", "acquire execution",
+        "release execution", "acquire postflight", "release postflight"]);
+});
+
 const testPolicy = Object.freeze({
     expectedUid: "00112233445566778899aabb",
     imageSha256: createHash("sha256").update(image).digest("hex"),

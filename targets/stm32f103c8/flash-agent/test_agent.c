@@ -116,10 +116,10 @@ static void reset_fixture(void) {
     for (uint32_t index = 0; index < F103_FLASH_AGENT_PAYLOAD_BYTES; ++index) {
         f103_flash_agent_payload[index] = (uint8_t)(index * 37u + 11u);
     }
+    f103_flash_agent_payload[F103_FLASH_AGENT_PADDING_OFFSET] = (uint8_t)F103_FLASH_AGENT_ORIGINAL_HALFWORD;
+    f103_flash_agent_payload[F103_FLASH_AGENT_PADDING_OFFSET + 1u] = (uint8_t)(F103_FLASH_AGENT_ORIGINAL_HALFWORD >> 8);
     memset(mock_flash, 0x69, sizeof(mock_flash));
     memcpy(mock_flash, f103_flash_agent_payload, F103_FLASH_AGENT_IMAGE_BYTES);
-    mock_flash[F103_FLASH_AGENT_PADDING_OFFSET] = 0xffu;
-    mock_flash[F103_FLASH_AGENT_PADDING_OFFSET + 1u] = 0xffu;
     mock_flash_sr = 0u;
     mock_flash_cr = TEST_LOCK;
     mock_flash_ar = 0u;

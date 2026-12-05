@@ -245,6 +245,23 @@ static uint32_t validate_mailbox(const volatile f103_sram_agent_mailbox_t *mailb
             return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
         }
     }
+#ifdef SRAM_AGENT_WITH_CHAIN
+    if (mailbox->mode == F103_SRAM_AGENT_MODE_INTERNAL_CHAIN || mailbox->mode == F103_SRAM_AGENT_MODE_DWT_PAIR) {
+        if (mailbox->seed != 0u || mailbox->seed_mode != 0u) return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
+        for (uint32_t index = 0; index < mailbox->case_count; ++index) {
+            uint32_t items = mailbox->cases[index].item_count;
+            uint32_t packed = mailbox->cases[index].repetitions;
+            if (mailbox->mode == F103_SRAM_AGENT_MODE_INTERNAL_CHAIN) {
+                if (items < 8u || items > F103_SRAM_AGENT_MAX_TIMER_TICKS || packed > 0x7ffu) {
+                    return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
+                }
+            } else if (packed != 1u || (items != 0u && items != 8u && items != 16u && items != 32u)) {
+                return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
+            }
+        }
+        return F103_SRAM_AGENT_STATUS_OK;
+    }
+#endif
     if (mailbox->mode == F103_SRAM_AGENT_MODE_DMA_PAIR) {
         if (mailbox->seed == 0u || mailbox->seed_mode > F103_SRAM_AGENT_SEED_ROTATING) {
             return F103_SRAM_AGENT_STATUS_INVALID_CONFIG;
@@ -611,6 +628,45 @@ static void publish_completion(volatile f103_sram_agent_mailbox_t *mailbox,
     mailbox->completion_magic = F103_SRAM_AGENT_COMPLETION_MAGIC;
 }
 
+#ifdef SRAM_AGENT_WITH_CHAIN
+static uint32_t run_chain_mailbox_case(volatile f103_sram_agent_result_t *row, uint32_t period, uint32_t packed) {
+    const f103_sram_agent_chain_case_t request = {
+        .timer_prescaler = packed & 7u, .timer_period_ticks = period,
+        .conversion_count = (packed >> 3u) & 15u, .sample_time_code = (packed >> 7u) & 7u,
+        .enable_dwt = (packed >> 10u) & 1u
+    };
+    f103_sram_agent_chain_result_t result;
+    row->status = f103_sram_agent_run_internal_chain(&request, &result);
+    row->flags = result.flags;
+    row->effective_seed = result.dma_flags;
+    row->item_count = result.transferred_count;
+    row->repetitions = result.irq_count;
+    row->measurement_overhead_cycles = result.dwt_read_overhead_cycles;
+    row->primary_cycles = result.timer_start_to_first_irq_cycles;
+    row->secondary_cycles = result.timer_start_to_completion_cycles;
+    row->checksum_expected = result.samples[0] | ((uint32_t)result.samples[1] << 16u);
+    row->checksum_forward = result.samples[2] | ((uint32_t)result.samples[3] << 16u);
+    row->checksum_reverse = result.samples[4] | ((uint32_t)result.samples[5] << 16u);
+    row->timer_ticks = result.samples[6] | ((uint32_t)result.samples[7] << 16u);
+    return row->status;
+}
+
+static uint32_t run_dwt_mailbox_case(volatile f103_sram_agent_result_t *row, uint32_t length) {
+    f103_sram_agent_dwt_pair_result_t result;
+    row->status = f103_sram_agent_run_dwt_instruction_pair_length(length, &result);
+    row->flags = result.flags;
+    row->item_count = length;
+    row->measurement_overhead_cycles = result.dwt_read_overhead_cycles;
+    row->primary_cycles = result.nop_cycles;
+    row->secondary_cycles = result.alu_cycles;
+    row->checksum_expected = result.nop_result;
+    row->checksum_forward = result.alu_result;
+    row->checksum_reverse = MMIO_READ(RCC_CR);
+    row->timer_ticks = f103_sram_agent_read_reset_flags();
+    return row->status;
+}
+#endif
+
 uint32_t f103_sram_agent_execute(volatile f103_sram_agent_mailbox_t *mailbox) {
     mailbox->hclk_hz = 0u;
     uint32_t status = validate_mailbox(mailbox);
@@ -634,6 +690,19 @@ uint32_t f103_sram_agent_execute(volatile f103_sram_agent_mailbox_t *mailbox) {
     mailbox->status = F103_SRAM_AGENT_STATUS_OK;
     data_barrier();
 
+#ifdef SRAM_AGENT_WITH_CHAIN
+    if (mailbox->mode == F103_SRAM_AGENT_MODE_INTERNAL_CHAIN || mailbox->mode == F103_SRAM_AGENT_MODE_DWT_PAIR) {
+        for (uint32_t index = 0; index < mailbox->case_count; ++index) {
+            status = mailbox->mode == F103_SRAM_AGENT_MODE_INTERNAL_CHAIN ?
+                run_chain_mailbox_case(&mailbox->results[index], mailbox->cases[index].item_count,
+                                       mailbox->cases[index].repetitions) :
+                run_dwt_mailbox_case(&mailbox->results[index], mailbox->cases[index].item_count);
+            if (status != F103_SRAM_AGENT_STATUS_OK) break;
+        }
+        publish_completion(mailbox, status);
+        return status;
+    }
+#endif
     dwt_saved_state_t saved_dwt;
     if (!dwt_start(&saved_dwt)) {
         set_unstarted_status(mailbox, F103_SRAM_AGENT_STATUS_DWT_UNAVAILABLE);
@@ -696,7 +765,10 @@ static void run_resident_session(volatile f103_sram_agent_mailbox_t *mailbox) {
 __attribute__((section(".isr_vector"), used))
 static const uintptr_t vectors[] = {
     (uintptr_t)&_agent_stack_top,
-    (uintptr_t)Agent_Reset_Handler
+    (uintptr_t)Agent_Reset_Handler,
+#ifdef SRAM_AGENT_WITH_CHAIN
+    [F103_SRAM_AGENT_DMA1_CHANNEL1_VECTOR_INDEX] = (uintptr_t)DMA1_Channel1_IRQHandler
+#endif
 };
 
 void Agent_Reset_Handler(void) {

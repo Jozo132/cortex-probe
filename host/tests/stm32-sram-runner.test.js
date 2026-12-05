@@ -280,6 +280,19 @@ test("does not report observer recovery if the agent changed flash", async () =>
     assert.equal(fixture.debug.resetCount, 1);
 });
 
+test("failed flash verification prevents both observer resume and reset", async () => {
+    const fixture = createFixture({ mutateFlash: true });
+    let checks = 0;
+    await assert.rejects(runSramAgent({ ...optionsFor(fixture), beforeObserverResume: async () => {
+        assert.equal(fixture.debug.halted, true);
+        checks++;
+        throw new Error("Independent flash verification failed");
+    } }), /pinned flash observer recovery failed/);
+    assert.equal(checks, 2);
+    assert.equal(fixture.debug.resetCount, 0);
+    assert.equal(fixture.debug.halted, true);
+});
+
 test("routes an unexpected agent return to the in-image BKPT trap", async () => {
     const fixture = createFixture({ returnOnRun: true });
     await assert.rejects(runSramAgent(optionsFor(fixture)), /without publishing its completion marker/);

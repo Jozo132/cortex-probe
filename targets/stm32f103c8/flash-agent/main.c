@@ -207,20 +207,13 @@ static uint32_t run_padding_cycle(volatile f103_flash_agent_mailbox_t *mailbox) 
     read_page(page_address);
     uint16_t original = (uint16_t)page_buffer[page_offset] |
         (uint16_t)((uint16_t)page_buffer[page_offset + 1u] << 8);
-    if (original != 0xffffu) return F103_FLASH_AGENT_STATUS_FLASH_MISMATCH;
+    if (original != F103_FLASH_AGENT_ORIGINAL_HALFWORD) return F103_FLASH_AGENT_STATUS_FLASH_MISMATCH;
     page_buffer[page_offset] = (uint8_t)F103_FLASH_AGENT_PADDING_VALUE;
     page_buffer[page_offset + 1u] = (uint8_t)(F103_FLASH_AGENT_PADDING_VALUE >> 8);
     uint32_t status = program_page(mailbox, page_address);
     if (status != F103_FLASH_AGENT_STATUS_OK) return status;
     status = verify_page(page_address);
     if (status != F103_FLASH_AGENT_STATUS_OK) return status;
-    status = verify_image(mailbox);
-    if (status != F103_FLASH_AGENT_STATUS_OK) return status;
-    read_page(page_address);
-    if (page_buffer[page_offset] != (uint8_t)F103_FLASH_AGENT_PADDING_VALUE ||
-        page_buffer[page_offset + 1u] != (uint8_t)(F103_FLASH_AGENT_PADDING_VALUE >> 8)) {
-        return F103_FLASH_AGENT_STATUS_VERIFY_FAILED;
-    }
     page_buffer[page_offset] = (uint8_t)original;
     page_buffer[page_offset + 1u] = (uint8_t)(original >> 8);
     status = program_page(mailbox, page_address);

@@ -18,7 +18,9 @@
 
 enum f103_sram_agent_mode {
     F103_SRAM_AGENT_MODE_DMA_PAIR = 1u,
-    F103_SRAM_AGENT_MODE_TIM2_START_STOP = 2u
+    F103_SRAM_AGENT_MODE_TIM2_START_STOP = 2u,
+    F103_SRAM_AGENT_MODE_INTERNAL_CHAIN = 3u,
+    F103_SRAM_AGENT_MODE_DWT_PAIR = 4u
 };
 
 enum f103_sram_agent_seed_mode {
@@ -75,7 +77,8 @@ enum f103_sram_agent_chain_result_flags {
     F103_SRAM_AGENT_CHAIN_RESULT_IRQ_OBSERVED = 1u << 1,
     F103_SRAM_AGENT_CHAIN_RESULT_SEQUENCE_COUNT_VERIFIED = 1u << 2,
     F103_SRAM_AGENT_CHAIN_RESULT_DWT_ENABLED = 1u << 3,
-    F103_SRAM_AGENT_CHAIN_RESULT_RAW_ADC_CODES = 1u << 4
+    F103_SRAM_AGENT_CHAIN_RESULT_RAW_ADC_CODES = 1u << 4,
+    F103_SRAM_AGENT_CHAIN_RESULT_GUARDS_VERIFIED = 1u << 5
 };
 
 enum f103_sram_agent_dwt_pair_result_flags {
@@ -109,7 +112,10 @@ typedef struct {
     uint32_t timer_start_to_first_irq_cycles;
     uint32_t timer_start_to_completion_cycles;
     uint32_t dwt_read_overhead_cycles;
+    uint32_t dma_flags;
+    uint32_t guard_before;
     uint16_t samples[F103_SRAM_AGENT_CHAIN_MAX_CONVERSIONS];
+    uint32_t guard_after;
 } f103_sram_agent_chain_result_t;
 
 typedef struct {
@@ -188,6 +194,8 @@ uint32_t f103_sram_agent_run_internal_chain(const f103_sram_agent_chain_case_t *
                                              volatile f103_sram_agent_chain_result_t *result);
 uint32_t f103_sram_agent_read_reset_flags(void);
 uint32_t f103_sram_agent_run_dwt_instruction_pair(
+    volatile f103_sram_agent_dwt_pair_result_t *result);
+uint32_t f103_sram_agent_run_dwt_instruction_pair_length(uint32_t length,
     volatile f103_sram_agent_dwt_pair_result_t *result);
 void DMA1_Channel1_IRQHandler(void);
 

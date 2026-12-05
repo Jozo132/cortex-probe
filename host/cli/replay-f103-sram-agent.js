@@ -49,17 +49,37 @@ try {
     const completed = read(0) === addresses.completionValue;
     const compareFields = ["effectiveSeed", "itemCount", "repetitions", "status", "flags",
         "measurementOverheadCycles", "primaryCycles", "secondaryCycles", "expectedChecksum", "forwardChecksum", "reverseChecksum", "timerTicks"];
-    const timingFields = new Set(["measurementOverheadCycles", "primaryCycles", "secondaryCycles", "timerTicks"]);
-    const functional = [], timing = [];
+    const timingFields = new Set(["measurementOverheadCycles", "primaryCycles", "secondaryCycles"]);
+    if (fixture.mode !== "chain" && fixture.mode !== "dwt") timingFields.add("timerTicks");
+    const packedSamples = ["expectedChecksum", "forwardChecksum", "reverseChecksum", "timerTicks"];
+    const functional = [], timing = [], sampleDifferences = [], clockDifferences = [], modeledTiming = [];
     if (completed) {
         for (const [offset, field] of [[16, "state"], [20, "status"]]) {
             if (fixture[field] !== read(offset)) functional.push({ field, expected: fixture[field], actual: read(offset) });
         }
         for (const [index, expected] of fixture.results.entries()) {
-            for (const [fieldIndex, field] of compareFields.entries()) {
-                const actual = read(112 + index * 48 + fieldIndex * 4);
+            const modeled = Object.fromEntries(compareFields.map((field, fieldIndex) =>
+                [field, read(112 + index * 48 + fieldIndex * 4)]));
+            if (fixture.mode === "chain" || fixture.mode === "dwt") {
+                modeledTiming.push({ index, ...Object.fromEntries([...timingFields].map(field => [field, modeled[field]])) });
+            }
+            for (const field of compareFields) {
+                const actual = modeled[field];
                 if (actual === expected[field]) continue;
-                if (timingFields.has(field)) timing.push({ index, field, observedWindow: [expected[field], expected[field]], actual });
+                if (fixture.mode === "chain" && packedSamples.includes(field)) {
+                    const count = (expected.parameters.repetitions >> 3) & 15;
+                    for (const shift of [0, 16]) {
+                        const sample = packedSamples.indexOf(field) * 2 + shift / 16;
+                        const measured = (expected[field] >>> shift) & 0xffff;
+                        const modeledSample = (actual >>> shift) & 0xffff;
+                        if (measured === modeledSample) continue;
+                        (sample < count ? sampleDifferences : functional).push({ index, sample,
+                            expected: measured, actual: modeledSample });
+                    }
+                } else if (fixture.mode === "dwt" && ["reverseChecksum", "timerTicks"].includes(field)) {
+                    clockDifferences.push({ index, field: field === "timerTicks" ? "rccCsr" : "rccCr",
+                        expected: expected[field], actual });
+                } else if (timingFields.has(field)) timing.push({ index, field, observedWindow: [expected[field], expected[field]], actual });
                 else functional.push({ index, field, expected: expected[field], actual });
             }
         }
@@ -71,6 +91,11 @@ try {
         firstFunctionalDifference: functional[0] ?? null, functionalDifferences: functional.length,
         firstCaseDifference: functional.find(entry => entry.index !== undefined) ?? null,
         firstTimingDifference: timing[0] ?? null, timingDifferences: timing.length,
+        ...(fixture.mode === "chain" ? { firstSampleDifference: sampleDifferences[0] ?? null,
+            sampleDifferences: sampleDifferences.length } : {}),
+        ...(fixture.mode === "dwt" ? { firstClockDifference: clockDifferences[0] ?? null,
+            clockDifferences: clockDifferences.length } : {}),
+        ...(modeledTiming.length ? { modeledTiming } : {}),
         timingPolicy: "Observed singleton intervals are diagnostic only; not calibrated tolerance limits" };
     if (outputPath) await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
     console.log(JSON.stringify(report));

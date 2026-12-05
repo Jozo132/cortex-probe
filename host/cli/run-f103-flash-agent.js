@@ -84,22 +84,76 @@ assert.equal(addresses.resultLength, policy.mailboxBytes);
 const request = buildAgentRequest(authorization);
 const pageBytes = policy.pageBytes * policy.pageCount;
 const outputPath = resolve(values.output);
+const started = performance.now();
 const probe = await CortexProbe.connect({ serial: authorization.serial });
-const memory = createBufferedSramMemory(new SwdMemory(probe));
-let runnerStarted = false;
+const swdTrace = [];
+const swdTraffic = {};
+let activeTraffic;
+const requestProbe = probe.request.bind(probe);
+probe.request = (command, payload, options) => {
+    if (activeTraffic && (command === 0x0402 || command === 0x0404)) {
+        activeTraffic.roundTrips++;
+        activeTraffic.payloadBytes += payload.length;
+        activeTraffic.requestedTransactions += command === 0x0402 ? 1 : payload[0];
+    }
+    return requestProbe(command, payload, options);
+};
+const session = `${authorization.serial}:${process.pid}`;
+const trace = (phase, caller, event, details) => {
+    const record = { phase, caller, session, event, ...details };
+    swdTrace.push(record);
+    console.error(JSON.stringify(record));
+};
+const phaseMemory = (phase, caller) => new class extends SwdMemory {
+    acquired = false;
+
+    async open(options) {
+        const before = await probe.system.diagnostics();
+        activeTraffic = swdTraffic[phase] = { roundTrips: 0, payloadBytes: 0, requestedTransactions: 0 };
+        trace(phase, caller, "SWD_BEGIN attempt", { mode: before.mode, stopped: before.stopped,
+            owner: before.mode === 0 ? "none (Replay)" : "not exposed before acquisition" });
+        try {
+            await super.open(options);
+        } catch (error) {
+            trace(phase, caller, "SWD open failed", { command: error.command, status: error.status });
+            throw error;
+        }
+        this.acquired = true;
+        trace(phase, caller, "SWD acquired", { owner: "Master (SWD select and transfers verified)" });
+    }
+
+    async close() {
+        try {
+            if (this.acquired) swdTraffic[phase].firmware = await this.stats();
+        } finally {
+            await super.close();
+            activeTraffic = undefined;
+        }
+        const after = await probe.system.diagnostics();
+        trace(phase, caller, "SWD released", { mode: after.mode, stopped: after.stopped,
+            owner: after.mode === 0 ? "none (Replay)" : "not exposed after release" });
+    }
+}(probe);
+let preflightMemory = phaseMemory("preflight", "flash CLI");
+const memory = createBufferedSramMemory(phaseMemory("execution", "runSramAgent"));
 let verificationMemory;
 
 try {
-    await memory.open({ halfPeriodUs });
-    assert.equal(await memory.read32(STM32F103C8_LAYOUT.deviceIdAddress), policy.deviceId, "Unexpected STM32F1 debug ID");
-    assert.equal((await memory.readMemory(STM32F103C8_LAYOUT.uidAddress, 12)).toString("hex"),
+    for (let pin = 0; pin <= 28; pin++) {
+        assert.equal((await probe.gpio.status(pin)).driver, 0, `GP${pin} has an active drive owner`);
+    }
+    await preflightMemory.open({ halfPeriodUs });
+    assert.equal(await preflightMemory.read32(STM32F103C8_LAYOUT.deviceIdAddress), policy.deviceId, "Unexpected STM32F1 debug ID");
+    assert.equal((await preflightMemory.readMemory(STM32F103C8_LAYOUT.uidAddress, 12)).toString("hex"),
         authorization.expectedUid, "Unexpected STM32 UID");
-    assert.ok((await memory.read32(0x40022010) & 0x80) !== 0, "Flash controller must be locked before the job");
+    assert.ok((await preflightMemory.read32(0x40022010) & 0x80) !== 0, "Flash controller must be locked before the job");
     const preflightStarted = performance.now();
-    const before = await memory.readMemory(policy.flashBase, pageBytes);
+    const before = await preflightMemory.readMemory(policy.flashBase, pageBytes);
     const preflight = assertApprovedFlashSnapshot(image, before);
     const preflightMs = performance.now() - preflightStarted;
-    runnerStarted = true;
+    await preflightMemory.close();
+    preflightMemory = undefined;
+    let beforeResume;
     const runStarted = performance.now();
     const capture = await runSramAgent({
         serial: authorization.serial,
@@ -114,13 +168,23 @@ try {
         halfPeriodUs,
         timeoutMs: 30000,
         pollIntervalMs: 2,
-        quietMs: 100
+        quietMs: 100,
+        beforeObserverResume: async liveMemory => {
+            const verifiedAt = performance.now();
+            assert.ok(await liveMemory.read32(STM32F103C8_LAYOUT.dhcsr) & (1 << 17),
+                "Observer must remain halted before flash verification");
+            const verified = await liveMemory.readMemory(policy.flashBase, pageBytes);
+            const restoredSnapshotSha256 = assertFlashSnapshotRestored(before, verified);
+            assert.ok((await liveMemory.read32(0x40022010) & 0x80) !== 0,
+                "Flash controller must be locked before observer resume");
+            beforeResume = { restoredSnapshotSha256, ms: performance.now() - verifiedAt, flashLocked: true };
+        }
     });
     const runMs = performance.now() - runStarted;
     const agentResult = parseAgentResult(capture.result);
     assertSuccessfulAgentResult(agentResult, authorization.mode);
 
-    verificationMemory = new SwdMemory(probe);
+    verificationMemory = phaseMemory("postflight", "flash CLI");
     await verificationMemory.open({ halfPeriodUs });
     const postflightStarted = performance.now();
     assert.equal(await verificationMemory.read32(STM32F103C8_LAYOUT.deviceIdAddress), policy.deviceId);
@@ -132,6 +196,9 @@ try {
     assert.ok((await verificationMemory.read32(0x40022010) & 0x80) !== 0,
         "Independent postflight check found the flash controller unlocked");
     const postflightMs = performance.now() - postflightStarted;
+    await verificationMemory.close();
+    verificationMemory = undefined;
+    const elapsedMs = performance.now() - started;
     const report = {
         schemaVersion: 1,
         source: "physical",
@@ -146,8 +213,15 @@ try {
         flashSpan: { address: authorization.flashAddress, bytes: authorization.imageLength, pages: policy.pageCount },
         preflight: { sha256: preflight.sha256, ms: preflightMs },
         agentRunMs: runMs,
+        elapsedMs,
+        verifiedKiBPerSecond: authorization.imageLength * 1000 / (1024 * elapsedMs),
         upload: capture.upload,
         uploadWrites: memory.writeStats(),
+        swdTrace,
+        swdTraffic,
+        beforeResume,
+        swdTransactionsPerImageKiB: Object.values(swdTraffic).reduce((total, counters) =>
+            total + counters.requestedTransactions, 0) * 1024 / authorization.imageLength,
         agent: {
             pagesErased: agentResult.pagesErased,
             halfwordsProgrammed: agentResult.halfwordsProgrammed,
@@ -167,6 +241,6 @@ try {
         flashLocked: report.agent.flashLocked, cleanup: report.cleanup }));
 } finally {
     if (verificationMemory) await verificationMemory.close().catch(error => console.error("Postflight SWD release failed:", error));
-    await memory.close().catch(error => console.error(`${runnerStarted ? "Runner" : "Preflight"} SWD release failed:`, error));
+    if (preflightMemory) await preflightMemory.close().catch(error => console.error("Preflight SWD release failed:", error));
     await probe.close();
 }

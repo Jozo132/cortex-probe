@@ -7,10 +7,12 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { CortexProbe } from "../src/index.js";
 import { SwdMemory } from "../src/swd.js";
 
-const { values } = parseArgs({ options: { serial: { type: "string" }, output: { type: "string" } } });
+const { values } = parseArgs({ options: { serial: { type: "string" }, output: { type: "string" },
+    "software-reset-catch": { type: "boolean" }, "verify-liveness": { type: "boolean" } } });
 assert.match(values.serial ?? "", /^[0-9a-f]{16}$/i, "Select an explicit probe --serial");
 assert.ok(values.output, "Supply a new --output JSON path");
 const root = new URL("../../targets/stm32f103c8/pinout-observer/", import.meta.url);
@@ -32,15 +34,25 @@ const registers = [
 ];
 const probe = await CortexProbe.connect({ serial: values.serial });
 const memory = new SwdMemory(probe);
+const resetCatch = values["software-reset-catch"];
+const verifyLiveness = resetCatch || values["verify-liveness"];
 const report = {
     schemaVersion: 1, source: "physical", target: { id: "st.stm32f103-medium-density", revision: "0x2003", uid: "0037001f3034310842313039", authenticity: "unverified" },
-    firmwareSha256: digest(observer), scenarioId: "observer-running-register-snapshot-v1",
-    stimulus: "SWD read-only snapshot while observer is running; no target data pins driven",
+    firmwareSha256: digest(observer), scenarioId: resetCatch ? "observer-software-reset-vector-catch-v1" :
+        "observer-running-register-snapshot-v1",
+    stimulus: resetCatch ? "SWD software system reset with core reset vector catch; no target data pins driven" :
+        verifyLiveness ? "SWD snapshots and observer mailbox handshake; no target data pins driven" :
+            "SWD read-only snapshot while observer is running; no target data pins driven",
     environment: { recordedAt: new Date().toISOString(), probeSerial: values.serial, probe: await probe.system.info(),
         sourceSha256: digest(await readFile(new URL("main.c", root))), linkerSha256: digest(await readFile(new URL("stm32f103c8.ld", root))),
-        halfPeriodUs: 2, limitations: "Running-state values, not independently measured reset state, electrical behavior, or calibrated timing" },
-    observations: /** @type {any[]} */ ([]), errors: /** @type {any[]} */ ([]), swd: /** @type {any} */ ({})
+        halfPeriodUs: 2, limitations: resetCatch ? "Reset snapshot is captured via SWD after software reset vector catch; remaining observations are running state" :
+            "Running-state values, not independently measured reset state, electrical behavior, or calibrated timing" },
+    observations: /** @type {any[]} */ ([]), errors: /** @type {any[]} */ ([]), swd: /** @type {any} */ ({}),
+    resetCatch: /** @type {any} */ (undefined), liveness: /** @type {any} */ (undefined),
+    gpio: /** @type {any} */ (undefined)
 };
+let savedDemcr;
+let resetIssued = false;
 try {
     await memory.open({ halfPeriodUs: 2 });
     const identity = await memory.readMemory(0x20000000, 8);
@@ -49,6 +61,61 @@ try {
     assert.equal(await memory.read32(0xe0042000), 0x20036410, "Unexpected target revision");
     assert.equal((await memory.readMemory(0x1ffff7e8, 12)).toString("hex"), "1f0037000831343039303142", "Unexpected target UID");
     assert.ok((await memory.readMemory(0x08000000, observer.length)).equals(observer), "Target observer image differs from local image");
+    if (verifyLiveness) {
+        assert.equal(digest(observer), "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375");
+        assert.ok((await memory.read32(0x40022010) & 0x80) !== 0, "Observer flash must be locked");
+    }
+    if (resetCatch) {
+        const runtime = await memory.readMemory(0x20000100, 216);
+        assert.equal(runtime.readUInt32LE(0), 0x43505254, "Unexpected observer runtime");
+        for (let slot = 24; slot < runtime.length; slot += 48) {
+            assert.equal(runtime.readUInt32LE(slot), runtime.readUInt32LE(slot + 24), "Observer must be idle");
+        }
+        const before = { rccCr: await memory.read32(0x40021000), rccCsr: await memory.read32(0x40021024) };
+        savedDemcr = await memory.read32(0xe000edfc);
+        assert.equal((await memory.read32(0xe000edf0)) & 0x20000, 0, "Observer was already halted");
+        await memory.write32(0xe000ed30, 8);
+        await memory.write32(0xe000edfc, savedDemcr | 1);
+        assert.ok((await memory.read32(0xe000edfc) & 1) !== 0, "Reset vector catch did not arm");
+        const requestedAt = performance.now();
+        resetIssued = true;
+        await memory.write32(0xe000ed0c, 0x05fa0004);
+        const deadline = requestedAt + 1000;
+        let dhcsr;
+        do { dhcsr = await memory.read32(0xe000edf0); } while (!(dhcsr & 0x20000) && performance.now() < deadline);
+        assert.ok(dhcsr & 0x20000, "SYSRESETREQ did not halt at vector catch");
+        const rccCr = await memory.read32(0x40021000);
+        const rccCrReadAfterRequestMs = performance.now() - requestedAt;
+        const rccCsr = await memory.read32(0x40021024);
+        const dfsr = await memory.read32(0xe000ed30);
+        assert.ok(dfsr & 8, "Missing DFSR.VCATCH");
+        assert.ok(rccCsr & (1 << 28), "Missing RCC_CSR.SFTRSTF");
+        await memory.write32(0xe000edf4, 15);
+        assert.ok((await memory.read32(0xe000edf0) & 0x10000) !== 0, "Reset PC register not ready");
+        const pc = await memory.read32(0xe000edf8);
+        const resetVector = observer.readUInt32LE(4) & ~1;
+        assert.equal(pc, resetVector, "Core is not halted at the pinned observer reset entry");
+        report.resetCatch = { source: "AIRCR.SYSRESETREQ", before, halted: { rccCr, rccCsr, dhcsr, dfsr, pc, resetVector },
+            rccCrReadAfterRequestMs, stickyResetFlagsCleared: false };
+        await memory.write32(0xe000edfc, savedDemcr);
+        await memory.write32(0xe000ed30, 8);
+        await memory.write32(0xe000edf0, 0xa05f0001);
+        savedDemcr = undefined;
+        resetIssued = false;
+    }
+    if (verifyLiveness) {
+        if (resetCatch) await delay(50);
+        const request = ((await memory.read32(0x20000008)) + 1) >>> 0;
+        await memory.write32(0x20000008, request);
+        const deadline = performance.now() + 1000;
+        let ack;
+        do { ack = await memory.read32(0x2000000c); } while (ack !== request && performance.now() < deadline);
+        assert.equal(ack, request, "Observer did not acknowledge a fresh request");
+        assert.ok((await memory.readMemory(0x08000000, observer.length)).equals(observer));
+        const flashCr = await memory.read32(0x40022010);
+        assert.ok(flashCr & 0x80, "Observer flash was not locked");
+        report.liveness = { request, ack, flashCr, exactImage: true };
+    }
     for (const [id, address] of registers) {
         /** @type {number[]} */
         const readings = [];
@@ -61,10 +128,23 @@ try {
     }
     report.swd = { counters: await memory.stats(), recoveries: memory.recoveries, readRetries: memory.readRetries };
 } finally {
-    await memory.close().catch(() => {});
-    await probe.close();
+    if (savedDemcr !== undefined) {
+        await memory.write32(0xe000edfc, savedDemcr).catch(error => console.error("Reset catch cleanup failed:", error));
+        if (resetIssued) await memory.write32(0xe000edf0, 0xa05f0001).catch(error => console.error("Resume failed:", error));
+    }
+    try {
+        await memory.close();
+        if (verifyLiveness) {
+            const pins = [];
+            for (let pin = 0; pin <= 28; pin++) pins.push(await probe.gpio.status(pin));
+            report.gpio = { driven: pins.filter(pin => pin.driver !== 0), outputs: pins.filter(pin => pin.outputEnabled) };
+        }
+    } finally {
+        await probe.close();
+    }
     const output = resolve(values.output);
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
     console.log(output);
+    if (verifyLiveness) assert.equal(report.gpio.driven.length, 0, "An RP2350 GPIO still has a drive owner");
 }
