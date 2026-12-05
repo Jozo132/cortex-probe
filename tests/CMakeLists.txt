@@ -50,6 +50,13 @@ if(MSVC)
 	set_target_properties(cortex_emu cortex_emu_test PROPERTIES C_STANDARD 11)
 endif()
 
+set(PROBE_STREAM_ARCHIVE "" CACHE PATH "Preserved continuous-capture failure archive (optional)")
+if(PROBE_STREAM_ARCHIVE)
+	add_test(NAME probe_stream_archive_import COMMAND "${CMAKE_COMMAND}"
+		 "-DARCHIVE_DIR=${PROBE_STREAM_ARCHIVE}" "-DEMU_TEST=$<TARGET_FILE:cortex_emu_test>"
+		 -P "${CMAKE_CURRENT_LIST_DIR}/verify_stream_archive.cmake")
+endif()
+
 function(add_emulated_probe_executable name source)
 	add_executable(${name}_tests "${source}")
 	target_link_libraries(${name}_tests PRIVATE cortex_emu)

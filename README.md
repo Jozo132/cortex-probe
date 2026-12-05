@@ -169,4 +169,14 @@ npm --prefix host run test:emu
 
 `test:emu` runs the upstream emulator checks under Node.js with LLVM (`clang++` or `clang`, and `wasm-ld`). The Cortex-probe browser build does not require LLVM or WebAssembly.
 
+For the locally preserved capture lockup archive, verify its firmware, map, build cache, and SDK records before testing ELF/UF2 import:
+
+```sh
+cmake -S tests -B build-tests -DPROBE_STREAM_ARCHIVE=/absolute/path/to/stream-lockup-128b8bd9ebc37234b083d41e
+cmake --build build-tests --target cortex_emu_test --config Debug
+ctest --test-dir build-tests -C Debug -R '^probe_stream_archive_import$' --output-on-failure
+```
+
+The archive is not committed. This test checks flash ingestion, not RP2350 execution, and does not authorize deployment.
+
 See the [protocol specification](docs/protocol.md), [architecture and electrical limits](docs/architecture.md), [physical characterization](docs/characterization.md), and [roadmap and bench checklist](docs/roadmap.md). Cross-building and host tests do not establish physical validation. Software safety policies do not replace electrical isolation.
