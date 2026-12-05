@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { adcStatusReference, executeAdcSoftwareTrigger, validateExperiment } from "./experiment.js";
+import { stm32f103c8 } from "./firmware-profile.js";
 import { stm32f103AdcBackend } from "./stm32f103-adc.js";
 
 export async function replayAdcStatus(wasm, evidence) {
@@ -15,9 +16,7 @@ export async function replayAdcStatus(wasm, evidence) {
     const handle = emu.cortex_emu_create();
     assert.ok(handle);
     try {
-        emu.cortex_emu_configure(handle, 2, 0x08000000, 65536, 0x20000000, 20480, 8000000);
-        assert.equal(emu.cortex_emu_set_device(handle, 4), 0);
-        assert.equal(emu.cortex_emu_load_device_profile(handle), 0);
+        assert.ok(stm32f103c8.configure(emu, handle));
         emu.cortex_emu_reset(handle);
         emu.cortex_emu_set_adc_value(handle, input);
         return await executeAdcSoftwareTrigger(stm32f103AdcBackend({

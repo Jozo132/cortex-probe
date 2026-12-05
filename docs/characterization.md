@@ -133,6 +133,26 @@ node host/cli/replay-characterization.js evidence/stm32f103/adc-vrefint-verified
 
 The register replay matched all 41 ordered observations, including `0x00 -> 0x12 -> 0x10`, using the fixture's recorded code as emulator input. It does not execute the observer image or independently validate voltage. Separately, an offline SWD transcript stub exercised the physical adapter's setup, calibration, conversion polling, data read, and RCC restoration. No new silicon capture was made. An incorrect status or event order reports the first divergence; a missing capability reports unsupported. The eight VREFINT mailbox cases remain inconclusive without an independent analog reference.
 
+### Offline baseline versus candidate ELF
+
+`adc1-publication-v1` is a synthetic firmware regression, not a silicon capture. Its expectation is fixed before either ELF runs: boot marker `1`, published internal-reference code `1501`, and conversion count `1`. The profile supplies distinct modeled codes for temperature (`701`) and internal reference (`1501`). The baseline selects the temperature channel by mistake; the candidate selects the reference. Both ELFs configure and trigger ADC1, wait for EOC, read the conversion, and publish to SRAM. The harness reads only the application's completion word, validity mask, and published values, never the ADC data or status registers.
+
+From the repository root, with the pinned WASM artifact, Node.js, and `arm-none-eabi-gcc` available:
+
+```sh
+mkdir -p build/adc1-regression
+src=targets/stm32f103c8/experiments/adc1-publication
+arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -Os -ffreestanding -nostdlib -Wl,--build-id=none -T "$src.ld" -DADC1_BASELINE "$src.c" -o build/adc1-regression/baseline.elf
+arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -Os -ffreestanding -nostdlib -Wl,--build-id=none -T "$src.ld" "$src.c" -o build/adc1-regression/candidate.elf
+node host/cli/compare-firmware.js build/adc1-regression/baseline.elf build/adc1-regression/candidate.elf stm32f103c8 adc1-publication-v1
+```
+
+Each run gets a fresh WASM instance, the same reset profile and inputs, and a 50,000-cycle budget. The pinned loader validates ELF32 ARM flash segments in generic memory; the harness transfers the resulting flash words to the runtime device profile before reset. Supply flash-linked firmware with a reset vector and the scenario's publication ABI. No ELF entry point, symbol lookup, or host peripheral writes drive the experiment.
+
+The command emits one JSON line with image and WASM SHA-256 hashes, profile and scenario IDs, verdicts, observations, and the first unexpected difference against the fixed expectation (baseline first). It automatically repeats the baseline in a fresh instance as a determinism control. The synthetic baseline fails at `published-sample` (`701` vs. `1501`), the candidate passes, the boot marker and conversion count match, and the control passes.
+
+Exit `0` means the candidate meets the expectation and the baseline control agrees, even if the baseline itself fails the expectation. Exit `1` means a candidate mismatch or nondeterministic baseline; exit `2` means an incomplete run (including timeout, unsupported capabilities, or a missing observation) or a CLI/input error. Incomplete runs never pass. This modeled-input regression is separate from exact-image silicon calibration and the 41-observation register replay; it does not validate analog accuracy.
+
 ## Coverage status
 
 | Surface | Status |

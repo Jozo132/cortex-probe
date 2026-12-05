@@ -6,6 +6,15 @@ export const experimentVersion = 1;
 const adcStatusSteps = ["trigger", "conversion-complete", "data-read", "after-data-read"];
 const adcTriggerCount = 10;
 
+export const adc1Publication = {
+    id: "adc1-publication-v1",
+    capabilities: ["adc1-internal-channel-input", "sram-mailbox"],
+    stimulus: { temperature: 701, reference: 1501 },
+    cycleLimit: 50000,
+    ready: 0x41444331,
+    observations: [["boot-marker", 1], ["published-sample", 1501], ["conversion-count", 1]],
+};
+
 export const adcSoftwareTrigger = Object.freeze({
     version: experimentVersion,
     requiredCapabilities: Object.freeze(["adc1-regular-software-trigger", "adc1-ordered-status"]),
