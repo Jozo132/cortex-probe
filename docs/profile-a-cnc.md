@@ -79,8 +79,13 @@ now checks every edge and reports `4, 0` for each timer. The plant and native
 controller also close the loop through the modeled counters: X=12 with zero
 nominal corrections and one missed-step correction. This is a counter-level
 replay, not execution of the SRAM image or cycle-accurate STEP/DIR replay.
-It covers default, unfiltered TI1/TI2 routes, not remapped encoder inputs or
-filter timing. Physical tolerances are not established.
+The native tests cover encoder modes 1-3 on STM32F103 TIM1-TIM4, including
+AFIO remaps (some require larger packages than the C8 fixture), polarity,
+direct and crossed capture, TI1 XOR, all 16 filter settings, and selected
+clock-divider, prescaler, preload, rollover, repetition, and reset cases.
+This is not coverage for high-density TIM5/TIM8 or other STM32 families.
+Timer DMA and full trigger-network behavior are not qualified by this test.
+Physical tolerances are not established.
 
 ## Gate for physical testing
 
