@@ -27,8 +27,8 @@ export const dmaChannelReuse = Object.freeze({
     ]),
     evidence: Object.freeze({
         physicallyBacked: Object.freeze({
-            source: "evidence/stm32f103/sram-patterns-verified-20261204.json",
-            predicates: Object.freeze(["sram-addressability", "sram-pattern-readback"]),
+            source: "evidence/stm32f103/characterization-profile-a-20261204.json.gz",
+            predicates: Object.freeze(["single-copy-destination-contents", "single-copy-completion"]),
         }),
         offlineOnly: Object.freeze([
             "dma-channel-reuse-after-completion",

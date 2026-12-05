@@ -65,7 +65,7 @@ export async function compareFirmware({ wasm, baseline, candidate, profile, scen
         repeat,
     };
     const firstUnexpectedDifference = [
-        ["baseline", before], ["candidate", after],
+        ["candidate", after], ["baseline", before],
     ].find(([, result]) => result.firstUnexpectedDifference);
     const report = {
         schemaVersion: 1, profile: profile.id, scenario: scenario.id, wasmSha256: sha256(wasm),

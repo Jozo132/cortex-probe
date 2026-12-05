@@ -149,9 +149,38 @@ node host/cli/compare-firmware.js build/adc1-regression/baseline.elf build/adc1-
 
 Each run gets a fresh WASM instance, the same reset profile and inputs, and a 50,000-cycle budget. The pinned loader validates ELF32 ARM flash segments in generic memory; the harness transfers the resulting flash words to the runtime device profile before reset. Supply flash-linked firmware with a reset vector and the scenario's publication ABI. No ELF entry point, symbol lookup, or host peripheral writes drive the experiment.
 
-The command emits one JSON line with image and WASM SHA-256 hashes, profile and scenario IDs, verdicts, observations, and the first unexpected difference against the fixed expectation (baseline first). It automatically repeats the baseline in a fresh instance as a determinism control. The synthetic baseline fails at `published-sample` (`701` vs. `1501`), the candidate passes, the boot marker and conversion count match, and the control passes.
+The command emits one JSON line with image and WASM SHA-256 hashes, profile and scenario IDs, verdicts, observations, and the first unexpected difference against the fixed expectation (candidate mismatch first, then baseline mismatch). Each image retains its own diagnostic. It automatically repeats the baseline in a fresh instance as a determinism control. The synthetic baseline fails at `published-sample` (`701` vs. `1501`), the candidate passes, the boot marker and conversion count match, and the control passes.
 
 Exit `0` means the candidate meets the expectation and the baseline control agrees, even if the baseline itself fails the expectation. Exit `1` means a candidate mismatch or nondeterministic baseline; exit `2` means an incomplete run (including timeout, unsupported capabilities, or a missing observation) or a CLI/input error. Incomplete runs never pass. This modeled-input regression is separate from exact-image silicon calibration and the 41-observation register replay; it does not validate analog accuracy.
+
+### Timer and DMA firmware cases
+
+Build the three synthetic pairs from the repository root. The firmware owns each peripheral operation; the runner reads the published SRAM results without touching peripheral state.
+
+```sh
+mkdir -p build/firmware-regressions
+build_pair() {
+	local name=$1 core=$2 source=$3 baseline_define=$4
+	arm-none-eabi-gcc -mcpu="$core" -mthumb -Os -ffreestanding -nostdlib -Wl,--build-id=none -T "$source.ld" -D"$baseline_define" "$source.c" -o "build/firmware-regressions/$name-baseline.elf" &&
+	arm-none-eabi-gcc -mcpu="$core" -mthumb -Os -ffreestanding -nostdlib -Wl,--build-id=none -T "$source.ld" "$source.c" -o "build/firmware-regressions/$name-candidate.elf"
+}
+build_pair tim2 cortex-m3 targets/stm32f103c8/experiments/timer-start-stop TIM2_BASELINE
+build_pair dma cortex-m3 targets/stm32f103c8/experiments/dma-channel-reuse DMA_CHANNEL_REUSE_BASELINE
+build_pair tim3 cortex-m0plus targets/stm32c011/experiments/timer-start-stop STM32C011_BASELINE
+node host/cli/compare-firmware.js build/firmware-regressions/tim2-baseline.elf build/firmware-regressions/tim2-candidate.elf stm32f103c8 timer-start-stop-v1
+node host/cli/compare-firmware.js build/firmware-regressions/dma-baseline.elf build/firmware-regressions/dma-candidate.elf stm32f103c8 dma-channel-reuse-v1
+node host/cli/compare-firmware.js build/firmware-regressions/tim3-baseline.elf build/firmware-regressions/tim3-candidate.elf stm32c011 stm32c011-timer-start-stop-v1
+node --test host/tests/firmware-verdict.test.js
+```
+
+| Case | Expected and observed | Evidence boundary |
+| --- | --- | --- |
+| F103 TIM2 | Baseline leaves the timer running and first fails `stop-readback`; candidate passes, including advancement and stable stopped reads. | [TIM2 silicon capture](../evidence/stm32f103/tim2-internal-verified-20261204.json) supports the functional checks. The firmware uses a bounded window, not a frequency assertion. |
+| F103 DMA1 | Baseline omits the second transfer and first fails `second-destination-0` (`0xcccccccc` vs. `0x13579bdf`); candidate passes both destinations, all buffer guards, and the two-completion count. | [Profile A silicon capture](../evidence/stm32f103/characterization-profile-a-20261204.json.gz) records destination contents and completion for individual memory copies, including channel 1 word transfers. Reusing the channel for the two transfers in one ELF run, the synthetic data words, paired completion count, and buffer guards are offline-only checks. |
+| C011 TIM3 | Baseline omits start and first fails `start-readback`; candidate passes the shared timer predicates on the same WASM. | The pinned [C011 timing observations](../tools/cortex-emu/tests/hardware/stm32c011-timing-observations.json) (`0x6200` series) support counter advancement. The [C011 register observations](../tools/cortex-emu/tests/hardware/stm32c011-observations.json) (`0x4005`) support counter readback while stopped. Start/stop readbacks and repeated stopped reads over this firmware's specific window are offline checks; no timing claim. |
+| CI verdicts | Identical passing images exit `0`; candidate mismatch exits `1`, including a new sample regression after a boot fix; timeout exits `2`. | Synthetic verdict fixtures exercise the ADC1 CLI and deterministic reruns. They are not silicon evidence. |
+
+All three pairs pass the baseline repeat control. The C011 runtime supports the capabilities needed for this case (`tim3-start-stop` and `sram-mailbox`); a profile missing either returns `unsupported`, lists the missing capability, and exits `2`. This does not claim C011 ADC or DMA coverage. Exact-image silicon calibration and its inconclusive classifications are separate from these comparisons.
 
 ## Coverage status
 

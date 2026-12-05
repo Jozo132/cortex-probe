@@ -10,9 +10,9 @@ import { stm32f103c8 } from "../src/firmware-profile.js";
 import { compareFirmware } from "../src/firmware-regression.js";
 
 const root = new URL("../../", import.meta.url);
-const wasmPath = "/mnt/data700/Documents/GitHub/cortex-probe/tools/cortex-emu/wasm/dist/cortex_emu.wasm";
+const wasmPath = new URL("tools/cortex-emu/wasm/dist/cortex_emu.wasm", root);
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
-const timerProfile = { ...stm32f103c8, capabilities: [...stm32f103c8.capabilities, "tim2-start-stop"] };
+const timerProfile = stm32f103c8;
 
 test("TIM2 start/stop firmware comparison distinguishes a running baseline", async context => {
     const toolchain = spawnSync("arm-none-eabi-gcc", ["--version"]);
@@ -40,6 +40,7 @@ test("TIM2 start/stop firmware comparison distinguishes a running baseline", asy
     assert.equal(result.report.scenario, timerStartStop.id);
     assert.equal(result.report.baseline.verdict, "fail");
     assert.equal(result.report.baseline.firstUnexpectedDifference.observation, "stop-readback");
+    assert.equal(result.report.baseline.observations["stable-stopped-read"], 0);
     assert.deepEqual(result.report.candidate.observations, {
         "start-readback": 1,
         "counter-advanced": 1,

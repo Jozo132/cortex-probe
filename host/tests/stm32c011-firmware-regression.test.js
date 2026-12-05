@@ -16,9 +16,10 @@ test("STM32C011 timer firmware uses the pinned emulator and compareFirmware cont
     const toolchain = spawnSync("arm-none-eabi-gcc", ["--version"]);
     if (toolchain.error?.code === "ENOENT") return context.skip("arm-none-eabi-gcc not installed");
     assert.equal(toolchain.status, 0, String(toolchain.stderr));
-    const wasmPath = process.env.CORTEX_EMU_WASM;
-    if (!wasmPath) return context.skip("CORTEX_EMU_WASM is not set to the pinned WASM artifact");
-    const wasm = await readFile(wasmPath);
+    const wasm = await readFile(new URL("tools/cortex-emu/wasm/dist/cortex_emu.wasm", root)).catch(error => {
+        if (error.code !== "ENOENT") throw error;
+    });
+    if (!wasm) return context.skip("pinned WASM artifact not available");
     const directory = await mkdtemp(join(tmpdir(), "probe-stm32c011-timer-"));
     context.after(() => rm(directory, { recursive: true, force: true }));
     const baselinePath = join(directory, "baseline.elf");

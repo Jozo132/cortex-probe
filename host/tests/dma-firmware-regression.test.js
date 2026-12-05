@@ -16,7 +16,7 @@ const source = "targets/stm32f103c8/experiments/dma-channel-reuse";
 
 test("DMA channel reuse publishes both copies and buffer guards through the indexed mailbox", async context => {
     assert.deepEqual(dmaChannelReuse.evidence.physicallyBacked.predicates,
-        ["sram-addressability", "sram-pattern-readback"]);
+        ["single-copy-destination-contents", "single-copy-completion"]);
     assert.deepEqual(dmaChannelReuse.evidence.offlineOnly, [
         "dma-channel-reuse-after-completion",
         "two-destination-copies",
@@ -27,8 +27,7 @@ test("DMA channel reuse publishes both copies and buffer guards through the inde
     const toolchain = spawnSync("arm-none-eabi-gcc", ["--version"]);
     if (toolchain.error?.code === "ENOENT") return context.skip("arm-none-eabi-gcc not installed");
     assert.equal(toolchain.status, 0, String(toolchain.stderr));
-    const wasmPath = process.env.CORTEX_EMU_WASM;
-    if (!wasmPath) return context.skip("CORTEX_EMU_WASM must point to the pinned parent artifact");
+    const wasmPath = new URL("tools/cortex-emu/wasm/dist/cortex_emu.wasm", root);
     const wasm = await readFile(wasmPath).catch(error => {
         if (error.code === "ENOENT") return undefined;
         throw error;

@@ -25,7 +25,7 @@ static volatile struct {
 } mailbox;
 
 static void observation_window(void) {
-    for (volatile uint32_t wait = 0; wait < 1024; ++wait) {}
+    for (volatile uint32_t wait = 0; wait < 128; ++wait) {}
 }
 
 void Reset_Handler(void) {
@@ -52,6 +52,7 @@ void Reset_Handler(void) {
 #endif
     mailbox.stopReadback = (REGISTER(TIM2 + TIM_CR1) & TIM_CR1_CEN) == 0;
     uint32_t stoppedFirst = REGISTER(TIM2 + TIM_CNT);
+    observation_window();
     uint32_t stoppedSecond = REGISTER(TIM2 + TIM_CNT);
     mailbox.stableStoppedRead = stoppedFirst == stoppedSecond;
     mailbox.valid = 0xfu;

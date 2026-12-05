@@ -54,6 +54,7 @@ void Reset_Handler(void) {
     while (REGISTER(TIM3 + TIM_CR1) & TIM_CR1_CEN) {}
     mailbox.stopReadback = (REGISTER(TIM3 + TIM_CR1) & TIM_CR1_CEN) == 0;
     uint32_t stoppedFirst = REGISTER(TIM3 + TIM_CNT);
+    observation_window();
     uint32_t stoppedSecond = REGISTER(TIM3 + TIM_CNT);
     mailbox.stableStoppedRead = stoppedFirst == stoppedSecond;
     mailbox.valid = 0xfu;
