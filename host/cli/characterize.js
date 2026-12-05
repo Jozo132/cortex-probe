@@ -4,6 +4,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { CortexProbe } from "../src/index.js";
 import { SwdMemory } from "../src/swd.js";
+import { executeAdcSoftwareTrigger } from "../src/experiment.js";
+import { stm32f103AdcBackend } from "../src/stm32f103-adc.js";
 import { captureResult } from "./capture-check.js";
 import { qualifyI2cPullups, verifyTargetCancellation } from "./characterize-safety.js";
 
@@ -415,6 +417,8 @@ async function dmaSuite(memory, nextSequence, seed, report) {
 }
 
 async function adcSuite(memory, probe, nextSequence, descriptor, report, repeat) {
+    const status = await executeAdcSoftwareTrigger(stm32f103AdcBackend(memory));
+    assert.equal(status.outcome, "match", `ADC1 software trigger: ${JSON.stringify(status.difference ?? status.reason)}`);
     const clock = await memory.read32(0x40021018);
     const sequence = nextSequence();
     await submit(memory, sequence, 8, 0, 0, 0);

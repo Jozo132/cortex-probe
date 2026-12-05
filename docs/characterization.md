@@ -121,6 +121,18 @@ The verified Cortex-emu pin is `f7fc91cb4f0b488256982b34b24c8a6e1d3522a6`. The s
 
 The [runtime profile API and example](../tools/cortex-emu/README.md#runtime-family-and-device-profiles) describe the extension limits. Other F103 windows used by replay retain explicit legacy compatibility, not fully independent peripheral lifecycles. This milestone does not add ADC analog accuracy, full ADC trigger or IRQ coverage, or new physical validation.
 
+### Shared ADC1 experiment
+
+The ADC capture suite runs the shared software-trigger status check before its existing mailbox sample cases. The definition specifies an idle, reset ADC1, the internal reference, ten software triggers, and ordered status and data observations. The F103 adapter supplies register access, calibration, polling, and cleanup. The CLI and recorded mailbox frame format are unchanged. The definition accepts a backend, not a firmware path; a downstream runner can supply its own target or emulator transport. Existing mailbox calibration replay still verifies the exact embedded observer image before execution.
+
+Replay the unchanged [ADC1 status fixture](../evidence/stm32f103/adc-vrefint-verified-20261204.json) using the pinned WASM build:
+
+```sh
+node host/cli/replay-characterization.js evidence/stm32f103/adc-vrefint-verified-20261204.json tools/cortex-emu/wasm/dist/cortex_emu.wasm --verify-all
+```
+
+The register replay matched all 41 ordered observations, including `0x00 -> 0x12 -> 0x10`, using the fixture's recorded code as emulator input. It does not execute the observer image or independently validate voltage. Separately, an offline SWD transcript stub exercised the physical adapter's setup, calibration, conversion polling, data read, and RCC restoration. No new silicon capture was made. An incorrect status or event order reports the first divergence; a missing capability reports unsupported. The eight VREFINT mailbox cases remain inconclusive without an independent analog reference.
+
 ## Coverage status
 
 | Surface | Status |

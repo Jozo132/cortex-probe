@@ -6,18 +6,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { compareExperiment, definition } from "../src/experiment.js";
-import { executeMailbox } from "../src/emulator-experiment.js";
+import { executeMailbox, replayAdcStatus } from "../src/emulator-experiment.js";
 
 const [fixturePath, emulator] = process.argv.slice(2);
 const [mode, output] = process.argv.slice(4);
 assert.ok(fixturePath && emulator && [undefined, "--differential", "--verify-profile-a", "--verify-all"].includes(mode) && process.argv.length <= 6,
-    "Usage: replay-characterization.js EVIDENCE[.gz] EMULATOR_TEST_EXECUTABLE [--differential|--verify-profile-a|--verify-all [REPORT]]");
+    "Usage: replay-characterization.js EVIDENCE[.gz] EMULATOR_TEST_EXECUTABLE_OR_ADC_WASM [--differential|--verify-profile-a|--verify-all [REPORT]]");
 const input = await readFile(fixturePath);
 const evidence = JSON.parse(fixturePath.endsWith(".gz") ? gunzipSync(input) : input);
 assert.equal(evidence.schemaVersion, 1, "Unsupported characterization evidence version");
-const image = Buffer.from(evidence.targetImage.base64, "base64");
-assert.equal(createHash("sha256").update(image).digest("hex"), evidence.targetImage.sha256);
-if (mode) {
+const adcStatusFixture = evidence.scenarioId === "observer-adc1-vrefint-v1";
+const image = adcStatusFixture ? null : Buffer.from(evidence.targetImage.base64, "base64");
+if (image) assert.equal(createHash("sha256").update(image).digest("hex"), evidence.targetImage.sha256);
+if (adcStatusFixture) {
+    assert.notEqual(mode, "--verify-profile-a", "Use --verify-all for the standalone ADC1 status fixture");
+    const wasm = await readFile(emulator);
+    const result = await replayAdcStatus(wasm, evidence);
+    const report = { schemaVersion: 1, scenarioId: evidence.scenarioId, wasmSha256: createHash("sha256").update(wasm).digest("hex"),
+        input: "recorded ADC code supplied to the model; not an analog comparison", ...result };
+    if (output) await writeFile(output, `${JSON.stringify(report)}\n`);
+    console.log(JSON.stringify({ ...report, observed: undefined, statuses: result.observed?.slice(0, 5)
+        .filter(({ state }) => state).map(({ value }) => value) }, null, 2));
+    if (result.outcome !== "match") process.exitCode = 1;
+} else if (mode) {
     const started = performance.now();
     const plans = evidence.frames.map(definition);
     const experiments = plans.flatMap(plan => plan.experiment ? [plan.experiment] : []);

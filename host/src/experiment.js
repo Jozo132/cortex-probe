@@ -3,6 +3,61 @@ import assert from "node:assert/strict";
 const uint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 export const experimentVersion = 1;
 
+const adcStatusSteps = ["trigger", "conversion-complete", "data-read", "after-data-read"];
+const adcTriggerCount = 10;
+
+export const adcSoftwareTrigger = Object.freeze({
+    version: experimentVersion,
+    requiredCapabilities: Object.freeze(["adc1-regular-software-trigger", "adc1-ordered-status"]),
+    initialState: Object.freeze({ peripheral: "adc1", idle: true, reset: true, channel: "internal-reference", sampleCycles: 239.5 }),
+    stimulus: Object.freeze({ kind: "software-trigger", count: adcTriggerCount }),
+    observations: Object.freeze(["before-first-trigger", ...Array.from({ length: adcTriggerCount }, () => adcStatusSteps).flat()]),
+});
+
+export function adcStatusReference(evidence) {
+    assert.equal(evidence.samples.length, adcSoftwareTrigger.stimulus.count);
+    return [{ event: "before-first-trigger", value: evidence.registers.beforeFirstTrigger },
+        ...evidence.samples.flatMap(({ status, data, statusAfterRead }) => [
+            { event: "trigger" }, { event: "conversion-complete", value: status },
+            { event: "data-read", value: data }, { event: "after-data-read", value: statusAfterRead },
+        ])];
+}
+
+export function compareAdcStatus(observed, reference) {
+    const expectedStates = { "before-first-trigger": "idle", "conversion-complete": "complete", "after-data-read": "consumed" };
+    for (let index = 0; index < Math.max(adcSoftwareTrigger.observations.length, observed.length); ++index) {
+        const event = adcSoftwareTrigger.observations[index];
+        const actual = observed[index];
+        const expected = reference ? reference[index] : { event, state: expectedStates[event] };
+        if (!event || actual?.event !== event || expected?.event !== event ||
+            (expected.value !== undefined && actual.value !== expected.value) ||
+            (expected.state !== undefined && actual.state !== expected.state) ||
+            (event === "data-read" && !(Number.isInteger(actual.value) && actual.value > 0 && actual.value < 4095))) {
+            return { outcome: "mismatch", difference: { index, expected, actual } };
+        }
+    }
+    return { outcome: "match", observationCount: observed.length };
+}
+
+export async function executeAdcSoftwareTrigger(backend, reference) {
+    const missing = adcSoftwareTrigger.requiredCapabilities.filter(capability => !backend.capabilities.includes(capability));
+    if (missing.length) return { outcome: "unsupported", reason: "Missing ADC capabilities", missing };
+    const observed = await backend.withAdc(adcSoftwareTrigger.initialState, async adc => {
+        const events = [];
+        const status = (event, value) => ({ event, value, state: adc.statusState(value) });
+        for (const event of adcSoftwareTrigger.observations) {
+            switch (event) {
+                case "trigger": await adc.trigger(); events.push({ event }); break;
+            case "conversion-complete": events.push(status(event, await adc.waitForCompletion())); break;
+                case "data-read": events.push({ event, value: await adc.readData() }); break;
+            default: events.push(status(event, await adc.readStatus()));
+            }
+        }
+        return events;
+    });
+    return { ...compareAdcStatus(observed, reference), observed };
+}
+
 export function validateExperiment(experiment) {
     assert.equal(experiment.version, experimentVersion);
     const { operation, args, upload = [], result, setup = 0, stimulus, captureTicks = 0 } = experiment;
