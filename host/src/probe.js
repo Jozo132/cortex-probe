@@ -37,6 +37,7 @@ export class ProbeError extends Error {
 export class CortexProbe extends EventEmitter {
     #lastId = 0;
     #closed = false;
+    #ioCaptureActive = false;
     #decoder = new Decoder();
     /** @type {Map<number, Pending>} */
     #pending = new Map();
@@ -364,6 +365,69 @@ export class CortexProbe extends EventEmitter {
             return Array.from({ length: count }, (_, index) => result.readUInt16LE(index * 2));
         },
         cancel: async () => { await this.request(0x0603); }
+    };
+
+    ioSession = {
+        /** @param {{version: number, hz: number, count: number, signals: {name: string, pin: number}[], trigger?: {signal: string, edge: 'rising'|'falling'}, signal?: AbortSignal}} config */
+        capture: async ({ version, hz, count, signals, trigger, signal, ...unsupported }) => {
+            if (version !== 1 || Object.keys(unsupported).length || !Array.isArray(signals) || !signals.length || signals.length > 16) {
+                throw new RangeError("Invalid passive I/O session configuration");
+            }
+            const pins = new Map();
+            let mask = 0;
+            for (const entry of signals) {
+                if (!entry || typeof entry.name !== "string" || !entry.name.length || pins.has(entry.name) ||
+                    !Number.isInteger(entry.pin) || entry.pin < 0 || entry.pin > 15 || (mask & (1 << entry.pin))) {
+                    throw new RangeError("I/O session signals must have unique names and pins 0–15");
+                }
+                pins.set(entry.name, entry.pin);
+                mask |= 1 << entry.pin;
+            }
+            if (trigger !== undefined && (!trigger || !pins.has(trigger.signal) ||
+                !["rising", "falling"].includes(trigger.edge))) throw new RangeError("Invalid I/O session trigger");
+            const width = [1, 2, 4, 8, 16].find(candidate => mask < 2 ** candidate);
+            if (this.#ioCaptureActive) throw new Error("An I/O capture session is already active");
+            this.#ioCaptureActive = true;
+            let started = false;
+            try {
+                signal?.throwIfAborted();
+                await this.capture.start({ hz, count, mask, width, mode: trigger ? (trigger.edge === "rising" ? 1 : 2) : 0,
+                    pin: trigger ? pins.get(trigger.signal) : 0 });
+                started = true;
+                let status;
+                do {
+                    signal?.throwIfAborted();
+                    status = await this.capture.status();
+                    if (status.state === "running") await new Promise(resolve => setTimeout(resolve, 5));
+                } while (status.state === "running");
+                signal?.throwIfAborted();
+                if (status.state === "overflow" || status.state === "timeout") return { ...status, samples: [], edges: [] };
+                if (status.state !== "done" || status.count !== count || !(status.sampleHz > 0)) {
+                    throw new Error("I/O capture did not return the requested sample window");
+                }
+                const samples = [];
+                for (let offset = 0; offset < count; offset += 128) {
+                    signal?.throwIfAborted();
+                    samples.push(...await this.capture.read(offset, Math.min(128, count - offset)));
+                }
+                const samplePeriodUs = 1e6 / status.sampleHz;
+                const edges = [];
+                for (let index = 1; index < samples.length; ++index) {
+                    const changed = samples[index] ^ samples[index - 1];
+                    if (!changed) continue;
+                    edges.push({ index, timeUs: index * samplePeriodUs, levels: samples[index], changed,
+                        signals: [...pins].filter(([, pin]) => changed & (1 << pin)).map(([name, pin]) =>
+                            ({ name, high: !!(samples[index] & (1 << pin)) })) });
+                }
+                return { ...status, samplePeriodUs, samples, edges };
+            } finally {
+                try {
+                    if (started) await this.capture.cancel();
+                } finally {
+                    this.#ioCaptureActive = false;
+                }
+            }
+        }
     };
 
     captureStream = {

@@ -1,11 +1,35 @@
-# RP2350 archive streaming diagnosis
+# RP2350 digital capture and streaming
+
+## Passive Master I/O sessions
+
+`probe.ioSession.capture({ version: 1, hz, count, signals, trigger, signal })`
+uses the existing bounded PIO/DMA capture command. `signals` is an array of
+unique `{ name, pin }` records for pins 0 through 15. An optional trigger is
+`{ signal: name, edge: "rising" }` or `"falling"`. The optional top-level
+`signal` is an `AbortSignal`. Do not interleave low-level capture commands
+with a session; both use the same firmware capture slot.
+
+The result retains the masked raw `samples` and groups all level changes in
+each sample as one record in `edges`. `timeUs` is relative to the first sample,
+using the effective PIO sample rate, not the requested rate or the host clock.
+`armedUs` identifies the firmware arm time, not the first hardware sample or
+trigger edge. The first sample is a baseline, so no edge is inferred for it.
+Changes within one sample interval cannot be ordered, and pulses shorter than
+an interval may be missed. The interval is the sampling resolution, not a
+measured bound on hardware timing uncertainty.
+
+An `overflow` or `timeout` result has no samples or edges. Version 1 is passive
+only and does not authorize outputs, schedule mixed I/O, or execute feedback.
+The SDK tests exercise a DIR/STEP trace and a GPIO/timer trace using the same
+API; neither is new silicon qualification.
+## Archive streaming diagnosis
 
 The preserved Profile A image `128b8bd9ebc37234b083d41e` reproduces a firmware
 reply-buffer overrun in virtual USB. This is separate from the emulator's DMA
 destination-reporting defect. No physical MCU was flashed or used to establish
 that the same defect caused the original physical lockup.
 
-## First incorrect write
+### First incorrect write
 
 The Master SDK starts passive capture at 10 kHz, width 16, mask 1, then reads
 command `0x0622` through CDC IN endpoint `0x82`. The archived ELF and linker map
@@ -41,7 +65,7 @@ through the same SDK and emulator, including during paced IN and after an 80 ms
 IN stall. It reports one overflow, cancels and restarts at sequence zero, and
 still answers Master INFO. Launch and verify these checks without a board.
 
-## Run The Comparison
+### Run The Comparison
 
 Build WASM (`npm --prefix tools/cortex-emu run build`), the probe native tests,
 and a separate corrected Profile A ELF that includes continuous capture. The

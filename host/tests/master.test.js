@@ -489,6 +489,49 @@ test("capture stream reports empty reads, ordered block identifiers and overruns
     await probe.close();
 });
 
+test("passive I/O sessions preserve raw samples and group edges on the PIO sample clock", async () => {
+    const probe = new CortexProbe({ onData() {}, onDisconnect() {} });
+    const calls = [];
+    let samples = [0, 0x8000, 0x8000, 0x8100, 0x8000];
+    let state = "done";
+    probe.capture = {
+        start: async config => { calls.push(config); },
+        status: async () => ({ state, count: samples.length, sampleHz: 1000000, armedUs: 31n }),
+        read: async (offset, count) => samples.slice(offset, offset + count),
+        cancel: async () => { calls.push("cancel"); }
+    };
+    const stepDir = await probe.ioSession.capture({ version: 1, hz: 1000000, count: 5,
+        signals: [{ name: "dir", pin: 15 }, { name: "step", pin: 8 }] });
+    assert.deepEqual(stepDir.samples, samples);
+    assert.deepEqual(stepDir.edges.map(edge => [edge.timeUs, edge.signals]), [
+        [1, [{ name: "dir", high: true }]], [3, [{ name: "step", high: true }]],
+        [4, [{ name: "step", high: false }]]
+    ]);
+    assert.deepEqual(calls, [{ hz: 1000000, count: 5, mask: 0x8100, width: 16, mode: 0, pin: 0 }, "cancel"]);
+
+    calls.length = 0;
+    samples = [1, 1, 2];
+    const gpioConfig = { version: 1, hz: 1000000, count: 3,
+        signals: [{ name: "gate", pin: 0 }, { name: "timer", pin: 1 }], trigger: { signal: "gate", edge: "rising" } };
+    const gpio = await probe.ioSession.capture(gpioConfig);
+    assert.deepEqual(gpio.edges, [{ index: 2, timeUs: 2, levels: 2, changed: 3,
+        signals: [{ name: "gate", high: false }, { name: "timer", high: true }] }]);
+    assert.deepEqual(calls, [{ hz: 1000000, count: 3, mask: 3, width: 2, mode: 1, pin: 0 }, "cancel"]);
+
+    state = "overflow";
+    const overflow = await probe.ioSession.capture(gpioConfig);
+    assert.equal(overflow.state, "overflow");
+    assert.deepEqual(overflow.samples, []);
+    assert.deepEqual(overflow.edges, []);
+    assert.equal(calls.at(-1), "cancel");
+    await assert.rejects(probe.ioSession.capture({ ...gpioConfig, trigger: { signal: "unknown", edge: "rising" } }), RangeError);
+    await assert.rejects(probe.ioSession.capture({ ...gpioConfig, outputs: [] }), RangeError);
+    const abort = new AbortController();
+    probe.capture.status = async () => { abort.abort(); return { state: "running" }; };
+    await assert.rejects(probe.ioSession.capture({ ...gpioConfig, signal: abort.signal }), { name: "AbortError" });
+    assert.equal(calls.at(-1), "cancel");
+});
+
 test("bounded stimulus uses timed events, job IDs and independent completion notifications", async () => {
     const channel = link();
     const probe = await CortexProbe.connect({ transport: channel.transport });
