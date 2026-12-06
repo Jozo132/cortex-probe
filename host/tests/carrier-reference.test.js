@@ -1,8 +1,26 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { centerSequence } from "../src/center-sequence.js";
 import { carrierCapturePlan, carrierReference, classifyCarrier, encodeCarrier, fixtureCarrier, fixtureFrames,
     stm32DeadTicks, synchronousEdges } from "../tools/carrier-reference.mjs";
+
+test("center sequence merges cross-frame intervals, preserves odd widths, and suppresses short pulses", () => {
+    const leg = [{ high: 0, low: 1 }];
+    assert.deepEqual(centerSequence(leg, 20, [[0], [20], [20], [0]], 3, 1), { mask: 3, events: [
+        { value: 2, dwellTicks: 20 }, { value: 0, dwellTicks: 3 }, { value: 1, dwellTicks: 37 },
+        { value: 0, dwellTicks: 3 }, { value: 2, dwellTicks: 17 }
+    ] });
+    assert.deepEqual(centerSequence(leg, 20, [[5]], 3, 1).events.map(event => event.dwellTicks), [7, 3, 2, 3, 5]);
+    for (const width of [1, 2, 3]) assert.ok(centerSequence(leg, 20, [[width]], 3, 1).events.every(event => !(event.value & 1)));
+    assert.deepEqual(centerSequence(leg, 20, [[1]], 0, 1).events, [
+        { value: 2, dwellTicks: 9 }, { value: 1, dwellTicks: 1 }, { value: 2, dwellTicks: 10 }
+    ]);
+    assert.deepEqual(centerSequence(leg, 20, [[19]], 0, 1).events, [
+        { value: 1, dwellTicks: 19 }, { value: 2, dwellTicks: 1 }
+    ]);
+    assert.throws(() => centerSequence(leg, 20, [[19]], 3, 2), /minimum/);
+});
 
 test("TIM1 fixture encodes the exact timer period and dead time for all requested rates", () => {
     for (const [rate, top] of [[1000, 4000], [5000, 800], [10000, 400], [15000, 267], [20000, 200]]) {

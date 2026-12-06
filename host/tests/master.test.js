@@ -725,6 +725,32 @@ test("passive I/O sessions preserve raw samples and group edges on the PIO sampl
     assert.equal(calls.at(-1), "cancel");
 });
 
+test("tick stimulus reports exact timing and rejects unrepresentable dwells before arming", async () => {
+    const channel = link();
+    const probe = await CortexProbe.connect({ transport: channel.transport });
+    const queried = probe.stimulus.limits();
+    await Promise.resolve();
+    const query = channel.requests[0];
+    assert.equal(query.command, 0x0614);
+    const payload = Buffer.from([128, 209, 240, 8, 10, 0, 7, 0, 254, 0, 64, 31]);
+    channel.send({ ...query, flags: 1, payload });
+    const limits = await queried;
+    assert.deepEqual(limits, { clockHz: 150000000, clockCyclesPerTick: 10, minDwellTicks: 7,
+        maxEvents: 254, maxDurationUs: 8000 });
+    const events = [{ value: 1, dwellTicks: 7 }, { value: 2, dwellTicks: 743 }];
+    await assert.rejects(probe.stimulus.startTicks({ mask: 3, limits, events: [{ value: 1, dwellTicks: 6 }] }), RangeError);
+    await assert.rejects(probe.stimulus.startCenter({ legs: [{ high: 0, low: 1 }], limits, periodTicks: Number.MAX_SAFE_INTEGER,
+        frames: [[0]], deadTicks: 0 }), /duration/);
+    assert.equal(channel.requests.length, 1);
+    const started = probe.stimulus.startTicks({ mask: 3, limits, events });
+    await Promise.resolve();
+    const request = channel.requests[1];
+    assert.equal(request.command, 0x0613);
+    assert.deepEqual(request.payload, Buffer.from([3, 0, ...payload.subarray(0, 4), 1, 0, 7, 0, 2, 0, 231, 2]));
+    channel.send({ ...request, flags: 1, payload: Buffer.from([17, 0, 0, 0]) });
+    assert.equal(await started, 17);
+});
+
 test("bounded stimulus uses timed events, job IDs and independent completion notifications", async () => {
     const channel = link();
     const probe = await CortexProbe.connect({ transport: channel.transport });

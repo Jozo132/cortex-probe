@@ -95,6 +95,7 @@ static bool allowed_during_stimulus(uint16_t command) {
         case CMD_CAPTURE_PACKED_READ: case CMD_CAPTURE_LIMITS: case CMD_CAPTURE_RLE_READ:
         case CMD_STREAM_START: case CMD_STREAM_STATUS: case CMD_STREAM_READ: case CMD_STREAM_CANCEL:
         case CMD_STIMULUS_STATUS: case CMD_STIMULUS_CANCEL:
+        case CMD_STIMULUS_LIMITS:
         case CMD_KEEPALIVE: case CMD_RELEASE: case CMD_STOP:
             return true;
         default: return false;
@@ -244,6 +245,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_STIMULUS_START:
             case CMD_STIMULUS_STATUS:
             case CMD_STIMULUS_CANCEL:
+            case CMD_STIMULUS_TICKS:
+            case CMD_STIMULUS_LIMITS:
                 if (!state->stimulus_command) {
                     status = STATUS_UNSUPPORTED;
                 } else {

@@ -11,6 +11,8 @@
 #include "swd/master.h"
 
 enum { STIMULUS_OWNER = 6, MAX_PATTERNS = 64, MAX_DRIVE_US = 8000 };
+enum { TICK_HEADER = 6, MAX_TICK_PATTERNS = (PROBE_MAX_PAYLOAD - TICK_HEADER) / 4,
+       TICK_CLOCK_CYCLES = 10, MIN_DWELL_TICKS = 7 };
 
 enum { PATTERN_PULL = 4, PATTERN_WAIT = 7, PROGRAM_HALT = 12 };
 static uint16_t code[PROGRAM_HALT + 1];
@@ -18,7 +20,7 @@ static const pio_program_t program = {.instructions = code, .length = sizeof cod
 static struct {
     probe_pio_dma engine;
     probe_resources *resources;
-    uint32_t patterns[MAX_PATTERNS];
+    uint32_t patterns[MAX_TICK_PATTERNS];
     uint32_t mask, tx_stall;
     uint64_t deadline;
     uint16_t result;
@@ -61,7 +63,8 @@ bool probe_stimulus_take_completion(uint32_t *id, uint16_t *result) {
     return true;
 }
 
-static uint16_t start(probe_gpio_lease *lease, uint32_t mask, uint32_t count, uint32_t duration, bool report) {
+static uint16_t start(probe_gpio_lease *lease, uint32_t mask, uint32_t count, uint32_t duration, bool report,
+                      uint32_t divisor) {
     const uint16_t instructions[] = {
         pio_encode_pull(false, true), pio_encode_mov(pio_y, pio_osr),
         pio_encode_pull(false, true), pio_encode_out(pio_pindirs, 16),
@@ -76,7 +79,6 @@ static uint16_t start(probe_gpio_lease *lease, uint32_t mask, uint32_t count, ui
     if (!probe_pio_dma_claim(job.resources, &job.engine, STIMULUS_OWNER, &program, 1, 1, NULL, 0)) return STATUS_CONFLICT;
     PIO pio = job.engine.pio;
     uint sm = job.engine.sms[0], channel = job.engine.channels[0];
-    uint32_t divisor = (uint32_t)(((uint64_t)clock_get_hz(clk_sys) * 256u + 500000u) / 1000000u);
     pio_sm_config config = pio_get_default_sm_config();
     sm_config_set_out_pins(&config, 0, 16);
     sm_config_set_out_shift(&config, true, false, 32);
@@ -137,18 +139,51 @@ static uint16_t submit(probe_gpio_lease *lease, const probe_packet *request, boo
         job.patterns[index] = value | ((dwell - overhead) << 16);
     }
     if (duration > MAX_DRIVE_US) return STATUS_INVALID;
-    return start(lease, mask, count, duration, asynchronous);
+    uint32_t divisor = (uint32_t)(((uint64_t)clock_get_hz(clk_sys) * 256u + 500000u) / 1000000u);
+    return start(lease, mask, count, duration, asynchronous, divisor);
+}
+
+static uint16_t submit_ticks(probe_gpio_lease *lease, const probe_packet *request) {
+    if (probe_stimulus_active() || job.completion) return STATUS_CONFLICT;
+    if (request->size < TICK_HEADER + 4u || (request->size - TICK_HEADER) % 4u) return STATUS_INVALID;
+    uint32_t count = (request->size - TICK_HEADER) / 4u;
+    uint32_t mask = probe_get16(request->payload), clock = clock_get_hz(clk_sys);
+    if (!clock || probe_get32(request->payload + 2) != clock || count > MAX_TICK_PATTERNS ||
+        !mask || (mask & ~lease->mask)) return STATUS_INVALID;
+    uint32_t ticks = 0;
+    for (uint32_t index = 0; index < count; ++index) {
+        const uint8_t *event = request->payload + TICK_HEADER + 4u * index;
+        uint32_t value = probe_get16(event), dwell = probe_get16(event + 2);
+        if ((value & ~mask) || dwell < MIN_DWELL_TICKS) return STATUS_INVALID;
+        ticks += dwell;
+        uint32_t overhead = index == 0 ? 7u : 5u;
+        job.patterns[index] = value | ((dwell - overhead) << 16);
+    }
+    uint64_t duration = ((uint64_t)ticks * TICK_CLOCK_CYCLES * 1000000u + clock - 1u) / clock;
+    if (duration > MAX_DRIVE_US) return STATUS_INVALID;
+    return start(lease, mask, count, (uint32_t)duration, true, TICK_CLOCK_CYCLES * 256u);
 }
 
 uint16_t probe_stimulus_command(probe_gpio_lease *lease, const probe_packet *request, uint8_t *data, uint32_t *size) {
     switch (request->command) {
-        case CMD_STIMULUS_START: {
-            uint16_t status = submit(lease, request, true);
+        case CMD_STIMULUS_START:
+        case CMD_STIMULUS_TICKS: {
+            uint16_t status = request->command == CMD_STIMULUS_TICKS ? submit_ticks(lease, request) :
+                submit(lease, request, true);
             if (status) return status;
             probe_put32(data, job.id);
             *size = 4;
             return 0;
         }
+        case CMD_STIMULUS_LIMITS:
+            if (request->size) return STATUS_INVALID;
+            probe_put32(data, clock_get_hz(clk_sys));
+            probe_put16(data + 4, TICK_CLOCK_CYCLES);
+            probe_put16(data + 6, MIN_DWELL_TICKS);
+            probe_put16(data + 8, MAX_TICK_PATTERNS);
+            probe_put16(data + 10, MAX_DRIVE_US);
+            *size = 12;
+            return 0;
         case CMD_STIMULUS_STATUS:
         case CMD_STIMULUS_CANCEL:
             if (request->size != 4 || !probe_get32(request->payload)) return STATUS_INVALID;

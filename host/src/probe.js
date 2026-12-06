@@ -3,7 +3,8 @@
 
 import { EventEmitter } from "events";
 import { Buffer } from "buffer";
-import { Decoder, encode } from "./wire.js";
+import { Decoder, encode, MAX_PAYLOAD } from "./wire.js";
+import { centerSequence } from "./center-sequence.js";
 
 /** @typedef {{write(data: Uint8Array): Promise<void>, onData(fn: (data: Uint8Array) => void): void,
  * onDisconnect(fn: (error?: Error) => void): void, close(): Promise<void>}} Transport */
@@ -263,6 +264,45 @@ export class CortexProbe extends EventEmitter {
     };
 
     stimulus = {
+        /** @param {{legs: {high: number, low: number}[], periodTicks: number, frames: number[][], deadTicks: number,
+         * limits: Awaited<ReturnType<CortexProbe["stimulus"]["limits"]>>}} config */
+        startCenter: async ({ legs, periodTicks, frames, deadTicks, limits }) => {
+            const totalTicks = periodTicks * frames.length;
+            if (!Number.isSafeInteger(totalTicks) || totalTicks <= 0 ||
+                BigInt(totalTicks) * BigInt(limits.clockCyclesPerTick) * 1000000n >
+                BigInt(limits.clockHz) * BigInt(limits.maxDurationUs)) throw new RangeError("Invalid bounded center sequence duration");
+            const sequence = centerSequence(legs, periodTicks, frames, deadTicks, limits.minDwellTicks);
+            return this.stimulus.startTicks({ ...sequence, limits });
+        },
+        limits: async () => {
+            const data = await this.request(0x0614);
+            if (data.length !== 12) throw new Error("Invalid stimulus limits reply");
+            const clockHz = data.readUInt32LE(), clockCyclesPerTick = data.readUInt16LE(4);
+            const minDwellTicks = data.readUInt16LE(6), maxEvents = data.readUInt16LE(8), maxDurationUs = data.readUInt16LE(10);
+            if (!clockHz || !clockCyclesPerTick || !minDwellTicks || !maxEvents || maxEvents > (MAX_PAYLOAD - 6) / 4 ||
+                !maxDurationUs) throw new Error("Invalid stimulus limits");
+            return { clockHz, clockCyclesPerTick, minDwellTicks, maxEvents, maxDurationUs };
+        },
+        /** @param {{mask: number, limits: Awaited<ReturnType<CortexProbe["stimulus"]["limits"]>>, events: {value: number, dwellTicks: number}[]}} config */
+        startTicks: async ({ mask, limits, events }) => {
+            const { clockHz, clockCyclesPerTick, minDwellTicks, maxEvents, maxDurationUs } = limits;
+            if (!Number.isInteger(mask) || mask < 1 || mask > 0xffff || !Array.isArray(events) ||
+                !events.length || events.length > maxEvents || 6 + 4 * events.length > MAX_PAYLOAD || events.some(event =>
+                    !event || !Number.isInteger(event.value) || event.value < 0 || event.value > 0xffff || (event.value & ~mask) ||
+                    !Number.isInteger(event.dwellTicks) || event.dwellTicks < minDwellTicks || event.dwellTicks > 0xffff) ||
+                BigInt(events.reduce((ticks, event) => ticks + event.dwellTicks, 0)) * BigInt(clockCyclesPerTick) * 1000000n >
+                    BigInt(clockHz) * BigInt(maxDurationUs)) throw new RangeError("Invalid bounded tick sequence");
+            const data = Buffer.alloc(6 + 4 * events.length);
+            data.writeUInt16LE(mask);
+            data.writeUInt32LE(clockHz, 2);
+            for (const [index, event] of events.entries()) {
+                data.writeUInt16LE(event.value, 6 + 4 * index);
+                data.writeUInt16LE(event.dwellTicks, 8 + 4 * index);
+            }
+            const reply = await this.request(0x0613, data);
+            if (reply.length !== 4 || !reply.readUInt32LE()) throw new Error("Invalid stimulus start reply");
+            return reply.readUInt32LE();
+        },
         /** @param {{mask: number, repeat?: number, events: {value: number, dwellUs: number}[]}} config */
         start: async ({ mask, repeat = 1, events }) => {
             if (!Number.isInteger(mask) || mask < 1 || mask > 0xffff || !Number.isInteger(repeat) || repeat < 1 ||
