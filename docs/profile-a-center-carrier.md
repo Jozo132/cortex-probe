@@ -11,7 +11,22 @@ This is a fixture and reference milestone, not a silicon qualification. The chec
 | W_H | CH3 | PA10, pin 31 | D10 / GP10 |
 | W_L | CH3N | PB1, pin 19 | Not wired |
 
-For a future sixth physical capture line, disconnect D11/GP11 from PB6, then connect D11/GP11 to PB1 (package pin 19), retaining the common ground. Do not tee PB1 into the existing PB6 connection. Verify continuity and isolation before enabling TIM1 CH3N. The five-line `carrier` agent does not enable PB1; `carrier-virtual` is for simulation only. Before using D11 as an RP2350 output on the altered harness, the Profile A receiver admission must also be changed to check PB1 rather than PB6; do not drive it with the current policy.
+**Profile A2** is the reported wiring variant that moves D11/GP11 from PB6 to PB1 (package pin 19) for W_L/CH3N. It has its own [wiring policy](../host/targets/blue-pill-rp2350a-a2.json) and [carrier fixture](../targets/stm32f103c8/sram-agent/carrier-fixture-a2.json). The table, default runner modes, and recorded HIL results still refer to Profile A. Do not run the Profile A physical tests on the swapped harness.
+
+For A2 forward capture, use the generic probe build (`PROBE_PROFILE=blackpill-connected`, `PROBE_BUILD_ID=carrier-runtime-pinout`) and build the STM32 SRAM agent with the `carrier-a2` Make target. Generate a six-channel baseline with `--profile-a2-forward` in the replay script. The runner's `--validate-a2` mode checks the mapping, exact agent and observer hashes, and six-channel mask without touching hardware. Live mode (`--authorized-bench-a2`) uploads the map and verifies readback before arming. Start with `--smoke` only after verifying continuity to PB1, isolation from PB6, common ground, and a disconnected power stage. Do not use the legacy reverse runner with this harness: its receiver admission checks PB6, not PB1. Runtime routed stimulus is tested in emulation only and still needs an A2 receiver fixture that locks the intended data pins as inputs.
+
+The 2026-12-06 physical A2 forward campaign observed all six TIM1 lines, including GP11/PB1, across 13 vectors (24 acquisitions, excluding the separate smoke test). No acquisition overflowed; SRAM and the pinned observer were restored and all 16 probe data pins ended passive. None of the ten long center-aligned vectors at 1, 5, 10, 15, and 20 kHz or the 20 kHz edge-aligned control met frozen timing. Long captures showed about 0.33% to 0.38% relative timebase difference, not an independent clock calibration. The second 20 kHz vector stopped the main run because a GP8 rise landed at or just beyond the comparison cutoff in both raw captures; the three controls were run separately. Two short 20 kHz center-aligned controls passed edge comparison, but their nominal 125 ns and 250 ns dead times remain unqualified at 4 MS/s (250 ns spacing). Reverse operation was not exercised.
+
+The follow-up A2 forward qualification uses 15 vectors generated and checked in Cortex-emu with the same probe and SRAM fixture images. For long captures and short 1 kHz windows, the comparison estimates one relative clock scale from the first and last GP10 rising edges, keeps GP8 trigger time zero, and compares all six lines in the scaled window. It allows up to 1% relative scale deviation and retains the original edge budget. Sampling and endpoint scale uncertainty that straddle that budget yield an inconclusive verdict. The original nominal-clock verdict remains in the report.
+
+| Physical A2 case | Relative edge timing |
+| --- | --- |
+| 1 kHz center, both seeds | Pass in two-period windows at 4.024 MS/s; full modulation sweep inconclusive. |
+| 5, 10, 15, 20 kHz center, both seeds | Pass in full modulation sweeps. |
+| 20 kHz short center, DTG 1 and 2 | Pass at 20 MS/s. Sample-bounded gaps across all three legs and both directions: 50-200 ns for nominal 125 ns, 150-300 ns for nominal 250 ns. |
+| 20 kHz edge-aligned control | Fail in both attempts; first GP8 fall about 2.4 us late. |
+
+Use `--short` for the four short center-aligned cases independently of the edge-aligned control. The latest short run had no overrun, verified observer restoration, and left all 16 probe data pins passive. These results establish relative edge timing for the tested center-aligned cases and positive gaps for the short 20 kHz controls, not calibrated absolute frequency, pad skew, or dead-time tolerance beyond the stated sample bounds. Physical reverse operation remains untested.
 
 ## Offline fixture and reference
 

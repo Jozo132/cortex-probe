@@ -35,6 +35,8 @@ The optional Node export `cortex-probe/pinout` provides `resolveTargetPinout(tar
 
 The six pads above share `AFIO.MAPR.TIM1_REMAP = 1` (partial remap). The catalogue describes package capability; the fixture supplies the physical connections. Profile A GP11 connects to PB6, not PB1. The virtual forward harness substitutes GP11 to PB1; that does not imply a physical connection or silicon timing qualification. For measured coverage and limits, see [the Profile A carrier notes](profile-a-center-carrier.md).
 
+`node --test host/tools/pinout-catalogue.check.mjs` cross-checks the catalogue and fixture against the independent [Profile A GPIO/AF matrix](../host/targets/profile-a-gpio-af-matrix.json). The [GPIO/AF campaign](profile-a-gpio-af-20261205.md) corroborates default-remap CH1/CH2/CH3 on PA8/PA9/PA10 and partial-remap CH1N/CH2N on PA7/PB0. The [forward carrier campaign](profile-a-carrier-bench-20261206.md) observed those five pads together with partial remap. PB1 was not observed; the default-remap complementary pads PB13/PB14/PB15 also have no coverage on this harness. No reverse silicon carrier run was performed. At 20 kHz, two short center-aligned trials passed the edge comparison, but long-vector timing disagreed and 125 ns and 250 ns dead time remained inconclusive. A mapping match does not change those timing verdicts.
+
 ## Browser editor and CI
 
 The unmodified upstream editor keeps its normal Vite and Data Manager workflow. Its browser solver does not enforce shared register requirements and does not offer nonzero-remap routes. Use the headless resolver for those lookups.

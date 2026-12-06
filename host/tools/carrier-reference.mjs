@@ -139,6 +139,69 @@ export function carrierClockDiagnostic(lines, sampleHz, uncertainty, referencePi
         firstResidual: firstResidual ?? null, unpairedPins };
 }
 
+export function compareCarrierTiming(vector, runs, count, sampleHz) {
+    const { capture, expectedLines, uncertainty, frames } = vector;
+    const ticksPerSample = 8000000 / sampleHz;
+    const end = capture.count * ticksPerSample;
+    const edges = synchronousEdges(runs, count, capture.mask);
+    const visible = tick => tick > uncertainty && tick < end - uncertainty;
+    const lines = expectedLines.map(({ pin, edges: expected }) => ({ pin,
+        expected: expected.map(([tick, level], index) => [tick, level, Math.floor(index / 2)]).filter(([tick]) => visible(tick)),
+        observed: edges.filter(edge => edge.changed & (1 << pin))
+            .map(edge => [edge.index * ticksPerSample, Boolean(edge.levels & (1 << pin))]) }));
+    const estimateClock = frames.length > 5 || vector.rate === 1000;
+    const clock = estimateClock ? carrierClockDiagnostic(lines.map(line => ({ ...line,
+        observed: line.observed.filter(([tick]) => visible(tick)) })), sampleHz, uncertainty) : null;
+    if (estimateClock && (!clock || Math.abs(clock.scale - 1) + clock.scaleSampleBound > 0.01)) {
+        return { verdict: 'inconclusive', reason: 'relative clock reference unavailable or outside 1%', clock };
+    }
+    const scale = clock?.scale ?? 1;
+    const scaleBound = clock?.scaleSampleBound ?? 0;
+    if ((count - 1) * ticksPerSample < (end - uncertainty) * (scale + scaleBound)) {
+        return { verdict: 'inconclusive', reason: 'capture does not cover scaled comparison window', clock };
+    }
+    let topology, failure, borderline, maxResidualTicks = 0, checkedEdges = 0;
+    const paired = new Map();
+    for (const { pin, expected, observed } of lines) {
+        const measured = observed.filter(([tick]) => visible(tick / scale));
+        const matches = new Map();
+        paired.set(pin, matches);
+        for (let index = 0; index < Math.max(expected.length, measured.length); ++index) {
+            const want = expected[index], got = measured[index];
+            if (!want || !got || want[1] !== got[1]) {
+                topology ??= { pin, expected: want, observed: got, reason: 'edge topology' };
+                break;
+            }
+            matches.set(want[0], got);
+            const residual = Math.abs(got[0] - want[0] * scale);
+            const bound = ticksPerSample + Math.abs(want[0]) * scaleBound;
+            maxResidualTicks = Math.max(maxResidualTicks, residual);
+            ++checkedEdges;
+            const detail = { pin, expected: want, observed: got, residual, bound };
+            if (residual - bound > uncertainty) failure ??= detail;
+            else if (residual + bound > uncertainty) borderline ??= detail;
+        }
+    }
+    const deadTicks = vector.carrier?.deadTicks;
+    const deadTime = [];
+    if (!topology && deadTicks && lines.length === 6) {
+        for (let leg = 0; leg < 3; ++leg) {
+            const high = paired.get(lines[2 * leg].pin), low = paired.get(lines[2 * leg + 1].pin);
+            for (const [from, to] of [[high, low], [low, high]]) {
+                const intervals = [...from].flatMap(([tick, [observed, rising]]) => {
+                    const next = to.get(tick + deadTicks);
+                    return !rising && next?.[1] ? [Math.round((next[0] - observed) / ticksPerSample)] : [];
+                });
+                if (intervals.length) deadTime.push({ leg, from: from === high ? 'high' : 'low',
+                    intervals: intervals.length, lowerNs: (Math.min(...intervals) - 1) * 1e9 / sampleHz,
+                    upperNs: (Math.max(...intervals) + 1) * 1e9 / sampleHz });
+            }
+        }
+    }
+    return { verdict: topology || failure ? 'fail' : borderline || !checkedEdges ? 'inconclusive' : 'pass',
+        clock, checkedEdges, maxResidualTicks, firstIssue: topology ?? failure ?? borderline ?? null, deadTime };
+}
+
 export function classifyOverlap(runs, pairMask, sampleNs, uncertaintyNs) {
     assert.ok(Number.isFinite(sampleNs) && sampleNs > 0 && Number.isFinite(uncertaintyNs) && uncertaintyNs >= 0);
     let current = 0, longest = 0;

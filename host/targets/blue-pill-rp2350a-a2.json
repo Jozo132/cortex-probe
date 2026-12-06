@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "blackpill-bluepill-profile-a2",
+  "targetId": "st.stm32f103c8t6",
+  "jtag": {
+    "package": "LQFP48",
+    "reference": "ST RM0008 Rev 21 (February 2021), sections 31.5-31.7 and Figure 363: https://www.st.com/resource/en/reference_manual/cd00171190.pdf",
+    "tdoFirst": [
+      { "name": "cortex-m3", "irBits": 4, "idCode": "0x3BA00477", "idMask": "0xFFFFFFFF", "bypass": 15 },
+      { "name": "boundary", "irBits": 5, "idCode": "0x06410041", "idMask": "0x0FFFFFFF" }
+    ]
+  },
+  "electrical": {
+    "logicVolts": 3.3,
+    "targetSupply": "probe-3v3",
+    "sharedPowerSupply": true,
+    "targetPoweredWhileProbeUsbPowered": true,
+    "voltageSenseAvailable": false,
+    "isolationAvailable": false,
+    "signalSeriesResistanceOhms": 470,
+    "seriesResistorSignalCount": 21,
+    "powerAndGroundDirect": true,
+    "controlledPowerAvailable": false,
+    "independentPowerCycleAvailable": false,
+    "targetResetWired": true,
+    "targetResetControlImplemented": false
+  },
+  "pins": {
+    "D0": { "probe": 0, "target": "PA0" }, "D1": { "probe": 1, "target": "PA1" },
+    "D2": { "probe": 2, "target": "PA2" }, "D3": { "probe": 3, "target": "PA3" },
+    "D4": { "probe": 4, "target": "PA4" }, "D5": { "probe": 5, "target": "PA5" },
+    "D6": { "probe": 6, "target": "PA6" }, "D7": { "probe": 7, "target": "PA7" },
+    "D8": { "probe": 8, "target": "PA8" }, "D9": { "probe": 9, "target": "PA9" },
+    "D10": { "probe": 10, "target": "PA10" }, "D11": { "probe": 11, "target": "PB1" },
+    "D12": { "probe": 12, "target": "PB7" }, "D13": { "probe": 13, "target": "PB8" },
+    "D14": { "probe": 14, "target": "PB9" }, "D15": { "probe": 15, "target": "PB0" },
+    "swdio": { "probe": 16, "target": "PA13" }, "swclk": { "probe": 17, "target": "PA14" },
+    "tdi": { "probe": 18, "target": "PA15" }, "tdo": { "probe": 19, "target": "PB3" },
+    "reset": { "probe": 22, "target": "NRST", "electricalMode": "open-drain-only" }
+  },
+  "ground": { "probe": "GND", "target": "GND" },
+  "protectedResources": ["probe.GP20", "probe.GP21", "probe.GP23", "probe.GP24", "probe.GP25", "probe.GP26", "probe.GP27", "probe.GP28", "probe.GP29"],
+  "allowedOperations": [],
+  "notes": ["Operator reports moving D11/GP11 from PB6 to PB1. Profile A2 continuity and electrical behavior have not been independently measured.", "Wiring descriptor only; existing Profile A firmware and HIL evidence do not apply to this variant."]
+}

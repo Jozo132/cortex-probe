@@ -9,10 +9,11 @@ const usb = require('../tools/cortex-emu/scripts/rp2350-usb-host.js');
 const runUsbHost = usb.runUsbHost;
 
 const [elf, rom, symbols, agentDir, mode, ...extra] = process.argv.slice(2);
-assert.ok(elf && rom && symbols && agentDir && (!mode || ['--sweep', '--profile-a-forward', '--profile-a-receiver'].includes(mode)) && !extra.length,
-    'Usage: node tests/replay_rp2350_pad_timing.cjs ELF ROM ROM_ELF AGENT_DIR [--sweep|--profile-a-forward|--profile-a-receiver]');
+assert.ok(elf && rom && symbols && agentDir && (!mode || ['--sweep', '--profile-a-forward', '--profile-a2-forward', '--profile-a-receiver'].includes(mode)) && !extra.length,
+    'Usage: node tests/replay_rp2350_pad_timing.cjs ELF ROM ROM_ELF AGENT_DIR [--sweep|--profile-a-forward|--profile-a2-forward|--profile-a-receiver]');
 const rates = mode ? [1000, 5000, 10000, 15000, 20000] : [20000];
 const physicalForward = mode === '--profile-a-forward';
+const a2Forward = mode === '--profile-a2-forward';
 const pins = physicalForward ? [8, 7, 9, 15, 10] : [8, 7, 9, 15, 10, 11];
 const mask = pins.reduce((value, pin) => value | (1 << pin), 0);
 
@@ -21,7 +22,7 @@ usb.runUsbHost = options => {
     const read = address => emu.cortex_emu_read32(handle, address) >>> 0;
     const gpio = pin => read(0x40028000 + 8 * pin);
     const time = () => emu.cortex_emu_get_rp2350_time(handle);
-    const swdio = fixture.pins.swdio.probe, swclk = fixture.pins.swclk.probe;
+    let swdio = fixture.pins.swdio.probe, swclk = fixture.pins.swclk.probe;
     const registers = new Map([[0xe0042000, 0x20036410], [0x40010818, 0x107ff], [0x40010c18, 0x103c1],
         [0x40010800, 0x44444444], [0x40010804, 0x44444444], [0x40010c00, 0x44444444],
         [0x40010c04, 0x44444444], [0x40022010, 0x80]]);
@@ -123,7 +124,88 @@ usb.runUsbHost = options => {
                 emu.cortex_emu_destroy(receiver);
             }
         }
-        const limits = await probe.stimulus.limits();
+        if (a2Forward) {
+            assert.equal((await probe.system.info()).profile, 'blackpill-connected');
+            const capabilities = await probe.system.capabilities();
+            for (const name of ['externalDrive', 'gpioDriveBatch', 'asyncStimulus', 'stepDirQuadrature', 'dirPwm', 'halfBridge']) {
+                assert.equal(capabilities[name], false, name);
+            }
+            assert.equal(capabilities.gpioReceiveLease, true);
+            assert.equal(capabilities.runtimePinout, true);
+            assert.equal(await probe.system.getPinout(), null);
+            const { hilLines } = require('../host/targets/profile-a-gpio-af-matrix.json');
+            const pads = hilLines.map(line => line.packagePin);
+            const original = { name: 'blackpill-bluepill-profile-a', pads };
+            await probe.system.setPinout(original);
+            assert.deepEqual(await probe.system.getPinout(), original);
+            const duplicate = [...pads];
+            duplicate[11] = duplicate[10];
+            await assert.rejects(probe.system.setPinout({ ...original, pads: duplicate }));
+            assert.deepEqual(await probe.system.getPinout(), original);
+            const sparse = { name: 'sparse', pads: pads.map((pad, index) => index === 8 ? pad : 0) };
+            await probe.system.setPinout(sparse);
+            await probe.safety.observe(30000);
+            try {
+                await assert.rejects(probe.system.setPinout(original));
+                assert.deepEqual(await probe.system.getPinout(), sparse);
+                await assert.rejects(probe.capture.start({ hz: 100000, count: 32, width: 16, mask: 1, mode: 0 }));
+                await assert.rejects(probe.capture.start({ hz: 100000, count: 32, width: 16, mask: 256, mode: 1, pin: 0 }));
+            } finally { await probe.safety.release(); }
+            assert.equal(capabilities.routedStimulus, true);
+            assert.deepEqual(await probe.system.getPinoutRoutes(), { swdio: 16, swclk: 17, outputs: 0 });
+            await assert.rejects(probe.system.setPinoutRoutes({ swdio: 8, swclk: 1 }));
+            await assert.rejects(probe.system.setPinoutRoutes({ swdio: 0, swclk: 1, outputs: 1 }));
+            const routed = { name: 'routed-test', pads: sparse.pads.map((pad, index) => index === 8 ? 19 : pad) };
+            await probe.system.setPinout(routed);
+            await probe.system.setPinoutRoutes({ swdio: 0, swclk: 1, outputs: 256 });
+            assert.deepEqual(await probe.system.getPinoutRoutes(), { swdio: 0, swclk: 1, outputs: 256 });
+            await assert.rejects(probe.system.setPinout(original));
+            swdio = 0;
+            swclk = 1;
+            swd = true;
+            const memory = new SwdMemory(probe);
+            await memory.open({ halfPeriodUs: 1 });
+            try {
+                assert.equal(await memory.read32(0xe0042000), 0x20036410);
+                await probe.gpio.receive(256);
+                const limits = await probe.stimulus.limits();
+                const sequence = { mask: 256, limits, events: [{ value: 256, dwellTicks: 100 }, { value: 0, dwellTicks: 100 }] };
+                trace = [];
+                previous = null;
+                await assert.rejects(probe.stimulus.startTicks(sequence));
+                assert.ok(trace.every(edge => !edge.enabled));
+                registers.set(0x40010c18, registers.get(0x40010c18) | 2);
+                registers.set(0x40010c00, 0x44444414);
+                await assert.rejects(probe.stimulus.startTicks(sequence));
+                assert.ok(trace.every(edge => !edge.enabled));
+                registers.set(0x40010c00, 0x44444444);
+                const id = await probe.stimulus.startTicks(sequence);
+                advance(4000, 'finish routed stimulus');
+                assert.deepEqual(await probe.stimulus.status(id), { running: false, result: 0 });
+                assert.ok(trace.some(edge => edge.enabled === 256 && (edge.levels & 256)));
+                assert.equal(trace.at(-1).enabled, 0);
+            } finally {
+                trace = null;
+                await memory.close();
+                swd = false;
+                peer = null;
+                drive();
+            }
+            for (const pin of [0, 1]) assert.equal((await probe.gpio.status(pin)).outputEnabled, false);
+            await probe.system.setPinout(routed);
+            assert.deepEqual(await probe.system.getPinoutRoutes(), { swdio: 0, swclk: 1, outputs: 0 });
+            await probe.system.setPinoutRoutes({ swdio: 16, swclk: 17 });
+            swdio = 16;
+            swclk = 17;
+            console.log('Runtime routes: remapped SWD and locked PB1 stimulus passed');
+            const fixtureA2 = require('../targets/stm32f103c8/sram-agent/carrier-fixture-a2.json');
+            const updated = { name: fixtureA2.profile, pads: [...pads] };
+            for (const line of fixtureA2.lines) updated.pads[line.probe] = line.packagePin;
+            await probe.system.setPinout(updated);
+            assert.deepEqual(await probe.system.getPinout(), updated);
+            console.log(`Runtime pinout: ${JSON.stringify(updated)}`);
+        }
+        const limits = a2Forward ? { clockHz: 150000000, clockCyclesPerTick: null } : await probe.stimulus.limits();
         const { clockHz, clockCyclesPerTick } = limits;
         const captureHz = 4000000;
         console.log(`Master pad timing: clk_sys=${clockHz} Hz, PIO tick=${clockCyclesPerTick} cycles, capture request=${captureHz} Hz`);
@@ -201,6 +283,11 @@ usb.runUsbHost = options => {
                 await checkCapture(source, addresses, image, capacity.capacityWords, 20000, 42, 'center', 1, true);
                 await checkCapture(source, addresses, image, capacity.capacityWords, 20000, 42, 'center', 2, true);
             }
+            if (a2Forward) {
+                for (const seed of [42, 2917185653]) {
+                    await checkCapture(source, addresses, image, capacity.capacityWords, 1000, seed, 'center', 8, true);
+                }
+            }
             emu.cortex_emu_destroy(source);
         } finally {
             await probe.capture.cancel();
@@ -214,9 +301,12 @@ usb.runUsbHost = options => {
             const { clockHz: stmClockHz } = stm32f103c8.memory;
             const carrier = fixtureCarrier(stmClockHz, rate, alignment, dtg);
             const vectors = fixtureFrames(carrier, seed);
-            const frames = mode && !short ? vectors : vectors.slice(0, 5);
+            const shortSlow = a2Forward && short && rate === 1000;
+            const frames = mode && !short ? vectors : vectors.slice(0, shortSlow ? 3 : 5);
             const sampledFrames = frames.length - 1;
-            const hz = Math.min(4000000, Math.floor((capacityWords * 2 - 64) * carrier.actualHz / frames.length));
+            const hz = Math.min(a2Forward && short ? 20000000 : 4000000, shortSlow ?
+                Math.floor((capacityWords * 2 - 144) * carrier.actualHz / sampledFrames) :
+                Math.floor((capacityWords * 2 - 64) * carrier.actualHz / frames.length));
             const count = Math.ceil(sampledFrames * hz / carrier.actualHz);
             const readStm = address => emu.cortex_emu_read32(source, address) >>> 0;
             const writeStm = (address, value) => emu.cortex_emu_write32(source, address, value);
@@ -336,7 +426,7 @@ usb.runUsbHost = options => {
                 console.log(`Emulator ${rate} Hz seed ${seed} ${alignment}: TIM1 ${carrier.period} ticks; ${pins.length}-pad capture ` +
                     `${status.sampleHz} samples/s, ${edges.length} bundled transitions; ${carrier.deadTicks} timer ticks of dead time`);
                 console.log(`Capture metrics (8 MHz ticks except duty): ${JSON.stringify(metrics)}`);
-                if (physicalForward) console.log(`Frozen forward: ${JSON.stringify({ rate, seed, alignment, carrier, frames,
+                if (physicalForward || a2Forward) console.log(`Frozen forward: ${JSON.stringify({ rate, seed, alignment, carrier, frames,
                     capture: { hz, count, mask, width: 16, mode: 1, pin: pins[0] }, sampleHz: status.sampleHz,
                     uncertainty, expectedLines })}`);
             } finally {
@@ -345,7 +435,7 @@ usb.runUsbHost = options => {
             }
         }
 
-        if (physicalForward) return;
+        if (physicalForward || a2Forward) return;
         const memory = new SwdMemory(probe);
         swd = true;
         await memory.open({ halfPeriodUs: 1 });

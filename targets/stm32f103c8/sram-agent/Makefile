@@ -9,7 +9,7 @@ AGENT_OBJECTS ?= $(OUT_DIR)/main.o $(OUT_DIR)/resident-chain.o
 AGENT_CFLAGS := -std=c11 -mcpu=cortex-m3 -mthumb -Os -ffreestanding -fno-builtin \
 	-fno-unwind-tables -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -pedantic
 
-.PHONY: all motion logic carrier carrier-virtual clean
+.PHONY: all motion logic carrier carrier-a2 carrier-virtual clean
 
 all: $(OUT_DIR)/agent.bin
 
@@ -21,6 +21,9 @@ logic:
 
 carrier:
 	$(MAKE) -f "$(AGENT_DIR)Makefile" OUT_DIR="$(OUT_DIR)/carrier" AGENT_OBJECTS="$(OUT_DIR)/carrier/carrier.o" all
+
+carrier-a2:
+	$(MAKE) -f "$(AGENT_DIR)Makefile" OUT_DIR="$(OUT_DIR)/carrier-a2" AGENT_OBJECTS="$(OUT_DIR)/carrier-a2/carrier.o" CARRIER_FLAGS=-DCARRIER_PROFILE_A2_PB1 all
 
 carrier-virtual:
 	$(MAKE) -f "$(AGENT_DIR)Makefile" OUT_DIR="$(OUT_DIR)/carrier-virtual" AGENT_OBJECTS="$(OUT_DIR)/carrier-virtual/carrier.o" CARRIER_FLAGS=-DCARRIER_VIRTUAL_PB1 all
