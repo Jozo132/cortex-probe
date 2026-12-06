@@ -9,8 +9,8 @@ const usb = require('../tools/cortex-emu/scripts/rp2350-usb-host.js');
 const runUsbHost = usb.runUsbHost;
 
 const [elf, rom, symbols, agentDir, mode, ...extra] = process.argv.slice(2);
-assert.ok(elf && rom && symbols && agentDir && (!mode || mode === '--sweep' || mode === '--profile-a-forward') && !extra.length,
-    'Usage: node tests/replay_rp2350_pad_timing.cjs ELF ROM ROM_ELF CARRIER_AGENT_DIR [--sweep|--profile-a-forward]');
+assert.ok(elf && rom && symbols && agentDir && (!mode || ['--sweep', '--profile-a-forward', '--profile-a-receiver'].includes(mode)) && !extra.length,
+    'Usage: node tests/replay_rp2350_pad_timing.cjs ELF ROM ROM_ELF AGENT_DIR [--sweep|--profile-a-forward|--profile-a-receiver]');
 const rates = mode ? [1000, 5000, 10000, 15000, 20000] : [20000];
 const physicalForward = mode === '--profile-a-forward';
 const pins = physicalForward ? [8, 7, 9, 15, 10] : [8, 7, 9, 15, 10, 11];
@@ -68,6 +68,61 @@ usb.runUsbHost = options => {
         const { agentAddresses } = await import('../host/tools/motion-preset-example.mjs');
         const { classifyCarrier, classifyOverlap, encodeCarrier, fixtureCarrier, fixtureFrames, synchronousEdges } =
             await import('../host/tools/carrier-reference.mjs');
+        if (mode === '--profile-a-receiver') {
+            for (const rate of rates) checkReceiver(rate);
+            return;
+        }
+        function checkReceiver(rate) {
+            const receiver = emu.cortex_emu_create();
+            assert.ok(receiver && stm32f103c8.configure(emu, receiver));
+            try {
+                const addresses = agentAddresses(agentDir);
+                const image = readFileSync(join(agentDir, 'agent.bin'));
+                const padded = Buffer.alloc((image.length + 3) & ~3);
+                image.copy(padded);
+                const cycles = () => Number(emu.cortex_emu_get_total_cycles(receiver));
+                const tick = () => assert.ok(emu.cortex_emu_step(receiver));
+                const set = (offset, value) => emu.cortex_emu_write32(receiver, addresses.resultAddress + offset, value);
+                const get = offset => emu.cortex_emu_read32(receiver, addresses.resultAddress + offset) >>> 0;
+                emu.cortex_emu_load_flash(receiver, 0, addresses.stackPointer);
+                emu.cortex_emu_load_flash(receiver, 4, addresses.entryAddress);
+                emu.cortex_emu_reset(receiver);
+                for (let offset = 0; offset < padded.length; offset += 4) {
+                    emu.cortex_emu_write32(receiver, addresses.loadAddress + offset, padded.readUInt32LE(offset));
+                }
+                emu.cortex_emu_write32(receiver, 0xe000ed08, addresses.vectorAddress);
+                emu.cortex_emu_set_reg(receiver, 14, addresses.returnTrapAddress);
+                const receiverMask = 0x380;
+                const period = Math.round(8000000 / rate), window = Math.floor(1.5 * period);
+                [0, 1, receiverMask, 0, receiverMask, 0, window, 0].forEach((word, index) => set(4 * index, word));
+                while (!get(32) && !get(0) && cycles() < 20000) tick();
+                assert.equal(get(32), 1, `Recorder never became ready: ${get(40)}`);
+                const start = cycles() + 100;
+                const edge = (offset, levels) => {
+                    while (cycles() < start + offset) tick();
+                    emu.cortex_emu_set_gpio_input(receiver, 0, levels);
+                };
+                edge(0, receiverMask);
+                edge(period / 2, 0);
+                edge(period, receiverMask);
+                edge(window - 100, 0);
+                while (!get(0) && cycles() < start + window + 2000) tick();
+                assert.equal(get(0), addresses.completionValue);
+                assert.equal(get(40), 0, 'Recorder fixture status');
+                assert.equal(get(56), 0, 'Recorder timer overcaptures');
+                const records = Array.from({ length: get(60) }, (_, index) => ({ tick: get(64 + 4 * index),
+                    tag: (get(320 + 4 * (index >> 1)) >>> (16 * (index & 1))) & 0xffff }));
+                for (const pin of [7, 8, 9]) {
+                    const timestamps = records.filter(record => record.tag === (0x8000 | pin)).map(record => record.tick);
+                    assert.equal(timestamps.length, 2, `GP${pin}: ${JSON.stringify(records)}`);
+                    const spacing = (timestamps[1] - timestamps[0]) >>> 0;
+                    assert.ok(Math.abs(spacing - period) <= 8, `${rate} Hz GP${pin}: ${timestamps}`);
+                    console.log(`Reverse receiver SRAM image: ${rate} Hz GP${pin} rising CCR spacing ${spacing} ticks`);
+                }
+            } finally {
+                emu.cortex_emu_destroy(receiver);
+            }
+        }
         const limits = await probe.stimulus.limits();
         const { clockHz, clockCyclesPerTick } = limits;
         const captureHz = 4000000;

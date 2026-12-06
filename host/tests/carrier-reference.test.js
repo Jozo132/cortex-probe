@@ -45,6 +45,27 @@ test("TIM1 fixture encodes the exact timer period and dead time for all requeste
     assert.equal(fixtureCarrier(8000000, 20000, "edge", 4).top, 399);
 });
 
+test("carrier tail capture keeps the frozen rate and trigger and reserves samples within DMA capacity", async () => {
+    const { extendCarrierCapture } = await import("../tools/carrier-reference.mjs");
+    const frozen = { hz: 2802811, count: 7848, mask: 0x8780, width: 16, mode: 1, pin: 8 };
+    assert.deepEqual(extendCarrierCapture(frozen, 4096, 128), { ...frozen, count: 7976 });
+    assert.equal(frozen.count, 7848);
+    assert.throws(() => extendCarrierCapture(frozen, 4096, 345), /capacity/);
+});
+
+test("carrier clock diagnostic uses another line's rising edges without fitting trigger phase", async () => {
+    const { carrierClockDiagnostic } = await import("../tools/carrier-reference.mjs");
+    const reference = { pin: 10, expected: [[200, true], [300, false], [10200, true]],
+        observed: [[222, true], [322, false], [10262, true]] };
+    const corrected = { pin: 8, expected: [[3095, true, 8]], observed: [[3106, true]] };
+    const edgeControl = { pin: 9, expected: [[104, false, 0]], observed: [[124, false]] };
+    const result = carrierClockDiagnostic([reference, corrected, edgeControl], 4000000, 10);
+    assert.equal(result.scale, 1.004);
+    assert.equal(result.firstResidual.pin, 9);
+    assert.equal(result.firstResidual.frame, 0);
+    assert.equal(result.scaleSampleBound, 0.0002);
+});
+
 test("five-line capture plan admits a fast window and rejects a sweep that exceeds the DMA buffer", async () => {
     const fixture = JSON.parse(await readFile(new URL("../../targets/stm32f103c8/sram-agent/carrier-fixture.json", import.meta.url)));
     const plan = carrierCapturePlan(fixture, 4096, { hz: 4000000, durationUs: 300 });

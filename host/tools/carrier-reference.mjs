@@ -99,6 +99,46 @@ export function synchronousEdges(runs, count, mask) {
     return edges;
 }
 
+export function extendCarrierCapture(frozen, capacityWords, tailSamples) {
+    assert.ok(Number.isSafeInteger(tailSamples) && tailSamples >= 0);
+    const count = frozen.count + tailSamples;
+    const capacity = Math.min(65535, capacityWords * (32 / frozen.width));
+    if (count > capacity) throw new RangeError(`Capture needs ${count} samples; packed capacity is ${capacity}`);
+    return { ...frozen, count };
+}
+
+export function carrierClockDiagnostic(lines, sampleHz, uncertainty, referencePin = 10) {
+    const reference = lines.find(line => line.pin === referencePin);
+    const paired = line => line.expected.length === line.observed.length &&
+        line.expected.every((edge, index) => edge[1] === line.observed[index][1]);
+    if (!reference || !paired(reference)) return null;
+    const rises = reference.expected.flatMap((edge, index) => edge[1] ? [index] : []);
+    if (rises.length < 2) return null;
+    const [first, last] = [rises[0], rises.at(-1)];
+    const expectedSpan = reference.expected[last][0] - reference.expected[first][0];
+    if (!(expectedSpan > 0)) return null;
+    const ticksPerSample = 8000000 / sampleHz;
+    const scale = (reference.observed[last][0] - reference.observed[first][0]) / expectedSpan;
+    const phaseTicks = reference.observed[first][0] - scale * reference.expected[first][0];
+    const phaseAtLast = reference.observed[last][0] - reference.expected[last][0] * scale;
+    let firstResidual;
+    const unpairedPins = [];
+    for (const line of lines) {
+        if (line.pin === referencePin) continue;
+        if (!paired(line)) { unpairedPins.push(line.pin); continue; }
+        for (const [index, [expected, rising, frame]] of line.expected.entries()) {
+            const observed = line.observed[index][0];
+            const residual = observed - expected * scale;
+            if (Math.abs(residual) > uncertainty && (!firstResidual || expected < firstResidual.expected)) {
+                firstResidual = { pin: line.pin, frame, rising, expected, observed, residual };
+            }
+        }
+    }
+    assert.ok(Math.abs(phaseTicks - phaseAtLast) < 1e-6);
+    return { referencePin, scale, phaseTicks, scaleSampleBound: ticksPerSample / expectedSpan, ticksPerSample,
+        firstResidual: firstResidual ?? null, unpairedPins };
+}
+
 export function classifyOverlap(runs, pairMask, sampleNs, uncertaintyNs) {
     assert.ok(Number.isFinite(sampleNs) && sampleNs > 0 && Number.isFinite(uncertaintyNs) && uncertaintyNs >= 0);
     let current = 0, longest = 0;

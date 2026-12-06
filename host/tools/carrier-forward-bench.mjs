@@ -7,7 +7,7 @@ import { CortexProbe } from '../src/index.js';
 import { createCampaignProgress } from '../src/campaign-progress.js';
 import { SwdMemory } from '../src/swd.js';
 import { runSramAgent } from '../src/stm32-sram-runner.js';
-import { encodeCarrier, synchronousEdges } from './carrier-reference.mjs';
+import { carrierClockDiagnostic, encodeCarrier, extendCarrierCapture, synchronousEdges } from './carrier-reference.mjs';
 import { agentAddresses } from './motion-preset-example.mjs';
 
 const [approval, baseline, directory, observerPath, output, selection, ...extra] = process.argv.slice(2);
@@ -63,6 +63,7 @@ async function exercise(vector, attempt) {
     progress.phase(`${rate} Hz seed ${seed} ${alignment} DTG=${carrier.dtg}, trial ${attempt}`);
     const addresses = agentAddresses(directory);
     let status;
+    let acquisition;
     const runs = [];
     const result = await runSramAgent({ serial, expectedUid, addresses, image, expectedAgentSha256, observerImage,
         observerSha256, memory: new SwdMemory(probe), request: encodeCarrier(carrier, frames), progress,
@@ -74,7 +75,9 @@ async function exercise(vector, attempt) {
             }
             await probe.gpio.receive(capture.mask);
             try {
-                await probe.capture.start(capture);
+                const { capacityWords } = await probe.capture.limits();
+                acquisition = extendCarrierCapture(capture, capacityWords, frames.length > 5 ? 128 : 0);
+                await probe.capture.start(acquisition);
                 await memory.write32(addresses.resultAddress + 24, 1);
                 do {
                     status = await probe.capture.status();
@@ -82,7 +85,7 @@ async function exercise(vector, attempt) {
                     await delay(5);
                 } while (performance.now() < deadline);
                 if (status.state !== 'done') return;
-                assert.equal(status.count, capture.count);
+                assert.equal(status.count, acquisition.count);
                 for (let offset = 0; offset < status.count;) {
                     const chunk = await probe.capture.readRle(offset);
                     runs.push(...chunk.runs);
@@ -102,7 +105,7 @@ async function exercise(vector, attempt) {
     if (captureState === 'done') {
         const ticksPerSample = 8000000 / status.sampleHz;
         const visible = ([tick]) => tick > uncertainty && tick < capture.count * ticksPerSample - uncertainty;
-        const observed = synchronousEdges(runs, capture.count, capture.mask);
+        const observed = synchronousEdges(runs, acquisition.count, capture.mask);
         for (const { pin, edges } of expectedLines) {
             const wanted = edges.map(([tick, level], index) => [tick, level, Math.floor(index / 2)]).filter(visible);
             const measured = observed.filter(edge => edge.changed & (1 << pin))
@@ -121,6 +124,9 @@ async function exercise(vector, attempt) {
     const pass = complete && !divergence;
     await write({ rate, seed, alignment, dtg: carrier.dtg, actualHz: carrier.actualHz, attempt, captureState,
         sampleHz: status?.sampleHz, overrun: captureState === 'overflow', fixtureStatus, emitted, lines, divergence, pass,
+        clockDiagnostic: complete ? carrierClockDiagnostic(lines, status.sampleHz, uncertainty) : null,
+        capture: { frozenCount: capture.count, acquisition, count: status?.count, divisor256: status?.divisor256 }, runs,
+        boundaryCycles: frames.map((_, frame) => result.result.readUInt32LE(232 + 4 * frame)),
         cleanup: result.cleanup });
     return { pass, timingOnly: complete && matchingTopology };
 }
