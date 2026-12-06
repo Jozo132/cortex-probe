@@ -190,6 +190,97 @@ test('Master loads and executes a separately linked timed Thumb macro', { timeou
     }
 });
 
+test('Master executes ABI 3 scheduled-output services with bounded callbacks', { timeout: 15000 }, async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'cortex-probe-macro-v3-timed-'));
+    try {
+        const runner = join(directory, 'runner.elf'), module = join(directory, 'module.elf');
+        const pkg = join(directory, 'module.bin'), manifest = join(directory, 'manifest.json');
+        run('arm-none-eabi-gcc', [...flags, '-fno-builtin', '-DPROBE_PROFILE_CONNECTED=1',
+            '-Wl,-T,tests/macro_timed_runner.ld', '-o', runner, 'tests/macro_timed_runner.c',
+            'firmware/macro/runtime.c', 'firmware/macro/module.c', 'firmware/protocol/wire.c',
+            'firmware/protocol/dispatch.c', 'firmware/board/gpio_lease.c', 'firmware/resource/manager.c',
+            'firmware/safety/session.c', 'firmware/scheduler/timing.c', '-lgcc']);
+        const probe = await openRunner(runner);
+        try {
+            const lease = Buffer.alloc(4);
+            lease.writeUInt32LE(250);
+            await probe.request(0x0400, lease);
+            const capabilities = await probe.macros.capabilitiesV3();
+            assert.ok(capabilities.services & 4);
+            const base = `0x${capabilities.loadAddress.toString(16)}`;
+            run('arm-none-eabi-gcc', [...flags, `-Wl,-T,firmware/macro/module-v3.ld,--defsym,MACRO_BASE=${base}`,
+                '-o', module, 'tests/macro_v3_timed_fixture.c']);
+            writeFileSync(manifest, JSON.stringify({ name: 'timed', version: 1, capture: 'timed', maxSamples: 4,
+                endpoints: ['input', 'output'], parameters: [{ name: 'mode', type: 'u32', min: 0, max: 3 }],
+                results: [{ name: 'admission', type: 'u32', min: 0, max: 4 }, { name: 'done', type: 'u32', min: 0, max: 4 }] }));
+            run(process.execPath, ['host/tools/pack-macro-v3.mjs', module, pkg, base, manifest]);
+            await probe.macros.load(readFileSync(pkg));
+            assert.equal((await probe.macros.inspect()).module.capability, 'timed-digital');
+            const step = async (now, edge = 0, flags = 0) => {
+                const data = Buffer.alloc(9);
+                data.writeUInt32LE(now); data.writeUInt32LE(edge, 4); data[8] = flags;
+                return probe.request(0x06ff, data);
+            };
+            const settings = { bindings: { input: 1, output: 2 }, parameters: { mode: 0 }, durationMs: 100, samples: 4 };
+            await step(10, 0, 2);
+            await assert.rejects(probe.macros.startV3(settings), error => error instanceof ProbeError && error.status === 5);
+            await step(10, 0, 4);
+            const id = await probe.macros.startV3(settings);
+            assert.equal((await step(30, 26, 1)).readUInt32LE(0), 76);
+            assert.deepEqual(await probe.macros.resultsV3(id), { admission: 0, done: 0 });
+            await step(160);
+            assert.deepEqual(await probe.macros.resultsV3(id), { admission: 0, done: 1 });
+            await probe.macros.stop(id);
+            assert.equal((await step(170)).readUInt32LE(4), 0);
+            const late = await probe.macros.startV3({ ...settings, parameters: { mode: 2 } });
+            await step(180, 178, 1);
+            assert.equal((await probe.macros.resultsV3(late)).admission, 2);
+            assert.equal((await probe.macros.poll(late)).missedDeadlines, 1);
+            await probe.macros.stop(late);
+            const invalid = await probe.macros.startV3({ ...settings, parameters: { mode: 3 }, openDrain: true });
+            await step(190, 188, 1);
+            assert.equal((await probe.macros.resultsV3(invalid)).admission, 1);
+            await probe.macros.stop(invalid);
+            const stalled = await probe.macros.startV3({ ...settings, parameters: { mode: 1 }, openDrain: true });
+            const after = await step(200, 198, 1);
+            assert.equal(after.readUInt32LE(0), 0);
+            assert.equal(after[9], 2);
+            assert.equal((await probe.macros.poll(stalled)).state, 'timeout');
+            assert.equal((await step(500)).readUInt32LE(4), 0);
+            const active = await probe.macros.startV3({ ...settings, openDrain: true });
+            assert.equal((await step(520, 518, 1)).readUInt32LE(0), 568);
+            assert.equal((await step(569))[8], 1);
+            await probe.macros.stop(active);
+            assert.equal((await step(570))[8], 0);
+            const assertedStall = await probe.macros.startV3({ ...settings, openDrain: true });
+            await step(580, 578, 1);
+            assert.equal((await step(629))[8], 1);
+            await probe.macros.send(assertedStall, 5);
+            const released = await step(630);
+            assert.equal(released[9], 3);
+            assert.equal(released[8], 0);
+            assert.equal((await probe.macros.poll(assertedStall)).state, 'timeout');
+            const expired = await probe.macros.startV3(settings);
+            await step(100900);
+            assert.equal((await probe.macros.poll(expired)).state, 'timeout');
+            assert.equal((await step(100901)).readUInt32LE(4), 0);
+            const complete = await probe.macros.startV3(settings);
+            for (let index = 0; index < 4; ++index) {
+                const timestamp = 101000 + 200 * index;
+                await step(timestamp, timestamp - 2, 1);
+                await step(timestamp + 140);
+            }
+            assert.equal((await probe.macros.poll(complete)).state, 'done');
+            assert.deepEqual(await probe.macros.resultsV3(complete), { admission: 0, done: 4 });
+            assert.equal((await step(102000)).readUInt32LE(4), 0);
+        } finally {
+            await probe.close();
+        }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
 test('Master executes ABI 3 Thumb code with named inputs and reset globals', { timeout: 15000 }, async () => {
     const directory = mkdtempSync(join(tmpdir(), 'cortex-probe-macro-v3-'));
     try {

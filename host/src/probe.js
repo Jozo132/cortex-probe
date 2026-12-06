@@ -541,7 +541,8 @@ export class CortexProbe extends EventEmitter {
                 throw new Error("Macro changed during inspection");
             const schema = parseMacroV3(manifest);
             return { loadAddress: schema.loadAddress, abi: 3, imageLimit: 65536,
-                module: { ...schema, access: "observe", capability: schema.capability === 2 ? "timestamped-edges" : "passive-digital",
+                module: { ...schema, access: schema.capability === 4 ? "cooperative" : "observe",
+                    capability: schema.capability === 4 ? "timed-digital" : schema.capability === 2 ? "timestamped-edges" : "passive-digital",
                     imageBytes: schema.codeBytes, crc32: data.readUInt32LE(56) } };
         }
         if (data.length !== 72 && data.length !== 88 || data.readUInt16LE(4) !== 1 ||
@@ -721,12 +722,15 @@ export class CortexProbe extends EventEmitter {
             return { resolutionUs: data.readUInt32LE(0), measuredUncertaintyUs: uncertainty === 0xffffffff ? null : uncertainty,
                 endpoints: data.readUInt32LE(8), clockHz: data.readUInt32LE(12) };
         },
-        startV3: async (/** @type {{bindings: Record<string, number>, parameters: Record<string, number>, hz: number, samples: number}} */ options) => {
+        startV3: async (/** @type {{bindings: Record<string, number>, parameters: Record<string, number>, hz?: number, durationMs?: number, openDrain?: boolean, samples: number}} */ options) => {
             const schema = await this.macros.describeV3();
-            const { bindings, parameters, hz, samples } = options;
+            const { bindings, parameters, hz, durationMs, openDrain = false, samples } = options;
+            const rate = schema.capability === 4 ? durationMs : hz;
             if (!bindings || !parameters || Object.keys(bindings).length !== schema.endpoints.length ||
-                Object.keys(parameters).length !== schema.parameters.length || !Number.isInteger(hz) || hz < 10000 || hz > 20000000 ||
-                (schema.capability === 2 && hz !== 1000000) ||
+                Object.keys(parameters).length !== schema.parameters.length || typeof rate !== "number" || !Number.isInteger(rate) ||
+                (schema.capability === 4 ? rate < 10 || rate > 10000 : rate < 10000 || rate > 20000000) ||
+                (schema.capability === 2 && rate !== 1000000) || typeof openDrain !== "boolean" ||
+                (schema.capability !== 4 && openDrain) ||
                 !Number.isInteger(samples) || samples < 1 || samples > schema.maxSamples) throw new RangeError("Invalid ABI 3 start");
             const pins = schema.endpoints.map(name => {
                 if (!Object.hasOwn(bindings, name) || !Number.isInteger(bindings[name]) || bindings[name] < 0 || bindings[name] > 15)
@@ -734,8 +738,9 @@ export class CortexProbe extends EventEmitter {
                 return bindings[name];
             });
             if (new Set(pins).size !== pins.length) throw new RangeError("ABI 3 endpoints must be distinct");
+            if (schema.capability === 4 && openDrain) pins[1] |= 0x80;
             const data = Buffer.alloc(12 + pins.length + 4 * schema.parameters.length);
-            data.writeUInt32LE(hz);
+            data.writeUInt32LE(rate, 0);
             data.writeUInt16LE(samples, 4);
             data[6] = pins.length; data[7] = schema.parameters.length;
             data.writeUInt32LE(schema.manifestCrc, 8);

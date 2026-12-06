@@ -17,13 +17,15 @@ static bool valid_name(const uint8_t *name) {
 static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address) {
     uint16_t capability = size >= 8 ? probe_get16(package + 6) : 0;
     if (size < MACRO_V3_FIXED_HEADER + 2 || probe_get16(package + 4) != MACRO_V3_ABI ||
-        (capability != MACRO_V3_CAPTURE && capability != MACRO_V3_EDGES) || probe_get32(package + 8) != load_address ||
+        (capability != MACRO_V3_CAPTURE && capability != MACRO_V3_EDGES && capability != MACRO_V3_TIMED) ||
+        probe_get32(package + 8) != load_address ||
         !probe_get32(package + 12) || !valid_name(package + 16) || package[55]) return false;
     uint32_t code = probe_get32(package + 32), entry = probe_get32(package + 36);
     uint32_t initial = probe_get32(package + 40), data = probe_get32(package + 44);
     uint32_t endpoints = package[52], parameters = package[53], results = package[54];
     uint32_t samples = probe_get32(package + 56), header = probe_get32(package + 60);
-    if (!endpoints || endpoints > (capability == MACRO_V3_EDGES ? MACRO_V3_EDGE_LIMIT : MACRO_V3_ENDPOINT_LIMIT) || parameters > MACRO_V3_FIELD_LIMIT ||
+    if (!endpoints || endpoints > (capability == MACRO_V3_EDGES ? MACRO_V3_EDGE_LIMIT : MACRO_V3_ENDPOINT_LIMIT) ||
+        (capability == MACRO_V3_TIMED && endpoints != 2) || parameters > MACRO_V3_FIELD_LIMIT ||
         results > MACRO_V3_FIELD_LIMIT || header != MACRO_V3_FIXED_HEADER + endpoints * MACRO_V3_ENDPOINT_BYTES +
         (parameters + results) * MACRO_V3_FIELD_BYTES || header > size || code < 2 || code > MACRO_V3_IMAGE_LIMIT ||
         (entry & 1u) || entry > code - 2 || initial > data || data > MACRO_V3_DATA_LIMIT ||
@@ -31,7 +33,8 @@ static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address)
         probe_get32(package + 48) != probe_crc32(package + header, code + initial)) return false;
     size_t offset = MACRO_V3_FIXED_HEADER;
     for (uint32_t index = 0; index < endpoints; ++index, offset += MACRO_V3_ENDPOINT_BYTES) {
-        if (!valid_name(package + offset) || probe_get32(package + offset + 16) != capability) return false;
+        uint32_t type = capability == MACRO_V3_TIMED ? (index ? MACRO_V3_TIMED : MACRO_V3_EDGES) : capability;
+        if (!valid_name(package + offset) || probe_get32(package + offset + 16) != type) return false;
         for (uint32_t previous = 0; previous < index; ++previous)
             if (!memcmp(package + offset, package + MACRO_V3_FIXED_HEADER + previous * MACRO_V3_ENDPOINT_BYTES, 16)) return false;
     }

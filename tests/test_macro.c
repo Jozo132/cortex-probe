@@ -279,6 +279,11 @@ int main(void) {
     probe_dispatch(&state, &request, &dispatched, 0);
     assert((dispatched.packet.flags & PROBE_ERROR) && probe_get16(dispatched.data) == STATUS_DENIED);
     assert(!acquired && starts == 4);
+    state.session.mode = PROBE_COOPERATIVE;
+    const probe_packet routed_v3 = {PROBE_VERSION, 0, CMD_MACRO_V3_START, 3, 0, NULL};
+    probe_dispatch(&state, &routed_v3, &dispatched, 0);
+    assert((dispatched.packet.flags & PROBE_ERROR) && probe_get16(dispatched.data) == STATUS_DENIED);
+    state.session.mode = PROBE_OBSERVE;
     state.pinout_mask = 1u << 2;
     probe_dispatch(&state, &request, &dispatched, 0);
     assert(!(dispatched.packet.flags & PROBE_ERROR) && dispatched.packet.size == 4 && acquired);
@@ -322,6 +327,12 @@ int main(void) {
     probe_put32(package + 80, MACRO_V3_EDGES);
     probe_put32(package + 100, MACRO_V3_EDGES);
     assert(probe_macro_validate(package, sizeof package, base));
+    probe_put16(package + 6, MACRO_V3_TIMED);
+    assert(!probe_macro_validate(package, sizeof package, base));
+    probe_put32(package + 100, MACRO_V3_TIMED);
+    assert(probe_macro_validate(package, sizeof package, base));
+    probe_put32(package + 80, MACRO_V3_TIMED);
+    assert(!probe_macro_validate(package, sizeof package, base));
     probe_put16(package + 6, MACRO_V3_CAPTURE);
     probe_put32(package + 80, MACRO_V3_CAPTURE);
     probe_put32(package + 100, MACRO_V3_CAPTURE);

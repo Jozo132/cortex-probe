@@ -13,7 +13,8 @@ enum { MACRO_V3_ABI = 3, MACRO_V3_IMAGE_LIMIT = 65536, MACRO_V3_DATA_LIMIT = 163
     MACRO_V3_ENDPOINT_BYTES = 20, MACRO_V3_FIELD_BYTES = 28,
     MACRO_V3_HEADER_LIMIT = MACRO_V3_FIXED_HEADER + MACRO_V3_ENDPOINT_LIMIT * MACRO_V3_ENDPOINT_BYTES +
                    2 * MACRO_V3_FIELD_LIMIT * MACRO_V3_FIELD_BYTES,
-    MACRO_V3_CAPTURE = 1, MACRO_V3_EDGES = 2, MACRO_V3_EDGE_LIMIT = 4, MACRO_V3_U32 = 1, MACRO_V3_I32 = 2 };
+    MACRO_V3_CAPTURE = 1, MACRO_V3_EDGES = 2, MACRO_V3_TIMED = 4, MACRO_V3_EDGE_LIMIT = 4,
+    MACRO_V3_U32 = 1, MACRO_V3_I32 = 2 };
 enum { MACRO_BEGIN, MACRO_SAMPLE, MACRO_END, MACRO_MESSAGE, MACRO_EDGE, MACRO_OUTPUT, MACRO_OUTPUT_DONE };
 enum { MACRO_CONTINUE, MACRO_FINISH, MACRO_FAIL, MACRO_PULSE };
 enum { MACRO_SIGNED_STEP = 7, MACRO_GENERATE_STEP = 4 };
@@ -38,6 +39,7 @@ typedef struct {
     bool (*parameter)(macro_v3_context *, uint32_t, uint32_t *);
     bool (*result)(macro_v3_context *, uint32_t, uint32_t);
     bool (*level)(macro_v3_context *, uint32_t, bool *);
+    uint32_t (*pulse)(macro_v3_context *, uint32_t, uint32_t, uint32_t, uint32_t);
 } macro_v3_services;
 
 struct macro_v3_context {
