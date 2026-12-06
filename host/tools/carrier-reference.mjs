@@ -98,3 +98,14 @@ export function synchronousEdges(runs, count, mask) {
     assert.equal(index, count, "Incomplete or overlong bundled capture");
     return edges;
 }
+
+export function classifyOverlap(runs, pairMask, sampleNs, uncertaintyNs) {
+    assert.ok(Number.isFinite(sampleNs) && sampleNs > 0 && Number.isFinite(uncertaintyNs) && uncertaintyNs >= 0);
+    let current = 0, longest = 0;
+    for (const { length, value } of runs) {
+        current = (value & pairMask) === pairMask ? current + length : 0;
+        longest = Math.max(longest, current);
+    }
+    const lowerNs = Math.max(0, (longest - 1) * sampleNs - 2 * uncertaintyNs);
+    return { verdict: lowerNs > 0 ? "overlap" : "inconclusive", sampledOverlap: longest, lowerNs };
+}
