@@ -20,8 +20,18 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${probe_flash_la
 file(READ "${probe_flash_layout_path}" probe_flash_layout)
 string(JSON probe_flash_base GET "${probe_flash_layout}" flashBase)
 string(JSON probe_application_end GET "${probe_flash_layout}" applicationEnd)
+string(JSON probe_bench_banks_begin GET "${probe_flash_layout}" benchBanksBegin)
+string(JSON probe_legacy_store_begin GET "${probe_flash_layout}" legacyStoreBegin)
 string(JSON probe_module_end GET "${probe_flash_layout}" moduleEnd)
 string(JSON probe_erase_bytes GET "${probe_flash_layout}" eraseBytes)
+math(EXPR probe_owner_bytes "${probe_bench_banks_begin} - ${probe_application_end}")
+math(EXPR probe_bench_bytes "${probe_legacy_store_begin} - ${probe_bench_banks_begin}")
+math(EXPR probe_legacy_bytes "${probe_module_end} - ${probe_legacy_store_begin}")
+math(EXPR probe_application_alignment "(${probe_application_end} - ${probe_flash_base}) % ${probe_erase_bytes}")
+if(NOT probe_owner_bytes EQUAL probe_erase_bytes OR NOT probe_bench_bytes EQUAL 1179648 OR
+    NOT probe_legacy_bytes EQUAL 16384 OR NOT probe_application_alignment EQUAL 0)
+    message(FATAL_ERROR "Invalid application, bench, or legacy store flash layout")
+endif()
 math(EXPR PICO_FLASH_SIZE_BYTES "${probe_application_end} - ${probe_flash_base}")
 pico_sdk_init()
 
@@ -30,6 +40,7 @@ set(PROBE_USB_PID 0x0001 CACHE STRING "USB PID (default: pid.codes development t
 set(PROBE_BUILD_ID local CACHE STRING "Build identity returned by Master INFO")
 option(PROBE_SYSTEM_WATCHDOG "Enable experimental progress watchdog and passive recovery" OFF)
 set(PROBE_MACRO_STORE_SERIAL "" CACHE STRING "Physical board serial for an experimental macro store build; empty disables it")
+set(PROBE_BENCH_STORE_SERIAL "" CACHE STRING "Physical board serial for an experimental bench store build; empty disables it")
 set(PROBE_PROFILE blackpill-standalone CACHE STRING "Hardware safety profile")
 set_property(CACHE PROBE_PROFILE PROPERTY STRINGS blackpill-standalone blackpill-bluepill-profile-a blackpill-connected)
 if(NOT PROBE_PROFILE MATCHES "^(blackpill-standalone|blackpill-bluepill-profile-a|blackpill-connected)$")
@@ -90,8 +101,22 @@ if(NOT PROBE_MACRO_STORE_SERIAL STREQUAL "")
     target_sources(cortex_probe PRIVATE firmware/macro/store.c firmware/board/macro_flash.c)
     target_compile_definitions(cortex_probe PRIVATE PROBE_MACRO_PERSISTENCE=1
         PROBE_MACRO_STORE_SERIAL="${probe_store_serial}" PROBE_FLASH_BASE=${probe_flash_base}
-        PROBE_APPLICATION_END=${probe_application_end} PROBE_MODULE_END=${probe_module_end}
+        PROBE_LEGACY_STORE_BEGIN=${probe_legacy_store_begin} PROBE_MODULE_END=${probe_module_end}
         PROBE_FLASH_ERASE_BYTES=${probe_erase_bytes})
+    target_link_libraries(cortex_probe PRIVATE pico_flash hardware_flash)
+endif()
+if(NOT PROBE_BENCH_STORE_SERIAL STREQUAL "")
+    string(LENGTH "${PROBE_BENCH_STORE_SERIAL}" probe_bench_serial_length)
+    if(NOT PICO_BOARD STREQUAL "cortex_probe_blackpill" OR PROBE_SYSTEM_WATCHDOG OR
+        NOT probe_bench_serial_length EQUAL 16 OR NOT PROBE_BENCH_STORE_SERIAL MATCHES "^[0-9A-Fa-f]+$")
+        message(FATAL_ERROR "The experimental bench store requires a Blackpill serial and the system watchdog disabled")
+    endif()
+    string(TOUPPER "${PROBE_BENCH_STORE_SERIAL}" probe_bench_serial)
+    target_sources(cortex_probe PRIVATE firmware/bench/store.c firmware/bench/ownership.c firmware/board/bench_flash.c)
+    target_compile_definitions(cortex_probe PRIVATE PROBE_BENCH_PERSISTENCE=1
+        PROBE_BENCH_STORE_SERIAL="${probe_bench_serial}" PROBE_FLASH_BASE=${probe_flash_base}
+        PROBE_APPLICATION_END=${probe_application_end} PROBE_BENCH_BANKS_BEGIN=${probe_bench_banks_begin}
+        PROBE_LEGACY_STORE_BEGIN=${probe_legacy_store_begin} PROBE_FLASH_ERASE_BYTES=${probe_erase_bytes})
     target_link_libraries(cortex_probe PRIVATE pico_flash hardware_flash)
 endif()
 pico_generate_pio_header(cortex_probe ${CMAKE_CURRENT_LIST_DIR}/firmware/scheduler/io_pulse.pio)

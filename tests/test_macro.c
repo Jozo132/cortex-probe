@@ -76,6 +76,7 @@ const bench_store *probe_bench_board_store(void) {
                                       {0, 16384}, 16384, 8192, 4096, true};
     return bench_enabled ? &store : NULL;
 }
+bench_result probe_bench_board_provision(const uint8_t evidence[32]) { (void)evidence; return BENCH_DENIED; }
 
 uint16_t probe_capture_command(probe_resources *grants, const probe_packet *request, uint8_t *output,
                                size_t capacity, uint32_t *size) {

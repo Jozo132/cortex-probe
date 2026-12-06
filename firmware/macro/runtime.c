@@ -361,14 +361,19 @@ static bool bench_name(const uint8_t *data, char name[16]) {
 }
 
 static uint16_t bench_command(probe_session *session, const probe_packet *request, uint8_t *reply, uint32_t *size) {
-    const bench_store *store = probe_bench_board_store();
     static bench_workspace workspace;
-    if (!store) return STATUS_UNSUPPORTED;
     if (session->mode != PROBE_OBSERVE) return STATUS_DENIED;
     if (probe_macro_active()) return STATUS_CONFLICT;
     for (size_t index = 0; index < PROBE_RESOURCE_SLOTS; ++index)
         if (session->resources.driver[index] || session->resources.observers[index]) return STATUS_CONFLICT;
     const uint8_t *data = request->payload;
+    if (request->command == CMD_BENCH_PROVISION) {
+        if (request->size != 32) return STATUS_INVALID;
+        if (received) return STATUS_CONFLICT;
+        return bench_status(probe_bench_board_provision(data));
+    }
+    const bench_store *store = probe_bench_board_store();
+    if (!store) return STATUS_UNSUPPORTED;
     if (request->command == CMD_BENCH_CAPS) {
         if (request->size) return STATUS_INVALID;
         probe_put32(reply, BENCH_STORE_RECORDS);
@@ -474,7 +479,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
     (void)gpio;
     const uint8_t *data = request->payload;
 #if PROBE_BENCH_PERSISTENCE
-    if (request->command >= CMD_BENCH_CAPS && request->command <= CMD_BENCH_SAVE)
+    if (request->command >= CMD_BENCH_CAPS && request->command <= CMD_BENCH_PROVISION)
         return bench_command(session, request, reply, size);
 #endif
     if (request->command == CMD_MACRO_V3_CAPS) {

@@ -12,6 +12,7 @@ import { ReplayBackend } from "../src/replay.js";
 import { captureVcd } from "../src/vcd.js";
 import { assessPinoutEvidence, assessPinWalk, decodeStm32F1DebugId, validateBoardPolicy, validateTargetDescriptor } from "../src/targets.js";
 import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, selectPicotool, validateUf2 } from "../src/install.js";
+import { validateBenchProvision } from "../src/bench-provision.js";
 import { readFileSync } from "node:fs";
 import { crc32, Decoder, encode } from "../src/wire.js";
 import { SwdMemory } from "../src/swd.js";
@@ -286,36 +287,66 @@ test("installer preserves unrelated bytes in touched erase sectors", () => {
     assert.throws(() => preserveUf2Sectors(secondSector, partial, backup.length, 0x10002000), /does not cover/);
 });
 
-test("sector-preserving upgrade and recovery keep reserved module slots and the occupied flash tail", () => {
+test("sector-preserving upgrade and recovery keep bench banks, legacy slots and the occupied flash tail", () => {
     const flash = Buffer.alloc(4 * 1024 * 1024, 0xff);
+    flash.fill(0x66, 0x0db000, 0x1fc000);
     flash.fill(0x55, 0x1fc000, 0x200000);
     flash.fill(0x33, 0x3ff000);
     const protectedBytes = Buffer.from(flash.subarray(0x1fc000, 0x200000));
+    const benchBytes = Buffer.from(flash.subarray(0x0db000, 0x1fc000));
     const occupiedTail = Buffer.from(flash.subarray(0x3ff000));
     const image = Buffer.alloc(512);
     image.writeUInt32LE(0x0a324655, 0); image.writeUInt32LE(0x9e5d5157, 4);
-    image.writeUInt32LE(0x2000, 8); image.writeUInt32LE(0x101fbf00, 12);
+    image.writeUInt32LE(0x2000, 8); image.writeUInt32LE(0x100daf00, 12);
     image.writeUInt32LE(256, 16); image.writeUInt32LE(1, 24);
     image.writeUInt32LE(0xe48bff59, 28); image.writeUInt32LE(0x0ab16f30, 508);
     const full = preserveUf2Sectors(image, flash);
-    const partial = preserveUf2Sectors(image, flash.subarray(0x1fb000, 0x1fc000), flash.length, 0x101fb000);
+    const partial = preserveUf2Sectors(image, flash.subarray(0x0da000, 0x0db000), flash.length, 0x100da000);
     assert.deepEqual(partial, full);
-    assert.equal(validateUf2(full, flash.length).maxAddressExclusive, 0x101fc000);
+    assert.equal(validateUf2(full, flash.length).maxAddressExclusive, 0x100db000);
     for (const version of [0x19, 0x28]) {
         image.fill(version, 32, 288);
         const payload = preserveUf2Sectors(image, flash);
-        flash.fill(0xff, 0x1fb000, 0x1fc000);
+        flash.fill(0xff, 0x0da000, 0x0db000);
         for (let offset = 0; offset < payload.length; offset += 512) {
             payload.copy(flash, payload.readUInt32LE(offset + 12) - 0x10000000, offset + 32, offset + 288);
         }
-        assert.equal(flash[0x1fbf00], version);
+        assert.equal(flash[0x0daf00], version);
+        assert.deepEqual(flash.subarray(0x0db000, 0x1fc000), benchBytes);
         assert.deepEqual(flash.subarray(0x1fc000, 0x200000), protectedBytes);
         assert.deepEqual(flash.subarray(0x3ff000), occupiedTail);
     }
-    for (const address of [0x101fc000, 0x101fff00, 0x103ff000]) {
+    for (const address of [0x100db000, 0x100dc000, 0x101fc000, 0x101fff00, 0x103ff000]) {
         image.writeUInt32LE(address, 12);
         assert.throws(() => preserveUf2Sectors(image, flash), /Unsafe/);
     }
+});
+
+test("bench provisioning requires a fresh verified full backup, blank region and matching recovery", () => {
+    const backup = Buffer.alloc(4 * 1024 * 1024, 0xff);
+    backup.fill(0x33, 0x3ff000);
+    const recovery = Buffer.alloc(512);
+    recovery.writeUInt32LE(0x0a324655, 0); recovery.writeUInt32LE(0x9e5d5157, 4);
+    recovery.writeUInt32LE(0x2000, 8); recovery.writeUInt32LE(0x10000000, 12);
+    recovery.writeUInt32LE(256, 16); recovery.writeUInt32LE(1, 24);
+    recovery.writeUInt32LE(0xe48bff59, 28); recovery.writeUInt32LE(0x0ab16f30, 508);
+    const hash = data => createHash("sha256").update(data).digest("hex");
+    const now = Date.parse("2026-01-02T00:00:00Z"), serial = "0123456789ABCDEF";
+    const report = { status: "passed", serial, expectedBuildId: "test", profile: "blackpill-connected",
+        finishedAt: new Date(now - 1000).toISOString(), flashSize: { bytes: backup.length },
+        verification: { flashReadback: true, internalDiagnostics: { passed: 1 } },
+        preflash: { scope: "full-flash", verifiedReadback: true, startAddress: 0x10000000,
+            bytes: backup.length, sha256: hash(backup) } };
+    assert.equal(validateBenchProvision(report, backup, recovery, hash(recovery), serial, now).toString("hex"), hash(backup));
+    assert.throws(() => validateBenchProvision(report, backup, recovery, hash(recovery), "AAAAAAAAAAAAAAAA", now), /backup/);
+    assert.throws(() => validateBenchProvision(report, backup, recovery, hash(recovery), serial, now + 7200001), /two hours/);
+    assert.throws(() => validateBenchProvision(report, backup, recovery, "0".repeat(64), serial, now), /recovery/);
+    report.preflash.scope = "image-sector-span";
+    assert.throws(() => validateBenchProvision(report, backup, recovery, hash(recovery), serial, now), /backup/);
+    report.preflash.scope = "full-flash";
+    backup[0x0db000] = 0;
+    report.preflash.sha256 = hash(backup);
+    assert.throws(() => validateBenchProvision(report, backup, recovery, hash(recovery), serial, now), /unexplained/);
 });
 
 test("Master uses separate commands for RAM and saved macro programs", async () => {

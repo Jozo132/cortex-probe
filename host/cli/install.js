@@ -168,7 +168,8 @@ try {
             } else {
                 const sdk = values["sdk-path"] ? [`-DPICO_SDK_PATH=${resolve(values["sdk-path"])}`] : [];
                 await run("cmake", ["-S", ".", "-B", build, `-DPROBE_PROFILE=${profile}`, `-DPROBE_BUILD_ID=${buildId}`,
-                    "-DPROBE_MACRO_STORE_SERIAL=", `-DPROBE_USB_VID=0x${usb.vid}`, `-DPROBE_USB_PID=0x${usb.pid}`, ...sdk]);
+                    "-DPROBE_MACRO_STORE_SERIAL=", "-DPROBE_BENCH_STORE_SERIAL=",
+                    `-DPROBE_USB_VID=0x${usb.vid}`, `-DPROBE_USB_PID=0x${usb.pid}`, ...sdk]);
                 await run("cmake", ["--build", build]);
                 await run("cmake", ["-S", "tests", "-B", "build-tests"]);
                 await run("cmake", ["--build", "build-tests"]);

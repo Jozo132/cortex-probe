@@ -1,6 +1,6 @@
 # Macro Runtime ABI 3: Audit and Design
 
-ABI 3 has an offline-tested passive-capture runtime. A persistent module library and bench configuration work against simulated flash; no physical backend is enabled. Timed capture and active output services remain unimplemented. This is not a claim of physical qualification. The existing [Macro ABI 1 and 2](macro-programs.md) and their safety limitations remain in force. See [bench storage](bench-storage.md) for capacity, interfaces and deployment restrictions.
+ABI 3 has an offline-tested passive-capture runtime. A persistent module library and bench configuration work against simulated flash; an experimental physical backend is disabled by default. Timed capture and active output services remain unimplemented. This is not a claim of physical qualification. The existing [Macro ABI 1 and 2](macro-programs.md) and their safety limitations remain in force. See [bench storage](bench-storage.md) for capacity, interfaces and deployment restrictions.
 
 ## ABI 3 Runtime
 

@@ -69,7 +69,7 @@ try {
     report.git = { commit: run("git", ["rev-parse", "HEAD"], true).trim(),
         dirty: Boolean(run("git", ["status", "--porcelain"], true).trim()) };
     const sdk = values["sdk-path"] ? [`-DPICO_SDK_PATH=${resolve(values["sdk-path"] )}`] : [];
-    run("cmake", ["-S", ".", "-B", "build", "-DPROBE_PROFILE=blackpill-standalone", "-DPROBE_MACRO_STORE_SERIAL=",
+    run("cmake", ["-S", ".", "-B", "build", "-DPROBE_PROFILE=blackpill-standalone", "-DPROBE_MACRO_STORE_SERIAL=", "-DPROBE_BENCH_STORE_SERIAL=",
         `-DPROBE_BUILD_ID=${buildId}`, ...sdk]);
     run("cmake", ["--build", "build"]);
     const cache = await readFile(join(root, "build/CMakeCache.txt"), "utf8");

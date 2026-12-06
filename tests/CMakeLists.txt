@@ -45,10 +45,20 @@ add_executable(probe_macro_store_tests test_macro_store.c ../firmware/macro/stor
 target_include_directories(probe_macro_store_tests PRIVATE ../firmware)
 target_compile_options(probe_macro_store_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_macro_store COMMAND probe_macro_store_tests)
-add_executable(probe_bench_store_tests test_bench_store.c ../firmware/bench/store.c ../firmware/protocol/wire.c)
+add_executable(probe_bench_store_tests test_bench_store.c ../firmware/bench/store.c ../firmware/bench/ownership.c ../firmware/protocol/wire.c)
 target_include_directories(probe_bench_store_tests PRIVATE ../firmware)
 target_compile_options(probe_bench_store_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_bench_store COMMAND probe_bench_store_tests)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	add_executable(probe_bench_flash_tests test_bench_flash.c ../firmware/bench/store.c ../firmware/bench/ownership.c
+				   ../firmware/board/bench_flash.c ../firmware/protocol/wire.c)
+	target_include_directories(probe_bench_flash_tests PRIVATE mocks ../firmware)
+	target_compile_definitions(probe_bench_flash_tests PRIVATE PROBE_FLASH_BASE=0x10000000
+		PROBE_APPLICATION_END=0x100db000 PROBE_BENCH_BANKS_BEGIN=0x100dc000 PROBE_LEGACY_STORE_BEGIN=0x101fc000
+		PROBE_FLASH_ERASE_BYTES=4096 PICO_FLASH_SIZE_BYTES=2097152 PROBE_BENCH_STORE_SERIAL="0123456789ABCDEF")
+	target_compile_options(probe_bench_flash_tests PRIVATE ${PROBE_TEST_OPTIONS})
+	add_test(NAME probe_bench_flash COMMAND probe_bench_flash_tests)
+endif()
 add_executable(probe_motion_session_tests test_motion_session.c ../firmware/scheduler/motion_session.c
 			   ../firmware/scheduler/motion_routes.c)
 target_include_directories(probe_motion_session_tests PRIVATE ../firmware)

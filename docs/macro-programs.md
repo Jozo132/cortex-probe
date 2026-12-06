@@ -145,8 +145,8 @@ ABI, profile and exact load address. If a later firmware moves the SRAM slot,
 an incompatible saved package is rejected; rebuild it for the new address
 rather than relocating or running the saved bytes.
 
-[The Blackpill layout](../boards/rp2350-flash-layout.json) ends the application
-at `0x101fc000` and assigns `0x101fc000` through `0x101fffff` to two independent
+[The Blackpill layout](../boards/rp2350-flash-layout.json) limits the application
+to `0x100db000` and keeps `0x101fc000` through `0x101fffff` as two independent
 8 KiB slots. The noncurrent slot is erased and its payload verified before the
 checksummed generation header is written. Booting after interruption leaves the
 old generation or a fully valid new one. A valid empty generation is a removal
@@ -171,7 +171,7 @@ For bench qualification only after approval, select `06CA3118C2203560` and take
 a verified full 4 MiB readback before any write. Stop if the candidate range
 contains unexplained data, the tail hash differs, or a validated original
 recovery image is unavailable. Use the guarded installer for candidate and
-recovery application writes below `0x101fc000`. Use Master in Observe to test
+recovery application writes below `0x100db000`. Use Master in Observe to test
 save, reboot without activation, restore inactive, replacement, and removal.
 To check upgrade and recovery preservation, compare the saved-slot range before
 and after each application install. To roll back the experiment, restore only

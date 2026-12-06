@@ -31,11 +31,21 @@ typedef struct {
 
 typedef enum { BENCH_OK, BENCH_EMPTY, BENCH_INVALID, BENCH_IO, BENCH_FULL, BENCH_DENIED, BENCH_NOT_FOUND } bench_result;
 
+typedef struct {
+    const bench_store *store;
+    uint32_t marker;
+    char serial[16];
+} bench_ownership;
+
 bench_result bench_store_scan(const bench_store *store, bench_workspace *workspace);
 bench_result bench_store_read(const bench_store *store, bench_workspace *workspace, uint32_t kind,
                               const char *name, uint32_t offset, void *data, size_t size);
 bench_result bench_store_replace(const bench_store *store, bench_workspace *workspace, uint32_t kind,
                                  const char *name, const uint8_t *data, size_t size);
+bench_result bench_owned(const bench_ownership *ownership, uint8_t page[BENCH_STORE_PAGE]);
+bench_result bench_provision(const bench_ownership *ownership, const uint8_t evidence[32],
+                             uint8_t page[BENCH_STORE_PAGE], uint8_t verify[BENCH_STORE_PAGE]);
 const bench_store *probe_bench_board_store(void);
+bench_result probe_bench_board_provision(const uint8_t evidence[32]);
 
 #endif

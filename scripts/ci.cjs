@@ -32,7 +32,7 @@ function carrierReplay(wide) {
     run(process.execPath, 'tools/cortex-emu/scripts/build.js');
     run('cmake', '-S', '.', '-B', output, '-G', 'Ninja', `-DPICO_SDK_PATH=${path.resolve(sdk)}`,
         '-DPROBE_PROFILE=blackpill-bluepill-profile-a', '-DPROBE_SYSTEM_WATCHDOG=OFF',
-        '-DPROBE_MACRO_STORE_SERIAL=', '-DPROBE_BUILD_ID=center-carrier-emu');
+        '-DPROBE_MACRO_STORE_SERIAL=', '-DPROBE_BENCH_STORE_SERIAL=', '-DPROBE_BUILD_ID=center-carrier-emu');
     run('cmake', '--build', output, '--target', 'cortex_probe');
     run('make', '-f', 'targets/stm32f103c8/sram-agent/Makefile', `OUT_DIR=${output}`, 'carrier', 'carrier-virtual');
     run(process.execPath, 'tests/replay_rp2350_pad_timing.cjs', `${output}/cortex_probe.elf`, rom, symbols,
@@ -68,17 +68,22 @@ const jobs = {
         }
         const sdkOption = `-DPICO_SDK_PATH=${path.resolve(sdk)}`;
         run('cmake', '-S', '.', '-B', 'build', '-G', 'Ninja', sdkOption,
-            '-DPROBE_PROFILE=blackpill-standalone', '-DPROBE_SYSTEM_WATCHDOG=OFF', '-DPROBE_MACRO_STORE_SERIAL=');
+            '-DPROBE_PROFILE=blackpill-standalone', '-DPROBE_SYSTEM_WATCHDOG=OFF', '-DPROBE_MACRO_STORE_SERIAL=', '-DPROBE_BENCH_STORE_SERIAL=');
         run('cmake', '--build', 'build');
         const candidate = 'build/macro-store-ci';
         run('cmake', '-S', '.', '-B', candidate, '-G', 'Ninja', sdkOption,
             '-DPROBE_PROFILE=blackpill-bluepill-profile-a', '-DPROBE_SYSTEM_WATCHDOG=OFF',
-            '-DPROBE_MACRO_STORE_SERIAL=0123456789ABCDEF');
+            '-DPROBE_MACRO_STORE_SERIAL=0123456789ABCDEF', '-DPROBE_BENCH_STORE_SERIAL=');
         run('cmake', '--build', candidate);
+        const benchCandidate = 'build/bench-store-ci';
+        run('cmake', '-S', '.', '-B', benchCandidate, '-G', 'Ninja', sdkOption,
+            '-DPROBE_PROFILE=blackpill-connected', '-DPROBE_SYSTEM_WATCHDOG=OFF',
+            '-DPROBE_MACRO_STORE_SERIAL=', '-DPROBE_BENCH_STORE_SERIAL=0123456789ABCDEF');
+        run('cmake', '--build', benchCandidate);
         run(process.execPath, '--input-type=module', '--eval',
             'import { readFileSync } from "node:fs"; import { validateUf2 } from "./host/src/install.js";' +
             'for (const file of process.argv.slice(1)) console.log(file, validateUf2(readFileSync(file), 2 * 1024 * 1024));',
-            'build/cortex_probe.uf2', `${candidate}/cortex_probe.uf2`);
+            'build/cortex_probe.uf2', `${candidate}/cortex_probe.uf2`, `${benchCandidate}/cortex_probe.uf2`);
     },
     carrier() { carrierReplay(false); },
     'carrier-sweep'() { carrierReplay(true); },

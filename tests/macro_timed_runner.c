@@ -83,6 +83,7 @@ const bench_store *probe_bench_board_store(void) {
     if (!initialized) { memset(bench_flash, 0xff, sizeof bench_flash); initialized = true; }
     return &store;
 }
+bench_result probe_bench_board_provision(const uint8_t evidence[32]) { (void)evidence; return BENCH_DENIED; }
 #endif
 
 static bool accept(void *context, uint32_t mask) { (void)context; return mask != 0; }

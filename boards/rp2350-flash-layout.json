@@ -1,6 +1,8 @@
 {
   "flashBase": 268435456,
-  "applicationEnd": 270516224,
+  "applicationEnd": 269332480,
+  "benchBanksBegin": 269336576,
+  "legacyStoreBegin": 270516224,
   "moduleEnd": 270532608,
   "eraseBytes": 4096
 }

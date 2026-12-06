@@ -11,6 +11,24 @@ static unsigned writes, fail_at;
 static size_t partial;
 enum { LARGE_BANK = 576 * 1024 };
 static uint8_t large_flash[2 * LARGE_BANK], large_module[8746], large_config[8192];
+static uint8_t provision_flash[BENCH_STORE_SECTOR + 2 * BANK_BYTES];
+static unsigned provision_writes, provision_failure;
+static bool provision_interrupt;
+
+static bool provision_read(void *context, uint32_t offset, void *data, size_t size) {
+    (void)context;
+    assert(offset <= sizeof provision_flash && size <= sizeof provision_flash - offset);
+    memcpy(data, provision_flash + offset, size);
+    return true;
+}
+
+static bool provision_program(void *context, uint32_t offset, const void *data, size_t size) {
+    (void)context;
+    assert(offset == 0 && size == BENCH_STORE_PAGE);
+    ++provision_writes;
+    memcpy(provision_flash, data, provision_interrupt ? provision_failure : size);
+    return !provision_interrupt;
+}
 
 static bool large_read(void *context, uint32_t offset, void *data, size_t size) {
     (void)context;
@@ -141,4 +159,31 @@ int main(void) {
     assert(bench_store_replace(&large, &workspace, BENCH_STORE_MODULE, "overflow", large_module, 1) == BENCH_FULL);
     assert(bench_store_read(&large, &workspace, BENCH_STORE_CONFIG, "config3", 7000, output, 1000) == BENCH_OK);
     assert(!memcmp(output, large_config + 7000, 1000));
+
+    bench_store unowned = {NULL, provision_read, erase_flash, provision_program,
+                           {BENCH_STORE_SECTOR, BENCH_STORE_SECTOR + BANK_BYTES}, BANK_BYTES, 4096, 2048, true};
+    bench_ownership ownership = {&unowned, 0, "0123456789ABCDEF"};
+    uint8_t evidence[32], page[BENCH_STORE_PAGE], verify[BENCH_STORE_PAGE];
+    memset(evidence, 0x37, sizeof evidence);
+    for (size_t offset = 0; offset < sizeof provision_flash; offset += BENCH_STORE_PAGE) {
+        memset(provision_flash, 0xff, sizeof provision_flash);
+        provision_flash[offset] = 0x12;
+        provision_writes = 0;
+        assert(bench_provision(&ownership, evidence, page, verify) == BENCH_DENIED && !provision_writes);
+    }
+    for (unsigned interrupted = 0; interrupted < BENCH_STORE_PAGE; ++interrupted) {
+        memset(provision_flash, 0xff, sizeof provision_flash);
+        provision_failure = interrupted;
+        provision_interrupt = true;
+        assert(bench_provision(&ownership, evidence, page, verify) == BENCH_IO);
+        assert(bench_owned(&ownership, page) == (interrupted >= 76 ? BENCH_OK : BENCH_DENIED));
+        provision_interrupt = false;
+        if (interrupted) assert(bench_provision(&ownership, evidence, page, verify) == BENCH_DENIED);
+    }
+    provision_failure = 0;
+    memset(provision_flash, 0xff, sizeof provision_flash);
+    assert(bench_provision(&ownership, evidence, page, verify) == BENCH_OK);
+    assert(bench_owned(&ownership, page) == BENCH_OK);
+    ownership.serial[0] ^= 1;
+    assert(bench_owned(&ownership, page) == BENCH_DENIED);
 }
