@@ -1,0 +1,55 @@
+#ifndef PROBE_MOTION_SESSION_H
+#define PROBE_MOTION_SESSION_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+enum { PROBE_TRANSITION_CAPACITY = 32 };
+
+typedef struct {
+    uint32_t tick, mask, levels;
+} probe_pin_transition;
+
+typedef struct {
+    probe_pin_transition entries[PROBE_TRANSITION_CAPACITY];
+    unsigned head, count;
+} probe_transition_queue;
+
+bool probe_transition_push(probe_transition_queue *queue, probe_pin_transition transition);
+bool probe_transition_pop_due(probe_transition_queue *queue, uint32_t tick, probe_pin_transition *transition);
+
+typedef struct {
+    uint32_t step, direction, encoder_a, encoder_b;
+    uint32_t setup_ticks, hold_ticks, response_ticks, encoder_spacing_ticks;
+} probe_motion_config;
+
+typedef struct {
+    int64_t position;
+    uint32_t period_ticks, invalid, last_tick;
+    unsigned code;
+    int direction;
+    bool saw_edge;
+} probe_quadrature_decoder;
+
+void probe_quadrature_init(probe_quadrature_decoder *decoder, bool a, bool b);
+void probe_quadrature_sample(probe_quadrature_decoder *decoder, uint32_t tick, bool a, bool b);
+
+typedef struct {
+    int64_t signed_steps;
+    uint32_t steps, setup_violations, hold_violations, overruns;
+    uint32_t last_high_ticks, last_period_ticks;
+} probe_motion_result;
+
+typedef struct {
+    probe_motion_config config;
+    probe_motion_result result;
+    probe_transition_queue output;
+    uint32_t levels, last_tick, last_direction, last_step, last_output;
+    unsigned phase;
+    bool saw_sample, saw_direction, saw_step, saw_output, high_started, hold_pending, failed;
+} probe_motion_session;
+
+bool probe_motion_init(probe_motion_session *session, const probe_motion_config *config, uint32_t initial_levels);
+bool probe_motion_sample(probe_motion_session *session, uint32_t tick, uint32_t levels);
+
+#endif

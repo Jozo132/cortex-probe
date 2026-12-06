@@ -43,6 +43,12 @@ add_executable(probe_macro_store_tests test_macro_store.c ../firmware/macro/stor
 target_include_directories(probe_macro_store_tests PRIVATE ../firmware)
 target_compile_options(probe_macro_store_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_macro_store COMMAND probe_macro_store_tests)
+add_executable(probe_motion_session_tests test_motion_session.c ../firmware/scheduler/motion_session.c
+			   ../firmware/scheduler/motion_routes.c)
+target_include_directories(probe_motion_session_tests PRIVATE ../firmware)
+target_compile_options(probe_motion_session_tests PRIVATE ${PROBE_TEST_OPTIONS})
+add_test(NAME probe_motion_session COMMAND probe_motion_session_tests)
+add_test(NAME probe_motion_session_held_out COMMAND probe_motion_session_tests 2917185653)
 add_executable(probe_board_tests test_onboard.c ../firmware/board/onboard.c ../firmware/board/gpio_lease.c
 			   ../firmware/resource/manager.c ../firmware/safety/session.c)
 target_include_directories(probe_board_tests PRIVATE mocks ../firmware)
