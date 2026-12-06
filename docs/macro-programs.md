@@ -2,6 +2,8 @@
 
 Build a trusted C module separately from the RP2350 probe firmware, upload it over Master, and explicitly start it. The ABI 1 execution slot is volatile and has one passive digital endpoint, with no output service or hardware event-to-output path. The optional flash store does not change the SRAM workflow. Cortex-emu and WASM are not involved on the physical probe.
 
+On `blackpill-connected`, passive starts require an endpoint in the current runtime pin map. Timed Macro starts are denied on that profile pending output-release qualification. The runtime-routed timed backend selects the routed receiver verifier, but that does not authorize or qualify timed drive. See the [runtime audit and ABI 3 design](macro-runtime-abi3.md).
+
 ## Build and run
 
 Install a probe firmware build that supports the macro commands once, using the normal [bench installation process](roadmap.md). Subsequent revisions use SRAM only. Run these commands at the repository root with Node.js, the installed host dependencies, and the Arm GNU toolchain. Set `SERIAL` to the Master probe's serial.

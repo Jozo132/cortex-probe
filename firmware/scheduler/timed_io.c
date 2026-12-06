@@ -88,7 +88,11 @@ uint16_t probe_timed_io_start(probe_session *session, const probe_gpio_io *gpio,
     uint32_t hz = clock_get_hz(clk_sys);
     if (hz < 1000000 || hz % 1000000 || !gpio || deadline > session->deadline_us ||
         !board_data_inputs_valid(mask | (UINT32_C(1) << input)) ||
+#if PROBE_RUNTIME_PINOUT
+        !probe_swd_master_routed_inputs(session, mask, time_us_64()))
+#else
         !probe_swd_master_locked_digital_inputs(session, mask, time_us_64()))
+#endif
         return STATUS_DENIED;
 
     if (cutoff_alarm < 0) {

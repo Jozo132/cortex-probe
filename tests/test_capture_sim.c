@@ -14,6 +14,7 @@ sim_dma_registers *dma_hw = &dma_registers;
 static sim_pio_registers pio_registers;
 static uint64_t now;
 static uint32_t input_word, pending;
+static unsigned macro_starts;
 static bool enabled;
 static struct {
     uint32_t *dest;
@@ -86,6 +87,14 @@ static void advance(probe_state *state, uint words) {
 }
 
 static probe_reply reply;
+static uint16_t macro_command(probe_session *session, const probe_gpio_io *gpio, const probe_packet *request,
+                              uint8_t *output, uint32_t *size, uint64_t stamp) {
+    (void)session; (void)gpio; (void)output; (void)size; (void)stamp;
+    assert(request->command == CMD_MACRO_START);
+    ++macro_starts;
+    return 0;
+}
+
 static uint16_t dispatch(probe_state *state, uint16_t command, const uint8_t *payload, uint32_t size) {
     static uint32_t id;
     const probe_packet request = {PROBE_VERSION, 0, command, ++id, size, payload};
@@ -119,10 +128,31 @@ static void start(probe_state *state) {
 }
 
 int main(void) {
-    probe_state state = {.capture_command = probe_capture_command, .quiesce = probe_capture_cancel};
+    probe_state state = {.capture_command = probe_capture_command, .quiesce = probe_capture_cancel,
+                         .macro_command = macro_command};
     const uint8_t authorize[] = {PROBE_OBSERVE, 0xd0, 7, 0, 0};
     const uint8_t finite[] = {0x10, 0x27, 0, 0, 16, 0, 1, 0, 0, 0, 1};
     assert(!dispatch(&state, CMD_AUTHORIZE, authorize, sizeof authorize));
+    uint8_t macro[27] = {0};
+    state.runtime_pinout = true;
+    assert(dispatch(&state, CMD_MACRO_START, macro, sizeof macro) == STATUS_DENIED && !macro_starts);
+    state.pinout_mask = 1u << 1;
+    macro[10] = 2;
+    assert(dispatch(&state, CMD_MACRO_START, macro, sizeof macro) == STATUS_DENIED && !macro_starts);
+    macro[10] = 1;
+    assert(!dispatch(&state, CMD_MACRO_START, macro, sizeof macro) && macro_starts == 1);
+    uint8_t timed_macro[42] = {0};
+    timed_macro[8] = 1;
+    timed_macro[9] = 2;
+    state.pinout_mask |= 1u << 2;
+    state.pinout_outputs = 1u << 2;
+    assert(dispatch(&state, CMD_MACRO_START, timed_macro, sizeof timed_macro) == STATUS_DENIED && macro_starts == 1);
+    macro[10] = 15;
+    assert(dispatch(&state, CMD_MACRO_START, macro, sizeof macro) == STATUS_DENIED && macro_starts == 1);
+    state.pinout_mask |= 1u << 15;
+    assert(!dispatch(&state, CMD_MACRO_START, macro, sizeof macro) && macro_starts == 2);
+    state.runtime_pinout = false;
+    assert(!dispatch(&state, CMD_MACRO_START, timed_macro, sizeof timed_macro) && macro_starts == 3);
     start(&state);
     assert(dispatch(&state, CMD_CAPTURE_START, finite, sizeof finite) == STATUS_CONFLICT);
     expect_ok(&state, CMD_STREAM_READ, 0);

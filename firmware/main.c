@@ -46,10 +46,9 @@ static size_t cpu_activity(uint8_t *data);
 static probe_state state = {.gpio_status = board_gpio_status,
     .internal_test = probe_internal_test, .platform_report = probe_platform_report,
     .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce,
-#if PROBE_RUNTIME_PINOUT
-    .runtime_pinout = true, .pinout_routes = probe_swd_master_routes, .pinout_swdio = 16, .pinout_swclk = 17
-#else
     .macro_command = probe_macro_command, .macro_active = probe_macro_active
+#if PROBE_RUNTIME_PINOUT
+    , .runtime_pinout = true, .pinout_routes = probe_swd_master_routes, .pinout_swdio = 16, .pinout_swclk = 17
 #endif
 #if PROBE_PROFILE_CONNECTED
     , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver
