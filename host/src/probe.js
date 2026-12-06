@@ -92,10 +92,12 @@ export class CortexProbe extends EventEmitter {
             }
             const request = this.#pending.get(packet.id);
             if (!request || request.command !== packet.command) return;
-            if (packet.flags === 1) request.resolve(packet.payload);
-            if (packet.flags === 3 && packet.payload.length === 2) {
+            if (packet.flags === 1) {
+                request.resolve(packet.payload);
+            } else if (packet.flags === 3 && packet.payload.length === 2) {
                 request.reject(new ProbeError(packet.payload.readUInt16LE(), packet.command));
-            }
+            } else return;
+            this.emit("response");
         }, () => this.emit("malformed")));
         transport.onDisconnect(error => this.#terminate(error ?? new Error("Probe disconnected")));
     }

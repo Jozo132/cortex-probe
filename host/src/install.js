@@ -1,12 +1,40 @@
 // @ts-check
 "use strict";
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const flashLayout = JSON.parse(readFileSync(new URL("../../boards/rp2350-flash-layout.json", import.meta.url), "utf8"));
 const { flashBase, applicationEnd, moduleEnd, eraseBytes } = flashLayout;
+
+/** @param {string} command @param {string[]} args
+ * @param {{cwd: string, capture?: boolean, timeoutMs: number}} options */
+export function runInstallCommand(command, args, { cwd, capture, timeoutMs }) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(command, args, { cwd,
+            stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit" });
+        let timedOut = false;
+        const timeout = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
+        child.once("exit", () => clearTimeout(timeout));
+        /** @type {Buffer[]} */
+        const chunks = [];
+        let bytes = 0;
+        child.stdout?.on("data", chunk => {
+            bytes += chunk.length;
+            if (bytes <= 1024 * 1024) chunks.push(chunk);
+            else child.kill();
+        });
+        child.once("error", reject);
+        child.once("close", (code, signal) => {
+            clearTimeout(timeout);
+            if (timedOut) reject(new Error(`${command} timed out after ${timeoutMs} ms`));
+            else if (bytes > 1024 * 1024) reject(new Error(`${command} exceeded stdout buffer limit`));
+            else if (code === 0) resolve(Buffer.concat(chunks).toString("utf8"));
+            else reject(new Error(`${command} ${args.join(" ")} exited with ${signal ?? code}`));
+        });
+    });
+}
 
 /** @param {string} root @param {string | undefined} explicit @param {string | undefined} cache
  * @param {(path: string) => boolean} [supportsUsb] */

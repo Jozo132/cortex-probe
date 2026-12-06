@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 import { CortexProbe } from "../src/index.js";
 import { SwdMemory } from "../src/swd.js";
 import { runSramAgent, STM32F103C8_LAYOUT } from "../src/stm32-sram-runner.js";
+import { createCampaignProgress } from "../src/campaign-progress.js";
 import {
     F103_FLASH_AGENT_AUTHORIZATION as policy,
     assertApprovedFlashSnapshot,
@@ -137,8 +138,11 @@ const phaseMemory = (phase, caller) => new class extends SwdMemory {
 let preflightMemory = phaseMemory("preflight", "flash CLI");
 const memory = createBufferedSramMemory(phaseMemory("execution", "runSramAgent"));
 let verificationMemory;
+const progress = createCampaignProgress();
+probe.on("response", progress.response);
 
 try {
+    progress.phase("flash agent preflight");
     for (let pin = 0; pin <= 28; pin++) {
         assert.equal((await probe.gpio.status(pin)).driver, 0, `GP${pin} has an active drive owner`);
     }
@@ -156,6 +160,7 @@ try {
     let beforeResume;
     const runStarted = performance.now();
     const capture = await runSramAgent({
+        progress,
         serial: authorization.serial,
         expectedUid: authorization.expectedUid,
         image: agentImage,
@@ -184,6 +189,7 @@ try {
     const agentResult = parseAgentResult(capture.result);
     assertSuccessfulAgentResult(agentResult, authorization.mode);
 
+    progress.phase("flash agent postflight");
     verificationMemory = phaseMemory("postflight", "flash CLI");
     await verificationMemory.open({ halfPeriodUs });
     const postflightStarted = performance.now();
@@ -239,8 +245,16 @@ try {
     console.log(JSON.stringify({ output: outputPath, mode: report.mode, pagesErased: agentResult.pagesErased,
         halfwordsProgrammed: agentResult.halfwordsProgrammed, flashPollReads: agentResult.flashPollReads,
         flashLocked: report.agent.flashLocked, cleanup: report.cleanup }));
+} catch (error) {
+    progress.failure(error);
+    throw error;
 } finally {
-    if (verificationMemory) await verificationMemory.close().catch(error => console.error("Postflight SWD release failed:", error));
-    if (preflightMemory) await preflightMemory.close().catch(error => console.error("Preflight SWD release failed:", error));
-    await probe.close();
+    try {
+        if (verificationMemory) await verificationMemory.close().catch(error => console.error("Postflight SWD release failed:", error));
+        if (preflightMemory) await preflightMemory.close().catch(error => console.error("Preflight SWD release failed:", error));
+        await probe.close();
+    } finally {
+        probe.off("response", progress.response);
+        progress.close();
+    }
 }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { CortexProbe, ProbeError } from "../src/index.js";
+import { createCampaignProgress } from "../src/campaign-progress.js";
 import { SwdMemory } from "../src/swd.js";
 import { runSramAgent } from "../src/stm32-sram-runner.js";
 
@@ -103,28 +104,42 @@ async function trial(options, fixture, seed, periodUs, routeIndex) {
     return { seed, timer: selected.timer, ...summarizeTrial(capture.result, probeResult, periodUs), release, observerRecovery: capture.cleanup };
 }
 
-async function campaign(options, fixture, probe, output) {
+export async function campaign(options, fixture, probe, output, runTrial = trial) {
+    const { progress } = options;
     const trials = [];
+    const seeds = Object.values(fixture.seeds);
     const run = async (period, repeats) => {
         const group = [];
-        for (let repeat = 0; repeat < repeats; repeat++) for (const seed of Object.values(fixture.seeds)) {
-            const measurement = await trial({ ...options, memory: new SwdMemory(probe) }, fixture, seed, period, repeat % 2);
+        for (let repeat = 0; repeat < repeats; repeat++) for (const seed of seeds) {
+            const started = performance.now();
+            const details = `seed ${seed}, ${(1000 / period).toFixed(3)} ksteps/s`;
+            progress.begin(details);
+            const measurement = await runTrial({ ...options, memory: new SwdMemory(probe) }, fixture, seed, period, repeat % 2);
             trials.push(measurement);
             group.push(measurement);
+            progress.complete(`${details} | ${measurement.pass ? "PASS" : `FAIL (${measurement.status})`}` +
+                ` | elapsed ${((performance.now() - started) / 1000).toFixed(2)} s`);
         }
         return group;
     };
     let firstFailure = -1, resultError, finalState;
     try {
+        progress.phase("initial sweep");
         for (const [index, period] of fixture.periodsUs.entries()) {
             if ((await run(period, 1)).some(result => !result.pass)) { firstFailure = index; break; }
         }
-        if (firstFailure >= 0) for (const period of fixture.periodsUs.slice(Math.max(0, firstFailure - 1), firstFailure + 2)) {
-            await run(period, 4);
+        if (firstFailure >= 0) {
+            const repeatPeriods = fixture.periodsUs.slice(Math.max(0, firstFailure - 1), firstFailure + 2);
+            progress.phase("repeat sweep");
+            progress.plan(trials.length + repeatPeriods.length * 4 * seeds.length);
+            for (const period of repeatPeriods) await run(period, 4);
         }
     } catch (error) {
+        progress.failure(error);
         resultError = error;
     } finally {
+        progress.end();
+        progress.phase("postflight: verifying Master and passive pins");
         try {
             const info = await probe.system.info();
             const pins = [];
@@ -132,18 +147,21 @@ async function campaign(options, fixture, probe, output) {
             finalState = { info, pins, passive: pins.every(pin => !pin.outputEnabled && !pin.pullUp && !pin.pullDown && !pin.driver) };
             assert.ok(finalState.passive, "Not all 16 probe HIL pins are passive");
         } catch (error) {
+            progress.failure(error);
             resultError = resultError ? new AggregateError([resultError, error], "Campaign and final verification failed") : error;
         }
         const grouped = [...new Set(trials.map(result => result.rateHz))];
         const verified = grouped.filter(rate => trials.filter(result => result.rateHz === rate).every(result => result.pass));
         const failing = trials.filter(result => !result.pass).map(result => result.rateHz);
+        progress.phase("writing campaign evidence");
         await writeFile(output, `${JSON.stringify({ experimental: true, serial: options.serial, uid: options.expectedUid,
             fixtureSha256: options.expectedAgentSha256, observerSha256: options.observerSha256, fixture,
             highestPassingHz: verified.length ? Math.max(...verified) : null,
                 lowestObservedFailingHz: failing.length ? Math.min(...failing) : null, trials, finalState,
                 error: resultError ? String(resultError.stack ?? resultError) : null }, null, 2)}\n`, { flag: "wx" });
+            progress.phase("campaign evidence written");
     }
-            if (resultError) throw resultError;
+    if (resultError) throw resultError;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -154,11 +172,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const fixture = JSON.parse(await readFile(fixtureUrl, "utf8"));
     const options = { serial, expectedUid, expectedAgentSha256, observerSha256, addresses: agentAddresses(directory),
         image: await readFile(join(directory, "agent.bin")), observerImage: await readFile(observerPath) };
-    const probe = await CortexProbe.connect({ serial });
+    const progress = createCampaignProgress();
+    let probe;
     try {
+        progress.phase("connecting and checking motion diagnostics");
+        progress.plan(fixture.periodsUs.length * Object.values(fixture.seeds).length);
+        probe = await CortexProbe.connect({ serial });
+        progress.response();
+        probe.on("response", progress.response);
         assert.equal((await probe.system.info()).profile, fixture.profile);
         assert.equal((await probe.system.capabilities()).stepDirQuadratureDiagnostics, true,
             "The installed firmware lacks the qualification build's motion diagnostics");
-        await campaign(options, fixture, probe, output);
-    } finally { await probe.close(); }
+        await campaign({ ...options, progress }, fixture, probe, output);
+    } finally {
+        progress.close();
+        probe?.off("response", progress.response);
+        await probe?.close();
+    }
 }

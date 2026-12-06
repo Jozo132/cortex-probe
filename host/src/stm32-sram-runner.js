@@ -370,9 +370,8 @@ function buildResidentRequest(job, sequence, previousSequence) {
     return request;
 }
 
-/** @param {import('./swd.js').SwdMemory} memory @param {number} resultAddress @param {number} completionValue @param {number} timeoutMs @param {number} pollIntervalMs @param {number} sessionDeadline */
-async function waitResidentResult(memory, resultAddress, completionValue, timeoutMs, pollIntervalMs, sessionDeadline) {
-    const deadline = Math.min(performance.now() + timeoutMs, sessionDeadline);
+/** @param {import('./swd.js').SwdMemory} memory @param {number} resultAddress @param {number} completionValue @param {number} deadline @param {number} pollIntervalMs @param {number} sessionDeadline */
+async function waitResidentResult(memory, resultAddress, completionValue, deadline, pollIntervalMs, sessionDeadline) {
     while (performance.now() < deadline) {
         if (await memory.read32(resultAddress) === completionValue) {
             const readStarted = performance.now();
@@ -398,8 +397,9 @@ async function stopResidentSession(memory, resultAddress, pollIntervalMs) {
     }
 }
 
-/** @param {import('./swd.js').SwdMemory} memory @param {object} addresses @param {Array<{mode: number, seed: number, seedMode: number, cases: Array<{itemCount: number, repetitions: number}>}>} jobs @param {number} jobTimeoutMs @param {number} sessionTimeoutMs @param {number} pollIntervalMs */
-async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessionTimeoutMs, pollIntervalMs) {
+/** @param {import('./swd.js').SwdMemory} memory @param {object} addresses @param {Array<{mode: number, seed: number, seedMode: number, cases: Array<{itemCount: number, repetitions: number}>}>} jobs @param {number} jobTimeoutMs @param {number} sessionTimeoutMs @param {number} pollIntervalMs
+ * @param {ReturnType<typeof import('./campaign-progress.js').createCampaignProgress>} [progress] */
+async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessionTimeoutMs, pollIntervalMs, progress) {
     const sessionStarted = performance.now();
     const sessionDeadline = sessionStarted + sessionTimeoutMs;
     const jobResults = [];
@@ -411,6 +411,8 @@ async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessio
     for (const [index, job] of jobs.entries()) {
         if (performance.now() >= sessionDeadline) throw new Error("SRAM resident session deadline exceeded");
         const sequence = index + 1;
+        const label = `resident job ${sequence}/${jobs.length}, seed ${job.seed}`;
+        progress?.phase(`preparing ${label}`, sessionDeadline);
         const request = buildResidentRequest(job, sequence, previousSequence);
         const requestWriteStarted = performance.now();
         await writeBuffer(memory, addresses.resultAddress, request);
@@ -433,8 +435,11 @@ async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessio
             await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_RUN);
         }
 
+        const deadline = Math.min(performance.now() + jobTimeoutMs, sessionDeadline);
+        progress?.phase(`running ${label}`, deadline);
         const { response, resultReadMs } = await waitResidentResult(memory, addresses.resultAddress, addresses.completionValue,
-            jobTimeoutMs, pollIntervalMs, sessionDeadline);
+            deadline, pollIntervalMs, sessionDeadline);
+        progress?.phase(`checking ${label}`, sessionDeadline);
         const roundTripMs = performance.now() - commitStarted;
         assert.equal(response.readUInt32LE(12), sequence, "Resident response sequence mismatch");
         assert.equal(response.readUInt32LE(496), RESIDENT_MAGIC, "Resident session marker was lost");
@@ -484,7 +489,8 @@ async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessio
  * connect?: (options: {serial: string}) => Promise<import('./index.js').CortexProbe>, halfPeriodUs?: number,
  * timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
  * request?: Buffer, quietMs?: number, beforeObserverResume?: (memory: import('./swd.js').SwdMemory) => Promise<void>,
- * afterAgentStart?: (memory: import('./swd.js').SwdMemory) => Promise<void>, resetObserverAfterAgent?: boolean}} options
+ * afterAgentStart?: (memory: import('./swd.js').SwdMemory) => Promise<void>, resetObserverAfterAgent?: boolean,
+ * progress?: ReturnType<typeof import('./campaign-progress.js').createCampaignProgress>}} options
  */
 async function runSramAgentTransaction(options, residentJobs = null) {
     if (!options || !/^[0-9a-f]{16}$/i.test(options.serial ?? "")) throw new Error("Select one explicit 16-hex-digit probe serial");
@@ -515,7 +521,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         }
     }
     const { paddedLength } = validateOptions({ ...options, expectedSha256: options.expectedAgentSha256 });
-    const { request } = options;
+    const { request, progress } = options;
     if (!residentJobs && request && (!Buffer.isBuffer(request) || request.length !== options.addresses.resultLength ||
         request.readUInt32LE(options.addresses.completionAddress - options.addresses.resultAddress) !== 0)) {
         throw new Error("Agent request must fill the result window and leave its completion word clear");
@@ -541,10 +547,15 @@ async function runSramAgentTransaction(options, residentJobs = null) {
     let cleanup = "not-started";
 
     try {
+        progress?.phase("fixture preflight and SRAM snapshot");
         if (!memory) {
             probe = await (options.connect ?? (args => CortexProbe.connect(args)))({ serial: options.serial });
             memory = createMemory(probe);
             ownsProbe = true;
+            if (progress) {
+                if (!options.connect) progress.response();
+                probe.on("response", progress.response);
+            }
         }
         await memory.open({ halfPeriodUs: expectedHalfPeriodUs });
         const probeInfo = await memory.probe.system.info();
@@ -569,6 +580,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         savedVtor = await memory.read32(STM32F103C8_LAYOUT.vtor);
         sramSnapshot = await memory.readMemory(STM32F103C8_LAYOUT.sramBase, STM32F103C8_LAYOUT.sramSize);
 
+        progress?.phase("uploading and verifying fixture");
         const paddedImage = Buffer.alloc(paddedLength);
         options.image.copy(paddedImage);
         modified = true;
@@ -589,7 +601,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         }
         if (residentJobs) {
             residentResult = await executeResidentJobs(memory, options.addresses, residentJobs,
-                jobTimeoutMs, sessionTimeoutMs, pollIntervalMs);
+                jobTimeoutMs, sessionTimeoutMs, pollIntervalMs, progress);
         } else {
             const requestBytes = request ?? Buffer.alloc(options.addresses.resultLength);
             await writeBuffer(memory, options.addresses.resultAddress, requestBytes);
@@ -605,6 +617,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
             halted = false;
 
             const deadline = performance.now() + timeoutMs;
+            progress?.phase("running fixture", deadline);
             await options.afterAgentStart?.(memory);
             if (quietMs) await delay(quietMs);
             let stopped = false;
@@ -629,13 +642,16 @@ async function runSramAgentTransaction(options, residentJobs = null) {
             if (await memory.read32(options.addresses.completionAddress) !== options.addresses.completionValue) {
                 throw new Error("SRAM agent halted without publishing its completion marker");
             }
+            progress?.phase("reading fixture result");
             resultBytes = await memory.readMemory(options.addresses.resultAddress, options.addresses.resultLength);
         }
     } catch (error) {
         transactionError = error;
+        progress?.failure(error);
     }
 
     if (memory && (halted || haltRequested || modified)) {
+        progress?.phase("restoring target and verifying observer");
         try {
             if (modified && options.resetObserverAfterAgent) {
                 await options.beforeObserverResume?.(memory);
@@ -660,13 +676,16 @@ async function runSramAgentTransaction(options, residentJobs = null) {
             }
             halted = false;
             haltRequested = false;
+            progress?.phase(`restoration complete: ${cleanup}`);
         } catch (error) {
+            progress?.phase("restoration failed; recovering pinned observer");
             try {
                 await options.beforeObserverResume?.(memory);
                 await resetToObserver({ memory, observerImage: options.observerImage, observerSha256: options.observerSha256,
                     expectedUid: options.expectedUid, expectedDeviceId, expectedClockHz, timeoutMs: 5000,
                     pollIntervalMs, observerTimeoutMs });
                 cleanup = "reset-to-pinned-flash-observer";
+                progress?.phase(`recovery complete: ${cleanup}`);
                 cleanupError = new Error(`SRAM/core restoration failed; pinned flash observer reset and verified: ${error instanceof Error ? error.message : String(error)}`);
             } catch (recoveryError) {
                 cleanupError = new AggregateError([error, recoveryError], "SRAM/core restore and pinned flash observer recovery failed");
@@ -682,6 +701,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
     if (ownsProbe && probe) {
         try { await probe.close(); }
         catch (error) { cleanupError ??= error; }
+        if (progress) probe.off("response", progress.response);
     }
     if (transactionError && cleanupError) throw new AggregateError([transactionError, cleanupError], `SRAM agent failed; cleanup: ${cleanup}`);
     if (transactionError) throw transactionError;

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { createCampaignProgress } from "../src/campaign-progress.js";
 import { runSramAgent, runSramAgentResident, STM32F103C8_LAYOUT as layout } from "../src/stm32-sram-runner.js";
 
 const residentMagic = 0x52534d31;
@@ -279,7 +280,23 @@ test("bounds resident jobs and restores after a resident job deadline", async t 
 
 test("times out a nonreturning agent and restores the observer without retrying execution", async () => {
     const fixture = createFixture({ hang: true });
-    await assert.rejects(runSramAgent(optionsFor(fixture, { timeoutMs: 10 })), /execution timeout/);
+    const lines = [];
+    let advance = 0;
+    const progress = createCampaignProgress({ now: () => performance.now() + advance,
+        write: line => { lines.push(line); return true; } });
+    progress.plan(2);
+    progress.begin("seed 42");
+    progress.complete("PASS");
+    progress.begin("seed 7");
+    try {
+        await assert.rejects(runSramAgent(optionsFor(fixture, { timeoutMs: 10, progress, afterAgentStart: async () => {
+            advance = 16000;
+            progress.heartbeat();
+        } })), /execution timeout/);
+    } finally { progress.close(); }
+    const output = lines.join("");
+    assert.match(output, /Trial 2\/2 seed 7 \| running fixture \| no confirmed device response yet \| deadline in 0 s\n/);
+    assert.match(output, /execution timeout \| last completed trial 1\/2 \(seed 42\)\n.*restoring target.*\n.*restoration complete:/);
     assert.equal(digest(fixture.sram.subarray(0x400, 0x5000)), digest(fixture.beforeAgentWorkspace));
     assert.equal(fixture.debug.resetCount, 0);
     assert.equal(fixture.debug.closeCount, 1);

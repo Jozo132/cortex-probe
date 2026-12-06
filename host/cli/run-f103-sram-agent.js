@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runSramAgent } from "../src/stm32-sram-runner.js";
+import { withCampaignProgress } from "../src/campaign-progress.js";
 
 const [serial, expectedUid, directory, expectedAgentSha256, seedText, output, modeText = "dma", ...extra] = process.argv.slice(2);
 assert.ok(serial && expectedUid && directory && expectedAgentSha256 && seedText && output && !extra.length,
@@ -37,9 +38,9 @@ const request = Buffer.alloc(addresses.resultLength);
 const image = await readFile(join(directory, "agent.bin"));
 const observerImage = await readFile(new URL("../../targets/stm32f103c8/pinout-observer/.wicro/build/firmware.bin", import.meta.url));
 const quietMs = 100;
-const capture = await runSramAgent({ serial, expectedUid, image, expectedAgentSha256, observerImage,
+const capture = await withCampaignProgress(progress => runSramAgent({ progress, serial, expectedUid, image, expectedAgentSha256, observerImage,
     observerSha256: "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375",
-    addresses, request, quietMs });
+    addresses, request, quietMs }));
 const { result, ...metadata } = capture;
 const fields = ["effectiveSeed", "itemCount", "repetitions", "status", "flags", "measurementOverheadCycles",
     "primaryCycles", "secondaryCycles", "expectedChecksum", "forwardChecksum", "reverseChecksum", "timerTicks"];

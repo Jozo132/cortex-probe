@@ -3,7 +3,6 @@
 "use strict";
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -12,8 +11,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getDeviceList, InEndpoint, OutEndpoint } from "usb";
 import { CortexProbe, listProbes } from "../src/index.js";
-import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, selectPicotool, uf2SectorSpan, validateUf2 } from "../src/install.js";
+import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, runInstallCommand, selectPicotool, uf2SectorSpan, validateUf2 } from "../src/install.js";
 import { listUsbDevices, waitForBootsel } from "../src/serial.js";
+import { createCampaignProgress } from "../src/campaign-progress.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({ options: {
@@ -57,23 +57,40 @@ const report = { schemaVersion: 1, startedAt: new Date().toISOString(), status: 
     limitations: ["Wiring, power and target electrical behavior are not verified", "ROM and pre-application pin behavior is not verified",
         "Flash size is operator-supplied; picotool size is a content-based guess", "No target access was performed"] };
 let stage = "detect";
+const progress = createCampaignProgress();
+/** @param {string} next */
+function phase(next) {
+    stage = next;
+    progress.phase(`installation: ${stage}`);
+}
 /** @param {string} command @param {string[]} args @param {boolean} [capture] */
-function run(command, args, capture = false) {
-    return execFileSync(command, args, { cwd: root, encoding: "utf8", timeout: 600000,
-        stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit" });
+async function run(command, args, capture = false) {
+    const timeoutMs = 600000;
+    progress.phase(`installation: ${stage} (${command === picotool ? "picotool" : command === process.execPath ? "node" : command} ${args[0]})`,
+        performance.now() + timeoutMs);
+    const result = await runInstallCommand(command, args, { cwd: root, capture, timeoutMs });
+    progress.phase(`installation: ${stage}`);
+    return result;
+}
+async function connect() {
+    const probe = await CortexProbe.connect({ serial, ...usb });
+    progress.response();
+    probe.on("response", progress.response);
+    return probe;
 }
 /** @param {string} path */
 async function digest(path) { return createHash("sha256").update(await readFile(path)).digest("hex"); }
 async function detect() {
     const state = classifyProbe(await listUsbDevices(), await listProbes(usb), serial, usb);
     return classifyResponsiveProbe(state, async () => {
-        const probe = await CortexProbe.connect({ serial, ...usb });
+        const probe = await connect();
         try { return await probe.system.info(); }
         finally { await probe.close(); }
     });
 }
 async function reconnect() {
     const deadline = performance.now() + 15000;
+    progress.phase("installation: reconnecting to application", deadline);
     do {
         const ports = (await listProbes(usb)).filter(device => device.serial.toLowerCase() === serial.toLowerCase());
         if (await detect() === "application" && ports.length === 1 && ports[0].master && ports[0].tunnel) return ports[0];
@@ -109,30 +126,33 @@ async function checkDap() {
                 await new Promise((resolve, reject) => out.transfer(Buffer.from(command), error => error ? reject(error) : resolve(undefined)));
                 const response = await new Promise((resolve, reject) => input.transfer(64, (error, data) => error ? reject(error) : resolve(data)));
                 assert.deepEqual(response, Buffer.from(expected));
+                progress.response();
             }
         } finally { await new Promise((resolve, reject) => dap.release(true, error => error ? reject(error) : resolve(undefined))); }
     } finally { device.close(); }
 }
 
-await mkdir(output, { recursive: true });
 try {
+    phase("detect");
+    await mkdir(output, { recursive: true });
     await executeInstall({
         detect: async () => { report.detectedState = await detect(); return report.detectedState; },
         enterRom: async () => {
-            stage = "enter-rom";
-            const probe = await CortexProbe.connect({ serial, ...usb });
+            phase("enter-rom");
+            const probe = await connect();
             try { report.previousIdentity = await probe.system.info(); await probe.system.enterBootsel({ confirm: true }); }
             finally { await probe.close(); }
             assert.ok(await waitForBootsel(serial), "Matching ROM device did not appear");
         },
         inspect: async () => {
-            stage = "inspect-rom";
+            phase("inspect-rom");
             assert.equal(await detect(), "rom", "Selected ROM identity is missing or ambiguous");
-            const info = run(picotool, ["info", "-a", ...rom], true);
+            const info = await run(picotool, ["info", "-a", ...rom], true);
             const revision = /^\s*revision:\s*(\S+)/m.exec(info)?.[1];
             const packageName = /^\s*package:\s*(\S+)/m.exec(info)?.[1];
             assert.equal(revision, "A2", "Expected verified RP2350 A2 revision");
             assert.equal(packageName, "QFN60", "Expected RP2350A QFN60 package");
+            progress.response();
             const guess = /^\s*flash size:\s*(\d+)K\s*$/m.exec(info);
             if (guess) {
                 report.flashSize.picotoolGuessBytes = Number(guess[1]) * 1024;
@@ -141,19 +161,19 @@ try {
             report.silicon = { revision, package: packageName, rawInfo: info };
         },
         buildAndTest: async () => {
-            stage = "build-and-test";
+            phase("build-and-test");
             if (values["firmware-image"]) {
                 await copyFile(resolve(values["firmware-image"]), image);
                 report.expectedBuildId = expectedBuildId;
             } else {
                 const sdk = values["sdk-path"] ? [`-DPICO_SDK_PATH=${resolve(values["sdk-path"])}`] : [];
-                run("cmake", ["-S", ".", "-B", build, `-DPROBE_PROFILE=${profile}`, `-DPROBE_BUILD_ID=${buildId}`,
+                await run("cmake", ["-S", ".", "-B", build, `-DPROBE_PROFILE=${profile}`, `-DPROBE_BUILD_ID=${buildId}`,
                     "-DPROBE_MACRO_STORE_SERIAL=", `-DPROBE_USB_VID=0x${usb.vid}`, `-DPROBE_USB_PID=0x${usb.pid}`, ...sdk]);
-                run("cmake", ["--build", build]);
-                run("cmake", ["-S", "tests", "-B", "build-tests"]);
-                run("cmake", ["--build", "build-tests"]);
-                run("ctest", ["--test-dir", "build-tests", "--output-on-failure"]);
-                run("npm", ["--prefix", "host", "test"]);
+                await run("cmake", ["--build", build]);
+                await run("cmake", ["-S", "tests", "-B", "build-tests"]);
+                await run("cmake", ["--build", "build-tests"]);
+                await run("ctest", ["--test-dir", "build-tests", "--output-on-failure"]);
+                await run("npm", ["--prefix", "host", "test"]);
                 await copyFile(join(build, "cortex_probe.uf2"), image);
                 report.verification.software = true;
             }
@@ -161,15 +181,16 @@ try {
             report.imageSha256 = await digest(image);
         },
         backup: async () => {
-            stage = "backup";
+            phase("backup");
             assert.equal(await detect(), "rom", "Selected ROM identity changed before backup");
             const imageBytes = await readFile(image);
             const range = validateUf2(imageBytes, flashBytes);
             const span = uf2SectorSpan(range.minAddress, range.maxAddressExclusive);
             const start = values["fast-iteration"] ? span.start : 0x10000000;
             const end = values["fast-iteration"] ? span.end : 0x10000000 + flashBytes;
-            run(picotool, ["save", "-r", `0x${start.toString(16)}`, `0x${end.toString(16)}`, "-v", backup, ...rom]);
+            await run(picotool, ["save", "-r", `0x${start.toString(16)}`, `0x${end.toString(16)}`, "-v", backup, ...rom]);
             assert.equal((await stat(backup)).size, end - start, "Incomplete flash backup range");
+            progress.response();
             report.preflash = { path: backup, sha256: await digest(backup), bytes: end - start, startAddress: start,
                 scope: values["fast-iteration"] ? "image-sector-span" : "full-flash", verifiedReadback: true };
             const preserved = preserveUf2Sectors(imageBytes, await readFile(backup), flashBytes, start);
@@ -178,16 +199,18 @@ try {
             report.preservedImageSha256 = await digest(preservedImage);
         },
         flash: async () => {
-            stage = "flash";
+            phase("flash");
             assert.equal(await detect(), "rom", "Selected ROM identity changed before flash");
-            run(picotool, ["load", "-u", "-v", preservedImage, ...rom]);
+            await run(picotool, ["load", "-u", "-v", preservedImage, ...rom]);
+            progress.response();
             report.verification.flashReadback = true;
         },
-        reboot: async () => { stage = "reboot"; run(picotool, ["reboot", ...rom]); },
+        reboot: async () => { phase("reboot"); await run(picotool, ["reboot", ...rom]); },
         verify: async () => {
-            stage = "verify-application";
+            phase("verify-application");
             report.ports = await reconnect();
-            const probe = await CortexProbe.connect({ serial, ...usb });
+            phase("verify-application");
+            const probe = await connect();
             try {
                 report.identity = await probe.system.info();
                 assert.equal(report.identity.buildId, expectedBuildId);
@@ -208,15 +231,16 @@ try {
                     protected: report.diagnostics.results.filter((/** @type {{status: string}} */ item) => item.status === "protected").length
                 };
             } finally { await probe.close(); }
-            report.tunnel = JSON.parse(run(process.execPath, ["host/cli/cortex-probe.js", "tunnel", "loopback",
+            report.tunnel = JSON.parse(await run(process.execPath, ["host/cli/cortex-probe.js", "tunnel", "loopback",
                 "--serial", serial, "--vid", usb.vid, "--pid", usb.pid], true));
             assert.equal(report.tunnel.softwareLoopback, true);
+            progress.response();
             await checkDap();
             report.verification.cdcInterfaces = [0, 2];
             report.verification.dapIdentificationAndProfileConnect = true;
         },
         promote: async () => {
-            stage = "promote";
+            phase("promote");
             if (values["firmware-image"]) {
                 report.status = "passed";
                 return;
@@ -234,10 +258,14 @@ try {
 } catch (error) {
     report.failedStage = stage;
     report.error = error instanceof Error ? error.message : String(error);
-    console.error(`${stage}: ${report.error}`);
+    progress.failure(error);
     process.exitCode = 1;
 } finally {
-    report.finishedAt = new Date().toISOString();
-    await writeFile(join(output, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-    console.log(`Installation report: ${join(output, "report.json")}`);
+    try {
+        progress.phase("installation: writing report");
+        report.finishedAt = new Date().toISOString();
+        await writeFile(join(output, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+        progress.phase("installation report written");
+        console.log(`Installation report: ${join(output, "report.json")}`);
+    } finally { progress.close(); }
 }

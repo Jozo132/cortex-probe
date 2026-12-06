@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runSramAgentResident } from "../src/stm32-sram-runner.js";
+import { withCampaignProgress } from "../src/campaign-progress.js";
 
 const [serial, expectedUid, directory, expectedAgentSha256, seedText, output, ...extra] = process.argv.slice(2);
 assert.ok(serial && expectedUid && directory && expectedAgentSha256 && seedText && output,
@@ -67,8 +68,8 @@ const observerImage = await readFile(new URL("../../targets/stm32f103c8/pinout-o
 const observerSha256 = "9f6693551c9402a870e25bb608e7eb7c26ee9b3343057d23c924d1ed8dd75375";
 const jobTimeoutMs = 5000;
 const sessionTimeoutMs = 120000;
-const capture = await runSramAgentResident({ serial, expectedUid, image, expectedAgentSha256, observerImage,
-    observerSha256, addresses, jobs: definitions, jobTimeoutMs, sessionTimeoutMs });
+const capture = await withCampaignProgress(progress => runSramAgentResident({ progress, serial, expectedUid, image,
+    expectedAgentSha256, observerImage, observerSha256, addresses, jobs: definitions, jobTimeoutMs, sessionTimeoutMs }));
 const { resident, ...metadata } = capture;
 const resultFields = ["effectiveSeed", "itemCount", "repetitions", "status", "flags", "measurementOverheadCycles",
     "primaryCycles", "secondaryCycles", "expectedChecksum", "forwardChecksum", "reverseChecksum", "timerTicks"];
