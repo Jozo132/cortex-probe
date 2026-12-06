@@ -195,7 +195,7 @@ test('Master executes ABI 3 scheduled-output services with bounded callbacks', {
     try {
         const runner = join(directory, 'runner.elf'), module = join(directory, 'module.elf');
         const pkg = join(directory, 'module.bin'), manifest = join(directory, 'manifest.json');
-        run('arm-none-eabi-gcc', [...flags, '-fno-builtin', '-DPROBE_PROFILE_CONNECTED=1',
+        run('arm-none-eabi-gcc', [...flags, '-fno-builtin', '-DPROBE_PROFILE_CONNECTED=1', '-DPROBE_MACRO_V3_TIMED_OFFLINE_TEST=1',
             '-Wl,-T,tests/macro_timed_runner.ld', '-o', runner, 'tests/macro_timed_runner.c',
             'firmware/macro/runtime.c', 'firmware/macro/module.c', 'firmware/protocol/wire.c',
             'firmware/protocol/dispatch.c', 'firmware/board/gpio_lease.c', 'firmware/resource/manager.c',
@@ -294,11 +294,28 @@ test('Master executes ABI 3 Thumb code with named inputs and reset globals', { t
         const probe = await openRunner(runner);
         let stage = 'observe';
         try {
+            const lease = Buffer.alloc(4);
+            lease.writeUInt32LE(250);
+            await probe.request(0x0400, lease);
+            const production = await probe.macros.capabilitiesV3();
+            assert.equal(production.services & 4, 0);
+            const productionBase = `0x${production.loadAddress.toString(16)}`;
+            run('arm-none-eabi-gcc', [...flags, `-Wl,-T,firmware/macro/module-v3.ld,--defsym,MACRO_BASE=${productionBase}`,
+                '-o', module, 'tests/macro_v3_timed_fixture.c']);
+            writeFileSync(manifest, JSON.stringify({ name: 'timed', version: 1, capture: 'timed', maxSamples: 4,
+                endpoints: ['input', 'output'], parameters: [{ name: 'mode', type: 'u32', min: 0, max: 3 }],
+                results: [{ name: 'admission', type: 'u32', min: 0, max: 4 }, { name: 'done', type: 'u32', min: 0, max: 4 }] }));
+            run(process.execPath, ['host/tools/pack-macro-v3.mjs', module, pkg, productionBase, manifest]);
+            await probe.macros.load(readFileSync(pkg));
+            await assert.rejects(probe.macros.startV3({ bindings: { input: 1, output: 2 }, parameters: { mode: 0 },
+                durationMs: 100, samples: 4 }), error => error instanceof ProbeError && error.status === 3);
+            await probe.safety.release();
             await probe.safety.observe(15000);
             stage = 'capabilities';
             const capabilities = await probe.macros.capabilitiesV3();
             assert.equal(capabilities.codeBytes, 65536);
             assert.equal(capabilities.dataBytes, 16384);
+            assert.equal(capabilities.services & 4, 0);
             assert.equal(capabilities.dataAddress, capabilities.loadAddress + 81920);
             const base = `0x${capabilities.loadAddress.toString(16)}`;
             run('arm-none-eabi-gcc', [...flags, `-Wl,-T,firmware/macro/module-v3.ld,--defsym,MACRO_BASE=${base}`,

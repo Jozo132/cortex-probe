@@ -72,7 +72,7 @@ static bool v3_level(macro_v3_context *context, uint32_t endpoint, bool *value) 
 }
 
 static uint32_t v3_pulse(macro_v3_context *context, uint32_t endpoint, uint32_t at, uint32_t width, uint32_t level) {
-#if PROBE_PROFILE_CONNECTED && !PROBE_RUNTIME_PINOUT
+#if defined(PROBE_MACRO_V3_TIMED_OFFLINE_TEST) && PROBE_PROFILE_CONNECTED && !PROBE_RUNTIME_PINOUT
     if (context != &run.v3_context || !run.v3 || !probe_macro_active() || !run.timed || !run.pulse_allowed || endpoint != 2)
         return MACRO_PULSE_DENIED;
     uint32_t status = probe_timed_io_pulse(at, width, level);
@@ -86,7 +86,7 @@ static uint32_t v3_pulse(macro_v3_context *context, uint32_t endpoint, uint32_t 
 }
 
 static const macro_v3_services v3_services = {1, sizeof(macro_v3_services), MACRO_V3_CAPTURE | MACRO_V3_EDGES
-#if PROBE_PROFILE_CONNECTED && !PROBE_RUNTIME_PINOUT
+#if defined(PROBE_MACRO_V3_TIMED_OFFLINE_TEST) && PROBE_PROFILE_CONNECTED && !PROBE_RUNTIME_PINOUT
                                               | MACRO_V3_TIMED
 #endif
                                               , v3_parameter, v3_result, v3_level, v3_pulse};
@@ -630,7 +630,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
             if (!manifest[0] || probe_get16(manifest + 4) != MACRO_V3_ABI) return STATUS_CONFLICT;
             bool timed = probe_get16(manifest + 6) == MACRO_V3_TIMED;
             if (session->mode != (timed ? PROBE_COOPERATIVE : PROBE_OBSERVE)) return STATUS_DENIED;
-#if !PROBE_PROFILE_CONNECTED || PROBE_RUNTIME_PINOUT
+#if !defined(PROBE_MACRO_V3_TIMED_OFFLINE_TEST) || !PROBE_PROFILE_CONNECTED || PROBE_RUNTIME_PINOUT
             if (timed) return STATUS_UNSUPPORTED;
 #endif
             if (request->size < 12 || data[6] != manifest[52] || data[7] != manifest[53] ||
@@ -653,7 +653,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
             if (edges && deadline > session->deadline_us) deadline = session->deadline_us;
             uint16_t status;
             if (timed) {
-#if PROBE_PROFILE_CONNECTED && !PROBE_RUNTIME_PINOUT
+#if defined(PROBE_MACRO_V3_TIMED_OFFLINE_TEST) && PROBE_PROFILE_CONNECTED && !PROBE_RUNTIME_PINOUT
                 uint32_t duration = probe_get32(data);
                 if (duration < 10 || duration > 10000) return STATUS_INVALID;
                 deadline = now + (uint64_t)duration * 1000;
