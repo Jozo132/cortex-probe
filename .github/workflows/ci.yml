@@ -18,10 +18,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
       - if: runner.os == 'Windows'
         run: Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\LLVM\bin'
-      - run: cmake -S tests -B build-tests
-      - run: cmake --build build-tests --config Debug
-      - run: ctest --test-dir build-tests --build-config Debug --output-on-failure
-      - run: npm --prefix host run test:emu
+      - run: node scripts/ci.cjs native
   host:
     runs-on: ubuntu-latest
     steps:
@@ -34,8 +31,7 @@ jobs:
           cache: npm
           cache-dependency-path: host/package-lock.json
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld gcc-arm-none-eabi libnewlib-arm-none-eabi
-      - run: node tools/cortex-emu/scripts/build.js
-      - run: npm --prefix host ci && npm --prefix host test
+      - run: node scripts/ci.cjs host
       - uses: actions/upload-artifact@v4
         with:
           name: cortex-probe-browser
@@ -45,10 +41,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib ninja-build
       - run: git clone --depth 1 --branch 2.2.0 https://github.com/raspberrypi/pico-sdk.git "$RUNNER_TEMP/pico-sdk"
       - run: git -C "$RUNNER_TEMP/pico-sdk" submodule update --init --depth 1 lib/tinyusb
-      - run: cmake -S . -B build -G Ninja -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk" && cmake --build build
+      - run: PICO_SDK_PATH="$RUNNER_TEMP/pico-sdk" node scripts/ci.cjs firmware
       - uses: actions/upload-artifact@v4
         with:
           name: cortex-probe-rp2350a

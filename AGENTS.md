@@ -26,5 +26,6 @@ Organize the roadmap around Cortex-M emulation capabilities and reusable probe o
 
 ## Commits and history
 
+- Use repository-relative paths in commit subjects, bodies, and newly added text. Do not record Linux, macOS, Windows, or UNC workstation checkout paths. URLs and legitimate system tool paths are allowed.
 - Commit at major verified checkpoints. Each commit should deliver one independently testable capability or fix. Name it for the capability or defect, not the workload that exposed it. Write a detailed body covering the evidence, design boundary, exact verification commands and results, and remaining limits.
 - Before rewriting history, verify both worktrees, the recorded submodule pin, and the upstream boundary. Commit and verify submodule changes first, then update the parent pin in a separate commit. Never rewrite upstream history or push without authorization.

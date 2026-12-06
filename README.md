@@ -30,6 +30,36 @@ Look for `"outcome": "match"`. The fixture covers 41 ordered observations, inclu
 
 To run **firmware** in the emulator, follow the [baseline-versus-candidate walkthrough](docs/characterization.md#offline-baseline-versus-candidate-elf). It includes two buildable ELFs, a scenario with defined inputs and expected outputs, and a CLI suitable for CI.
 
+## Local Git checks
+
+Install Node 22, CMake, Ninja, a native C compiler, Clang/LLD, Arm GNU with
+newlib, and Pico SDK 2.2.0 with TinyUSB initialized. From a fresh clone,
+initialize `tools/cortex-emu`, set `PICO_SDK_PATH` to your local SDK checkout,
+and run `node scripts/git-checks.cjs install` at the repository root. For an
+offline firmware build, set `PICOTOOL_FETCH_FROM_GIT_PATH` to the directory
+containing a preinstalled `picotool` package before setup. Set these local
+paths to values that also work outside the repository. Setup preserves and
+chains existing `commit-msg` and `pre-push` hooks. Rerun it after relocating the
+clone or changing its Node or SDK installation.
+
+Install the emulator's hooks separately, including in the submodule if you
+push from there. Its README lists its formatter prerequisite and setup command.
+
+An ordinary Git push lists outgoing commits, checks their messages and added
+text for workstation paths, then runs `node scripts/ci.cjs` in a temporary
+checkout of each outgoing tip. The snapshot checks out the recorded emulator
+revision, using the local submodule object store when possible. This does not
+publish that revision: push the emulator commit first so hosted CI can fetch it.
+The local gates are native CTest and emulator WASM tests, the host SDK and
+browser build and tests, and the RP2350A firmware build. Use
+`node scripts/ci.cjs native`, `host`, or `firmware` to reproduce one hosted job.
+
+The local push hook does not replace the hosted Windows build, clean hosted
+toolchain setup, submodule fetch, or artifact uploads. Set the GitHub ruleset
+to require the CI checks `native-and-wasm (ubuntu-latest)`,
+`native-and-wasm (windows-latest)`, `host`, and `rp2350a` on protected branches.
+Require pull requests as well if direct pushes must not bypass hosted CI.
+
 ## Hardware coverage
 
 **37 of the 43 routes in the Profile A matrix have matched silicon observations in emulator replay.** The GPIO and alternate-function campaign covers 36 routes, and the separate ADC campaign adds one. Two I²C routes are inconclusive and four entries are blocked by wiring or debug access. These counts describe the connected bench; they are not a percentage of the entire STM32F103. [Route matrix](host/targets/profile-a-gpio-af-matrix.json) · [Coverage by route](docs/profile-a-gpio-af-20261205.md)
