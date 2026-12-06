@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { resolveTargetPinout, resolveTimerFixture } from '../src/pinout.js';
+import { normalizePinout, resolveTargetPinout, resolveTimerFixture } from '../src/pinout.js';
 import { validateBoardPolicy } from '../src/targets.js';
 
 const load = async (path) => JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8'));
@@ -55,7 +55,7 @@ test('Profile A catalogue fit does not imply a physical connection', async () =>
 
 test('the runtime loader reports absent and unsupported data', async () => {
     await assert.rejects(resolveTargetPinout(target, { signals, catalogue: fileURLToPath(new URL('.', import.meta.url)) }), { code: 'missing-data' });
-    await assert.rejects(resolveTargetPinout({ ...target, pinout: { ...target.pinout, vendor: 'rp' } }, { signals }), { code: 'unsupported-data' });
+    await assert.rejects(resolveTargetPinout({ ...target, pinout: { ...target.pinout, vendor: '../rp' } }, { signals }), { code: 'missing-data' });
 });
 
 test('catalogue solutions agree with the recorded Profile A TIM1 route matrix', async () => {
@@ -88,4 +88,70 @@ test('catalogue solutions agree with the recorded Profile A TIM1 route matrix', 
         if (hil) assert.equal(line.position, String(hil.packagePin), line.fixtureSignal);
     }
     assert.equal(hilLines.get('D11').targetPin, 'PB6');
+});
+
+for (const [family, die, swap] of [
+    ['stm32f0', 'stm32f030c6', true], ['stm32f3', 'stm32f301c6', true],
+    ['stm32f4', 'stm32f401cb', false], ['stm32f7', 'stm32f722ic', true],
+    ['stm32c0', 'stm32c011d6', true], ['stm32g0', 'stm32g030c6', true],
+    ['stm32g4', 'stm32g431c6', true], ['stm32h7', 'stm32h723ve', true],
+    ['stm32l4', 'stm32l412c8', true], ['stm32u5', 'stm32u535cb', true],
+]) {
+    test(`${family} catalogue resolves conventional AF and available swaps`, async () => {
+        const document = await load(`../../tools/mcu_data_generated/data/stm32/mcu/${die}.json`);
+        const pkg = document.packages[0];
+        const device = pkg.variant.replace(/[xX]/g, '6');
+        const candidate = { ...target, id: `test.${die}`, silicon: { ...target.silicon, device, package: pkg.name },
+            pinout: { vendor: 'stm32', die } };
+        const normalized = normalizePinout(document, { device, packageName: pkg.name });
+        const afRoute = normalized.routes.find(route => route.af !== undefined);
+        assert.ok(afRoute);
+        const afResult = await resolveTargetPinout(candidate, { signals: [afRoute.signal] });
+        assert.ok(afResult.solutions.some(solution => solution.routes[0].pad === afRoute.pad && solution.routes[0].af === afRoute.af));
+        if (swap) {
+            const route = normalized.routes.find(item => Object.entries(item.requires).some(([field, value]) => field.endsWith('.SWAP') && value === 1));
+            assert.ok(route);
+            const result = await resolveTargetPinout(candidate, { signals: [route.signal], configuration: route.requires });
+            assert.ok(result.solutions.some(solution => solution.routes[0].pad === route.pad));
+        }
+    });
+}
+
+test('H7 analog companion routes are retained without inventing switch requirements', async () => {
+    const document = await load('../../tools/mcu_data_generated/data/stm32/mcu/stm32h723ve.json');
+    const pkg = document.packages[0];
+    const routes = normalizePinout(document, { device: pkg.variant.replace(/[xX]/g, '6'), packageName: pkg.name }).routes;
+    assert.ok(routes.some(route => route.pad === 'PC2_C' && route.analog === true));
+});
+
+test('RP2350 catalogue resolves independently of STM32 naming', async () => {
+    const document = await load('../../tools/mcu_data_generated/data/rp/mcu/rp2350a.json');
+    const pkg = document.packages[0];
+    const device = pkg.variant.replace(/[xX]/g, '6');
+    const candidate = { ...target, id: 'test.rp2350a', silicon: { ...target.silicon, device, package: pkg.name },
+        pinout: { vendor: 'rp', die: 'rp2350a' } };
+    const route = normalizePinout(document, { device, packageName: pkg.name }).routes.find(item => item.af !== undefined);
+    assert.ok(route);
+    const result = await resolveTargetPinout(candidate, { signals: [route.signal] });
+    assert.equal(result.family, 'rp2350');
+    assert.ok(result.solutions.some(solution => solution.routes[0].pad === route.pad));
+});
+
+test('rejects the malformed RP2040 AF value instead of silently dropping it', async () => {
+    const document = await load('../../tools/mcu_data_generated/data/rp/mcu/rp2040.json');
+    assert.throws(() => normalizePinout(document, { device: 'RP2040', packageName: 'QFN56' }), { code: 'unsupported-data' });
+});
+
+test('different orderable package variants select their own bondouts', async () => {
+    const document = await load('../../tools/mcu_data_generated/data/stm32/mcu/stm32f401cb.json');
+    const packages = document.packages.map(pkg => normalizePinout(document, {
+        device: pkg.variant.replace(/[xX]/g, '6'), packageName: pkg.name,
+    }));
+    assert.ok(packages.length >= 2);
+    assert.notEqual(packages[0].package, packages[1].package);
+    assert.notEqual(packages[0].variant, packages[1].variant);
+});
+
+test('fixture matching reports search exhaustion instead of an incorrect mismatch', async () => {
+    await assert.rejects(resolveTimerFixture(target, fixture, { maxSearchNodes: 1 }), { code: 'search-limit' });
 });

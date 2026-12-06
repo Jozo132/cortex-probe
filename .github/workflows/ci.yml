@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: git submodule update --init tools/cortex-emu
+      - run: git submodule update --init tools/cortex-emu tools/pinout_tool
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

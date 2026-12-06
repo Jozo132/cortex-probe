@@ -54,10 +54,11 @@ const jobs = {
     },
     pinout() {
         run(process.execPath, '--test', 'host/tests/pinout.test.js', 'host/tools/pinout-catalogue.check.mjs');
+        run(process.execPath, 'host/tools/pinout-sweep.mjs');
         const packageManager = windows ? 'npm.cmd' : 'npm';
         run(packageManager, '--prefix', 'tools/pinout_tool', 'ci');
         run(packageManager, '--prefix', 'tools/pinout_tool', 'test', '--',
-            'test/datasource.test.ts', 'test/mcu-matcher.test.ts', 'test/mcu-json-v2.test.ts');
+            'test/headless-pinout.test.ts', 'test/datasource.test.ts', 'test/mcu-matcher.test.ts', 'test/mcu-json-v2.test.ts');
         run(packageManager, '--prefix', 'tools/pinout_tool', 'run', 'build');
     },
     firmware() {

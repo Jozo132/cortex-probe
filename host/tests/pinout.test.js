@@ -35,6 +35,6 @@ test('missing catalogue, package and bonded signal differ from unsupported data'
     assert.throws(() => resolvePinout(document, { ...request, packageName: 'LQFP64' }), { code: 'missing-data' });
     assert.throws(() => resolvePinout(document, { ...request, device: 'STM32F103R8T6' }), { code: 'missing-data' });
     assert.throws(() => resolvePinout(document, { ...request, signals: ['NOT_BONDED'] }), { code: 'missing-route' });
-    assert.throws(() => resolvePinout({ ...document, family: 'stm32h7' }, request), { code: 'unsupported-data' });
+    assert.equal(resolvePinout({ ...document, family: 'stm32h7' }, { ...request, signals: ['TIM1_CH1'] }).family, 'stm32h7');
     assert.throws(() => resolvePinout({ ...document, schema: 1 }, request), { code: 'unsupported-data' });
 });
