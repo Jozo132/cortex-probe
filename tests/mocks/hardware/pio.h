@@ -31,7 +31,9 @@ static inline void sm_config_set_clkdiv_int_frac8(pio_sm_config *config, uint in
 static inline void sm_config_set_wrap(pio_sm_config *config, uint bottom, uint top) {
     config->wrap_bottom = bottom; config->wrap_top = top;
 }
-void pio_sm_init(PIO pio, uint sm, uint pc, const pio_sm_config *config);
+int pio_sm_init(PIO pio, uint sm, uint pc, const pio_sm_config *config);
+uint pio_sm_get_rx_fifo_level(PIO pio, uint sm);
+uint32_t pio_sm_get(PIO pio, uint sm);
 void pio_sm_put(PIO pio, uint sm, uint32_t value);
 void pio_sm_set_enabled(PIO pio, uint sm, bool enabled);
 uint pio_get_dreq(PIO pio, uint sm, bool tx);

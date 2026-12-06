@@ -23,8 +23,9 @@ static struct {
 
 uint64_t time_us_64(void) { return now; }
 uint32_t clock_get_hz(unsigned clock) { assert(clock == clk_sys); return 150000000; }
-void pio_sm_init(PIO pio, uint sm, uint pc, const pio_sm_config *config) {
+int pio_sm_init(PIO pio, uint sm, uint pc, const pio_sm_config *config) {
     assert(pio == &pio_registers && sm == 0 && pc == config->wrap_bottom && pc == config->wrap_top);
+    return 0;
 }
 void pio_sm_put(PIO pio, uint sm, uint32_t value) { (void)pio; (void)sm; (void)value; assert(false); }
 void pio_sm_set_enabled(PIO pio, uint sm, bool value) { assert(pio == &pio_registers && !sm); enabled = value; }

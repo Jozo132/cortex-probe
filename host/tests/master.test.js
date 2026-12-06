@@ -570,6 +570,10 @@ test("Master STEP/DIR preset binds fixture pins and replaces a route handle", as
     const reading = probe.motion.read(1);
     assert.deepEqual(await exchange(0x0652, status), Buffer.of(1, 0, 0, 0));
     assert.equal((await reading).position, -3);
+    const diagnostics = Buffer.concat([status, Buffer.of(1, 0, 0, 0, 2, 0, 0, 0)]);
+    const diagnosticRead = probe.motion.read(1, { diagnostics: true });
+    assert.deepEqual(await exchange(0x0652, diagnostics), Buffer.of(1, 0, 0, 0, 1));
+    assert.equal((await diagnosticRead).queueOverruns, 2);
     const stopping = probe.motion.stop(1);
     assert.deepEqual(await exchange(0x0653, Buffer.alloc(0)), Buffer.of(1, 0, 0, 0));
     await stopping;

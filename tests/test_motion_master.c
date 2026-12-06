@@ -1,0 +1,141 @@
+#include <assert.h>
+#include <stddef.h>
+#include "scheduler/motion_rp2350.h"
+#include "resource/pio_dma.h"
+#include "pico/time.h"
+
+static sim_pio_registers registers;
+static repeating_timer_t *timer;
+static uint64_t now;
+static uint32_t driven, levels, writes;
+static unsigned pending, starts;
+
+uint64_t time_us_64(void) { return now; }
+uint32_t clock_get_hz(unsigned clock) { (void)clock; return 150000000; }
+uint32_t gpio_get_all(void) { return levels; }
+void gpio_set_dir_in_masked(uint32_t mask) { driven &= ~mask; }
+void gpio_put_masked(uint32_t mask, uint32_t value) {
+    assert((mask & driven) == mask);
+    writes |= mask;
+    levels = (levels & ~mask) | (value & mask);
+}
+bool board_data_inputs_valid(uint32_t mask) { return mask && !(mask & driven); }
+bool board_data_prepare(uint32_t mask) { return board_data_inputs_valid(mask); }
+bool board_data_drive(uint32_t mask, uint32_t value) {
+    assert(!(driven & mask));
+    levels = (levels & ~mask) | value;
+    driven |= mask;
+    return true;
+}
+bool board_data_release(uint32_t mask) { assert(!(driven & mask)); return true; }
+bool probe_swd_master_locked_digital_inputs(probe_session *session, uint32_t mask, uint64_t time) {
+    (void)session; (void)time;
+    return mask != 0;
+}
+bool probe_watchdog_begin_drive(void) { return true; }
+bool probe_watchdog_progress_drive(void) { return true; }
+void probe_watchdog_end_drive(bool passive) { assert(passive && !driven); }
+
+int pio_sm_init(PIO pio, uint sm, uint pc, const pio_sm_config *config) {
+    assert(pio == &registers && !sm && pc == config->wrap_bottom);
+    return 0;
+}
+void pio_sm_set_enabled(PIO pio, uint sm, bool enabled) {
+    assert(pio == &registers && !sm);
+    if (enabled) ++starts;
+}
+uint pio_sm_get_rx_fifo_level(PIO pio, uint sm) { assert(pio == &registers && !sm); return pending; }
+uint32_t pio_sm_get(PIO pio, uint sm) { assert(pending == 1 && !sm); --pending; return pio->rxf[sm]; }
+bool probe_pio_dma_claim(probe_resources *resources, probe_pio_dma *lease, uint8_t owner,
+                        const pio_program_t *program, uint sm, uint dma, const probe_claim *extra, size_t count) {
+    assert(sm == 1 && !dma && !extra && !count && program->instructions[0] == 0x4010);
+    const probe_claim claim = {RES_PIO_SM, 0, true};
+    if (!probe_claim_resources(resources, owner, &claim, 1)) return false;
+    *lease = (probe_pio_dma){.pio = &registers, .owner = owner};
+    return true;
+}
+void probe_pio_dma_release(probe_resources *resources, probe_pio_dma *lease) {
+    assert(lease->pio == &registers);
+    probe_release_resources(resources, lease->owner);
+    *lease = (probe_pio_dma){0};
+}
+bool add_repeating_timer_us(int64_t interval, bool (*callback)(repeating_timer_t *), void *data, repeating_timer_t *value) {
+    assert(interval < 0 && !data && !timer);
+    timer = value;
+    timer->callback = callback;
+    return true;
+}
+bool cancel_repeating_timer(repeating_timer_t *value) { assert(timer == value); timer = NULL; return true; }
+
+static void sample(uint32_t value) {
+    now += 32;
+    pending = 1;
+    registers.fdebug = 0;
+    registers.rxf[0] = value;
+    assert(timer && timer->callback(timer) && !pending);
+}
+
+static probe_state state = {.motion_command = probe_motion_command, .motion_active = probe_motion_running};
+static probe_reply reply;
+
+static void request(uint16_t cmd, uint8_t *data, uint32_t size, uint16_t error) {
+    probe_packet packet = {PROBE_VERSION, 0, cmd, 1, size, data};
+    probe_dispatch(&state, &packet, &reply, now);
+    assert((bool)(reply.packet.flags & PROBE_ERROR) == (bool)error);
+    if (error) assert(probe_get16(reply.packet.payload) == error);
+}
+
+static uint32_t link_route(uint32_t prior, uint8_t a, uint8_t b, uint8_t ab, uint16_t error) {
+    uint8_t data[25] = {0};
+    probe_put32(data, prior);
+    data[5] = 1;
+    data[6] = a;
+    data[7] = b;
+    data[8] = ab;
+    probe_put32(data + 17, 5);
+    probe_put32(data + 21, 2);
+    request(CMD_MOTION_LINK, data, sizeof data, error);
+    return error ? 0 : probe_get32(reply.packet.payload);
+}
+
+static void handle_request(uint16_t cmd, uint32_t handle, uint16_t error) {
+    uint8_t data[8];
+    probe_put32(data, handle);
+    probe_put32(data + 4, 10000);
+    request(cmd, data, cmd == CMD_MOTION_ARM ? 8 : 4, error);
+}
+
+int main(void) {
+    assert(probe_authorize_swd(&state.session, 30000, now));
+    uint32_t first = link_route(0, 2, 3, 0, 0);
+    uint32_t other = link_route(0, 4, 5, 0, 0);
+    handle_request(CMD_MOTION_ARM, first, 0);
+    handle_request(CMD_MOTION_ARM, other, 0);
+    sample(2);
+    sample(3);
+    handle_request(CMD_MOTION_READ, first, 0);
+    assert(probe_get32(reply.packet.payload + 1) == 1 && !writes);
+    link_route(first, 4, 5, 0, STATUS_CONFLICT);
+    assert(driven == 0x3c);
+    uint32_t replacement = link_route(first, 6, 7, 3, 0);
+    assert(replacement != first && driven == 0x30 && !state.session.resources.driver[2]);
+    handle_request(CMD_MOTION_ARM, first, STATUS_CONFLICT);
+    handle_request(CMD_MOTION_ARM, replacement, 0);
+    assert((levels & 0xc0) == 0xc0 && starts == 1);
+    sample(2);
+    sample(2);
+    assert(!writes);
+    sample(3);
+    handle_request(CMD_MOTION_READ, replacement, 0);
+    assert(probe_get32(reply.packet.payload + 1) == 1);
+    handle_request(CMD_MOTION_UNLINK, replacement, 0);
+    assert(driven == 0x30 && !state.session.resources.driver[6]);
+    handle_request(CMD_MOTION_READ, replacement, STATUS_CONFLICT);
+    for (unsigned index = 0; index < 20; ++index) sample(2);
+    assert(writes == 0x30 && starts == 1);
+    handle_request(CMD_MOTION_READ, other, 0);
+    assert(reply.packet.payload[0] == 1 && probe_get32(reply.packet.payload + 1) == 2);
+    handle_request(CMD_MOTION_STOP, other, 0);
+    assert(!driven && !timer);
+    handle_request(CMD_MOTION_UNLINK, other, 0);
+}

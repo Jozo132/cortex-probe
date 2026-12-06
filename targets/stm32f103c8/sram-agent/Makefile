@@ -9,9 +9,12 @@ AGENT_OBJECTS ?= $(OUT_DIR)/main.o $(OUT_DIR)/resident-chain.o
 AGENT_CFLAGS := -std=c11 -mcpu=cortex-m3 -mthumb -Os -ffreestanding -fno-builtin \
 	-fno-unwind-tables -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -pedantic
 
-.PHONY: all clean
+.PHONY: all motion clean
 
 all: $(OUT_DIR)/agent.bin
+
+motion:
+	$(MAKE) -f "$(AGENT_DIR)Makefile" OUT_DIR="$(OUT_DIR)/motion" AGENT_OBJECTS="$(OUT_DIR)/motion/motion.o" all
 
 $(OUT_DIR)/%.o: $(AGENT_DIR)%.c $(AGENT_DIR)agent.h
 	@mkdir -p "$(OUT_DIR)"

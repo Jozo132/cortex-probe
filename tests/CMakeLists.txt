@@ -49,6 +49,14 @@ target_include_directories(probe_motion_session_tests PRIVATE ../firmware)
 target_compile_options(probe_motion_session_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_motion_session COMMAND probe_motion_session_tests)
 add_test(NAME probe_motion_session_held_out COMMAND probe_motion_session_tests 2917185653)
+add_executable(probe_motion_master_tests test_motion_master.c ../firmware/scheduler/motion_rp2350.c
+	../firmware/scheduler/motion_routes.c ../firmware/scheduler/motion_session.c ../firmware/scheduler/timing.c
+	../firmware/protocol/wire.c ../firmware/protocol/dispatch.c ../firmware/resource/manager.c
+	../firmware/board/gpio_lease.c ../firmware/safety/session.c)
+target_include_directories(probe_motion_master_tests PRIVATE mocks ../firmware)
+target_compile_definitions(probe_motion_master_tests PRIVATE PROBE_PROFILE_CONNECTED=1)
+target_compile_options(probe_motion_master_tests PRIVATE ${PROBE_TEST_OPTIONS})
+add_test(NAME probe_motion_master COMMAND probe_motion_master_tests)
 add_executable(probe_board_tests test_onboard.c ../firmware/board/onboard.c ../firmware/board/gpio_lease.c
 			   ../firmware/resource/manager.c ../firmware/safety/session.c)
 target_include_directories(probe_board_tests PRIVATE mocks ../firmware)

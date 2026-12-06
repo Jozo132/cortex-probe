@@ -46,20 +46,49 @@ is not an output latency or jitter bound; pulses shorter than the sample
 interval can be missed without an overflow indication.
 
 `initialAB` encodes A in bit 0 and B in bit 1. `stop` clears queued output
-and leaves the handle linked. `unlink` drops the handle after releasing the
-pins. `rebind` rejects route conflicts before releasing the old route and
-returns a new, disarmed handle; it does not reserve hardware for a future
-arm. There are no physically verified drive or release claims for this
-preset. Profile A drive remains experimental.
+and leaves the handle linked. A successful `unlink` acknowledges that the
+timer callback cannot write more transitions from that route, its queue is
+empty, its output pins were returned to input, its pin claims were released,
+and its handle no longer resolves. It does not attest to electrical state
+outside the probe. `rebind` rejects route conflicts before releasing the old
+route, returns a new disarmed handle, and does not reserve hardware for a
+future arm. Profile A drive remains experimental.
 
-The [SDK example](../host/tools/motion-preset-example.mjs) accepts a fixture
-module with two `bindings` records and `prepare(probe)`, `select(bindings)`,
-`burst(signedSteps, tickUs)`, `position()`, and `release()` methods. The
-fixture must establish cooperative SWD and lock eligible A/B receivers in
-`prepare`. `burst` must wait for the expected A/B output to settle, and
-`position` must return an independent quadrature transition count. Invoke
-the example only during an authorized bench run. This repository does not
-yet supply a motion SRAM fixture module.
+## Run the fixture
+
+The [SDK example](../host/tools/motion-preset-example.mjs) uses the checked-in
+[fixture descriptor](../targets/stm32f103c8/sram-agent/motion-fixture.json)
+and SRAM agent. It verifies a pinned observer before uploading, resets the
+target to clear fixture GPIO locks, and verifies that the observer resumed.
+Only one host may own the bench during this run. Build offline with Arm GNU:
+
+```sh
+npm ci --prefix host
+make -f targets/stm32f103c8/sram-agent/Makefile OUT_DIR=build/motion-fixture motion
+sha256sum build/motion-fixture/motion/agent.bin
+```
+
+On an authorized bench only, with the exact qualification firmware and preverified
+serial, target UID, and observer image (set the variables to approved values):
+
+```sh
+node host/tools/motion-preset-example.mjs --authorized-bench "$SERIAL" "$UID_HEX" \
+   build/motion-fixture/motion "$AGENT_SHA256" "$OBSERVER_BIN" "$OBSERVER_SHA256" \
+   build/motion-qualification.json
+```
+
+The agent emits unequal forward, reverse, and forward segments. TIM2/TIM3
+encoder mode counts A/B transitions at each reversal and at the end,
+independent of the GPIO timing samples. The nominal 8 MHz STM32 cycle counter
+has 125 ns resolution; the reported maximum poll interval and uncalibrated
+GPIO access delay also limit timestamp accuracy. STEP is marked immediately
+after the GPIO set write and each returned first A/B edge is matched by
+ordinal, so latency distributions are withheld for a failed trial. GPIO
+polling has no hardware capture-overrun flag. Timer count errors, invalid
+observations, and poll gaps can indicate loss, but do not always locate it.
+The Master read distinguishes sampler backlog from output queue exhaustion.
+The trial records receiver pull-up readback separately from unlink, which
+is a release indication, not a measurement of output impedance.
 
 Remaining physical acceptance:
 

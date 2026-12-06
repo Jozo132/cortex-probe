@@ -46,10 +46,10 @@ bool board_data_prepare(uint32_t mask) {
 bool board_data_drive(uint32_t mask, uint32_t values) {
     if (!mask || (mask & ~data_prepared) || (values & ~mask)) return false;
     gpio_put_masked(mask, values);
-    gpio_set_dir_out_masked(mask);
     for (unsigned pin = 0; pin < 16; ++pin) {
         if (mask & (UINT32_C(1) << pin)) gpio_set_oeover(pin, GPIO_OVERRIDE_NORMAL);
     }
+    gpio_set_dir_out_masked(mask);
     return true;
 }
 

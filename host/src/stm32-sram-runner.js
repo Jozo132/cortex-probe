@@ -479,7 +479,8 @@ async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessio
  * completionAddress: number, completionValue: number}, memory?: import('./swd.js').SwdMemory,
  * connect?: (options: {serial: string}) => Promise<import('./index.js').CortexProbe>, halfPeriodUs?: number,
  * timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
- * request?: Buffer, quietMs?: number, beforeObserverResume?: (memory: import('./swd.js').SwdMemory) => Promise<void>}} options
+ * request?: Buffer, quietMs?: number, beforeObserverResume?: (memory: import('./swd.js').SwdMemory) => Promise<void>,
+ * afterAgentStart?: (memory: import('./swd.js').SwdMemory) => Promise<void>, resetObserverAfterAgent?: boolean}} options
  */
 async function runSramAgentTransaction(options, residentJobs = null) {
     if (!options || !/^[0-9a-f]{16}$/i.test(options.serial ?? "")) throw new Error("Select one explicit 16-hex-digit probe serial");
@@ -600,6 +601,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
             halted = false;
 
             const deadline = performance.now() + timeoutMs;
+            await options.afterAgentStart?.(memory);
             if (quietMs) await delay(quietMs);
             let stopped = false;
             while (performance.now() < deadline) {
@@ -631,7 +633,13 @@ async function runSramAgentTransaction(options, residentJobs = null) {
 
     if (memory && (halted || haltRequested || modified)) {
         try {
-            if (modified && sramSnapshot && savedRegisters) {
+            if (modified && options.resetObserverAfterAgent) {
+                await options.beforeObserverResume?.(memory);
+                await resetToObserver({ memory, observerImage: options.observerImage, observerSha256: options.observerSha256,
+                    expectedUid: options.expectedUid, expectedDeviceId, expectedClockHz, timeoutMs: 5000,
+                    pollIntervalMs, observerTimeoutMs });
+                cleanup = "reset-to-pinned-flash-observer";
+            } else if (modified && sramSnapshot && savedRegisters) {
                 await options.beforeObserverResume?.(memory);
                 await restoreAndResume({ memory, registers: savedRegisters, vtor: savedVtor, sram: sramSnapshot,
                     timeoutMs: 2000, pollIntervalMs, observerTimeoutMs, observerImage: options.observerImage,

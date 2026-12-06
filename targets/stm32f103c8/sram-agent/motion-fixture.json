@@ -1,0 +1,10 @@
+{
+  "profile": "blackpill-bluepill-profile-a",
+  "clockHz": 8000000,
+  "routes": [
+    { "pair": 0, "timer": "TIM2", "bindings": { "step": 2, "direction": 3, "a": 0, "b": 1 } },
+    { "pair": 1, "timer": "TIM3", "bindings": { "step": 2, "direction": 3, "a": 6, "b": 7 } }
+  ],
+  "seeds": { "fixed": 42, "heldOut": 2917185653 },
+  "periodsUs": [1000, 600, 400, 320, 280, 256, 224, 192, 160, 128, 96, 64, 48, 32, 24, 16]
+}

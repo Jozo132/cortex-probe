@@ -16,6 +16,7 @@ static probe_motion_routes routes;
 static struct {
     probe_session *session;
     uint64_t deadline;
+    uint32_t capture_overruns;
     uint8_t status;
     bool primed;
 } slots[PROBE_MOTION_ROUTES];
@@ -57,6 +58,7 @@ static bool poll_timer(repeating_timer_t *unused) {
             continue;
         }
         if (overrun) {
+            ++slots[index].capture_overruns;
             ++route->engine.result.overruns;
             cut(index, MOTION_OVERRUN);
             continue;
@@ -160,6 +162,7 @@ static uint16_t arm(unsigned index, probe_session *session, uint32_t duration, u
     }
     slots[index].session = session;
     slots[index].deadline = deadline;
+    slots[index].capture_overruns = 0;
     slots[index].primed = false;
     if (!timer_active) timer_active = add_repeating_timer_us(-POLL_US, poll_timer, NULL, &timer);
     if (timer_active && !watchdog) watchdog = probe_watchdog_begin_drive();
@@ -209,7 +212,9 @@ uint16_t probe_motion_command(probe_session *session, const probe_packet *reques
             if (route && !release(index, MOTION_STOPPED)) return STATUS_CONFLICT;
             uint32_t linked = probe_motion_link(&routes, route, &config, data[8]);
             if (!linked) return STATUS_CONFLICT;
-            slots[probe_motion_find(&routes, linked) - routes.route].status = MOTION_IDLE;
+            unsigned linked_index = (unsigned)(probe_motion_find(&routes, linked) - routes.route);
+            slots[linked_index].status = MOTION_IDLE;
+            slots[linked_index].capture_overruns = 0;
             probe_put32(reply, linked);
             probe_put32(reply + 4, SAMPLE_US);
             *size = 8;
@@ -223,9 +228,11 @@ uint16_t probe_motion_command(probe_session *session, const probe_packet *reques
             if (request->command == CMD_MOTION_UNLINK) route->handle = 0;
             return 0;
         case CMD_MOTION_READ: {
-            if (request->size != 4) return STATUS_INVALID;
+            bool diagnostics = request->size == 5 && data[4] == 1;
+            if (request->size != 4 && !diagnostics) return STATUS_INVALID;
             uint32_t irq = save_and_disable_interrupts();
             probe_motion_result result = route->engine.result;
+            uint32_t capture_overruns = slots[index].capture_overruns;
             reply[0] = slots[index].status;
             restore_interrupts(irq);
             probe_put32(reply + 1, result.steps);
@@ -236,6 +243,11 @@ uint16_t probe_motion_command(probe_session *session, const probe_packet *reques
             probe_put32(reply + 21, result.last_high_ticks);
             probe_put32(reply + 25, result.last_period_ticks);
             *size = 29;
+            if (diagnostics) {
+                probe_put32(reply + 29, capture_overruns);
+                probe_put32(reply + 33, result.overruns - capture_overruns);
+                *size = 37;
+            }
             return 0;
         }
         default: return STATUS_UNSUPPORTED;
