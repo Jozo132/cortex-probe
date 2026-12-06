@@ -371,6 +371,28 @@ test('Master executes ABI 3 Thumb code with named inputs and reset globals', { t
             await probe.bench.removeConfig('target');
             await probe.bench.removeConfig('calibration');
             assert.deepEqual((await probe.bench.list()).map(record => record.name), ['counter2']);
+            stage = 'transition counter migration';
+            run('arm-none-eabi-gcc', [...flags, `-Wl,-T,firmware/macro/module.ld,--defsym,MACRO_BASE=${base}`,
+                '-o', module, 'tests/macro_v1_counter_fixture.c']);
+            run(process.execPath, ['host/tools/pack-macro.mjs', module, pkg, base, 'legacy', '1', 'input', '4']);
+            await probe.macros.replace(readFileSync(pkg));
+            const legacy = await probe.macros.start({ bindings: { input: 1 }, hz: 10000, samples: 4 });
+            await probe.request(0x06ff, Buffer.alloc(9));
+            const legacyResult = await probe.macros.poll(legacy);
+            assert.equal(legacyResult.state, 'done');
+            assert.equal(legacyResult.result, 4);
+            run('arm-none-eabi-gcc', [...flags, `-Wl,-T,firmware/macro/module-v3.ld,--defsym,MACRO_BASE=${base}`,
+                '-o', module, 'firmware/macro/examples/transition_counter_v3.c']);
+            run(process.execPath, ['host/tools/pack-macro-v3.mjs', module, pkg, base,
+                'firmware/macro/examples/transition_counter_v3.json']);
+            await probe.macros.replace(readFileSync(pkg));
+            for (let iteration = 0; iteration < 2; ++iteration) {
+                const migrated = await probe.macros.startV3({ bindings: { first: 1, second: 2 },
+                    parameters: { weight: 2 }, hz: 10000, samples: 4 });
+                await probe.request(0x06ff, Buffer.alloc(9));
+                assert.equal((await probe.macros.poll(migrated)).state, 'done');
+                assert.deepEqual(await probe.macros.resultsV3(migrated), { first: legacyResult.result, second: legacyResult.result });
+            }
             stage = 'timestamped edges';
             assert.deepEqual(await probe.macros.edgeInfoV3(),
                 { resolutionUs: 4, measuredUncertaintyUs: null, endpoints: 4, clockHz: 1000000 });

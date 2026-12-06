@@ -31,6 +31,19 @@ The manifest JSON has this shape:
 }
 ```
 
+The [transition counter](../firmware/macro/examples/transition_counter_v3.c) and its [manifest](../firmware/macro/examples/transition_counter_v3.json) migrate the ABI 1 sampled example to two named inputs. Each result counts changes after that input's first sample, weighted by the `weight` parameter. Build and package it for the running firmware's advertised load address:
+
+```sh
+arm-none-eabi-gcc -Ifirmware -Os -mcpu=cortex-m33 -mthumb -mfloat-abi=soft \
+  -ffreestanding -ffunction-sections -fdata-sections -nostdlib \
+  -Wl,-T,firmware/macro/module-v3.ld,--defsym,MACRO_BASE="$base" \
+  -o counter.elf firmware/macro/examples/transition_counter_v3.c
+node host/tools/pack-macro-v3.mjs counter.elf counter.bin "$base" \
+  firmware/macro/examples/transition_counter_v3.json
+```
+
+The SDK emulator test compares the ABI 1 and ABI 3 modules on the same simulated four-sample sequence and verifies both ABI 3 endpoints and per-run reset. This is functional parity for that sequence, not physical sampling or timing evidence.
+
 The little-endian `MAC3` package has a 64-byte fixed header, 20 bytes per endpoint and 28 bytes per parameter or result, followed by code and initialized data. The fixed header contains ABI and service type at offsets 4 and 6; load address and version at 8 and 12; name at 16; code length, entry offset, initialized length and total writable length at 32, 36, 40 and 44; payload CRC at 48; endpoint, parameter and result counts at 52 through 54; event limit and header length at 56 and 60. Each endpoint descriptor contains a 16-byte name and service type: 1 sampled capture, 2 timestamped edges, or 4 timed output. For header type 4, the input descriptor is type 2 and output descriptor is type 4; otherwise each descriptor matches the header. Each field descriptor contains a 16-byte name, type (1 unsigned, 2 signed), minimum and maximum. Names are 1 to 15 ASCII letters, digits, underscores or hyphens, NUL-padded. Firmware independently validates the complete package before replacement.
 
 The routed Release build with the above runtime has 71,292 bytes `.text`, 2,464 `.rodata`, 5,904 `.data`, 265,508 `.bss` and 272 RAM vector bytes. Its BSS ends at `0x20042724`; after the 2,048-byte minimum heap reservation, 250,076 bytes remain to the end of main SRAM. Heap and stack high-water usage are not measured. These are build-specific linked values, not physical timing or a guarantee of application headroom.

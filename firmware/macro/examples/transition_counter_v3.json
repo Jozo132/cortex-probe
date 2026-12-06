@@ -1,0 +1,11 @@
+{
+  "name": "transitions",
+  "version": 1,
+  "maxSamples": 4096,
+  "endpoints": ["first", "second"],
+  "parameters": [{"name": "weight", "type": "u32", "min": 1, "max": 1000}],
+  "results": [
+    {"name": "first", "type": "u32", "min": 0, "max": 4095000},
+    {"name": "second", "type": "u32", "min": 0, "max": 4095000}
+  ]
+}
