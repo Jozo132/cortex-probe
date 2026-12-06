@@ -9,8 +9,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
+      - run: git submodule update --init tools/cortex-emu
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -35,8 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
+      - run: git submodule update --init tools/cortex-emu
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -49,6 +47,16 @@ jobs:
           name: cortex-probe-browser
           path: host/dist/
           if-no-files-found: error
+  pinout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: git submodule update --init tools/pinout_tool tools/mcu_data_generated
+      - run: git -C tools/pinout_tool -c url.https://github.com/crinq/.insteadOf=git@github.com:crinq/ submodule update --init ts_lib
+      - run: node scripts/ci.cjs pinout
   rp2350a:
     runs-on: ubuntu-latest
     steps:

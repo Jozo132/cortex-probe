@@ -1,3 +1,9 @@
 [submodule "tools/cortex-emu"]
 	path = tools/cortex-emu
 	url = https://github.com/Jozo132/cortex-emu.git
+[submodule "tools/pinout_tool"]
+	path = tools/pinout_tool
+	url = https://github.com/crinq/pinout_tool.git
+[submodule "tools/mcu_data_generated"]
+	path = tools/mcu_data_generated
+	url = https://github.com/crinq/mcu_data_generated.git

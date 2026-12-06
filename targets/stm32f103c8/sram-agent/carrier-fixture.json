@@ -1,7 +1,7 @@
 {
   "profile": "blackpill-bluepill-profile-a",
   "target": "STM32F103C8T6",
-  "timer": { "peripheral": "TIM1", "remap": "partial", "clockHz": 8000000 },
+  "timer": { "peripheral": "TIM1", "remap": "partial", "clockHz": 8000000, "configuration": { "AFIO.MAPR.TIM1_REMAP": 1 } },
   "lines": [
     { "signal": "U_H", "timer": "CH1", "target": "PA8", "packagePin": 29, "probe": 8 },
     { "signal": "U_L", "timer": "CH1N", "target": "PA7", "packagePin": 17, "probe": 7 },

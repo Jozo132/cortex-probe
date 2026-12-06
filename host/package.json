@@ -14,7 +14,8 @@
     },
     "./browser": "./dist/cortex-probe.js",
     "./replay": "./src/replay.js",
-    "./targets": "./src/targets.js"
+    "./targets": "./src/targets.js",
+    "./pinout": "./src/pinout.js"
   },
   "bin": {
     "cortex-probe": "./cli/cortex-probe.js"

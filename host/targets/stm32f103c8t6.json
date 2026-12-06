@@ -4,8 +4,10 @@
   "silicon": {
     "manufacturer": "STMicroelectronics",
     "device": "STM32F103C8T6",
+    "package": "LQFP48",
     "architecture": "armv7-m"
   },
+  "pinout": { "vendor": "stm32", "die": "stm32f103c8" },
   "debug": { "transport": "swd" },
   "memory": [
     { "name": "flash", "kind": "flash", "start": 134217728, "size": 65536 },

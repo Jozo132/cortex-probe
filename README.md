@@ -102,6 +102,7 @@ Use `blackpill-bluepill-profile-a` for the soldered target harness. Reserve `bla
 | Build and replace a passive SRAM module | [Native Macro Programs](docs/macro-programs.md) |
 | Write a firmware regression | [ELF comparison walkthrough](docs/characterization.md#offline-baseline-versus-candidate-elf) · [Timer and DMA examples](docs/characterization.md#timer-and-dma-firmware-cases) |
 | Add a target or experiment | [Target profiles](host/targets/) · [Target firmware](targets/) · [Shared ADC experiment](docs/characterization.md#shared-adc1-experiment) |
+| Resolve package pins and compatible remaps offline | [Optional pinout tools](docs/pinout.md) |
 | Run a seeded hardware campaign or reproduce one case | [GPIO and alternate-function campaign](docs/profile-a-gpio-af-20261205.md#copyable-commands) |
 | Discover or replay a JTAG chain | [JTAG discovery guide](docs/jtag-auto-discovery.md) |
 | Set up the connected bench | [Architecture and wiring](docs/architecture.md) · [Installation and bench checklist](docs/roadmap.md) |

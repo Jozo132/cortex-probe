@@ -86,7 +86,7 @@ function validateTip(tip) {
         const cached = spawnSync('git', ['cat-file', '-e', `${pin}^{commit}`], { cwd: source, env, stdio: 'ignore' });
         const local = fs.existsSync(path.join(source, '.git')) && cached.status === 0 ?
             ['-c', 'protocol.file.allow=always', '-c', `submodule.${emulator}.url=${source}`] : [];
-        run('git', [...noHooks, ...local, 'submodule', 'update', '--init', '--recursive', '--checkout'], { cwd: checkout, env });
+        run('git', [...noHooks, ...local, 'submodule', 'update', '--init', '--recursive', '--checkout', emulator], { cwd: checkout, env });
         const actual = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: path.join(checkout, emulator), env, encoding: 'utf8' }).trim();
         if (actual !== pin) throw new Error('Snapshot emulator HEAD does not match the outgoing gitlink');
         console.error(`Recorded emulator pin: ${pin.slice(0, 12)}`);
