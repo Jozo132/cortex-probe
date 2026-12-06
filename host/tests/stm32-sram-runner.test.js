@@ -211,18 +211,21 @@ test("runs a pinned SRAM image, verifies its result, and restores observer SRAM/
     assert.equal(digest(fixture.sram.subarray(0x400, 0x5000)), digest(fixture.beforeAgentWorkspace));
 });
 
-test("hands off a running hardware fixture and resets to the pinned observer", async () => {
+test("hands off a running hardware fixture, restores SRAM and resets to the locked pinned observer", async () => {
     const fixture = createFixture();
+    const read32 = fixture.memory.read32;
+    fixture.memory.read32 = async address => address === 0x40022010 ? 0x80 : read32(address);
     const result = await runSramAgent(optionsFor(fixture, { resetObserverAfterAgent: true,
         afterAgentStart: async memory => {
             assert.equal(memory, fixture.memory);
             assert.equal(fixture.debug.started, true);
             assert.equal(fixture.debug.resetCount, 0);
         } }));
-    assert.equal(result.cleanup, "reset-to-pinned-flash-observer");
+    assert.equal(result.cleanup, "full-sram-restored-and-locked-pinned-flash-observer-acknowledged");
     assert.equal(result.result.readUInt32LE(0), addresses.completionValue);
     assert.equal(fixture.debug.resetCount, 1);
     assert.equal(fixture.debug.closeCount, 1);
+    assert.ok(fixture.sram.subarray(0x400, 0x5000).equals(fixture.beforeAgentWorkspace));
 });
 
 test("runs resident A-B-A batches with one upload, verified sequence handshakes, and one restoration", async () => {

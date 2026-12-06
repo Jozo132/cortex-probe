@@ -114,7 +114,7 @@ async function campaign(options, fixture, probe, output) {
         }
         return group;
     };
-    let firstFailure = -1;
+    let firstFailure = -1, resultError, finalState;
     try {
         for (const [index, period] of fixture.periodsUs.entries()) {
             if ((await run(period, 1)).some(result => !result.pass)) { firstFailure = index; break; }
@@ -122,15 +122,28 @@ async function campaign(options, fixture, probe, output) {
         if (firstFailure >= 0) for (const period of fixture.periodsUs.slice(Math.max(0, firstFailure - 1), firstFailure + 2)) {
             await run(period, 4);
         }
+    } catch (error) {
+        resultError = error;
     } finally {
+        try {
+            const info = await probe.system.info();
+            const pins = [];
+            for (let pin = 0; pin < 16; pin++) pins.push(await probe.gpio.status(pin));
+            finalState = { info, pins, passive: pins.every(pin => !pin.outputEnabled && !pin.pullUp && !pin.pullDown && !pin.driver) };
+            assert.ok(finalState.passive, "Not all 16 probe HIL pins are passive");
+        } catch (error) {
+            resultError = resultError ? new AggregateError([resultError, error], "Campaign and final verification failed") : error;
+        }
         const grouped = [...new Set(trials.map(result => result.rateHz))];
         const verified = grouped.filter(rate => trials.filter(result => result.rateHz === rate).every(result => result.pass));
         const failing = trials.filter(result => !result.pass).map(result => result.rateHz);
         await writeFile(output, `${JSON.stringify({ experimental: true, serial: options.serial, uid: options.expectedUid,
             fixtureSha256: options.expectedAgentSha256, observerSha256: options.observerSha256, fixture,
             highestPassingHz: verified.length ? Math.max(...verified) : null,
-            lowestObservedFailingHz: failing.length ? Math.min(...failing) : null, trials }, null, 2)}\n`, { flag: "wx" });
+                lowestObservedFailingHz: failing.length ? Math.min(...failing) : null, trials, finalState,
+                error: resultError ? String(resultError.stack ?? resultError) : null }, null, 2)}\n`, { flag: "wx" });
     }
+            if (resultError) throw resultError;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

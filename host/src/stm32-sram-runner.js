@@ -250,15 +250,19 @@ async function verifyTarget(memory, observerImage, observerSha256, expectedUid, 
 }
 
 /** @param {{memory: import('./swd.js').SwdMemory, registers: number[], vtor: number, sram: Buffer, timeoutMs: number, pollIntervalMs: number, observerTimeoutMs: number, observerImage: Buffer, observerSha256: string, expectedUid: string, expectedDeviceId: number, expectedClockHz: number}} state */
-async function restoreAndResume(state) {
-    const { memory, registers, vtor, sram, timeoutMs, pollIntervalMs, observerTimeoutMs,
-        observerImage, observerSha256, expectedUid, expectedDeviceId, expectedClockHz } = state;
+async function restoreSram(memory, sram, timeoutMs, pollIntervalMs) {
     if (!((await memory.read32(STM32F103C8_LAYOUT.dhcsr)) & DHCSR_HALTED)) {
         await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_HALT);
         await waitHalt(memory, timeoutMs, pollIntervalMs);
     }
     await writeBuffer(memory, STM32F103C8_LAYOUT.sramBase, sram);
     assert.ok((await memory.readMemory(STM32F103C8_LAYOUT.sramBase, sram.length)).equals(sram), "Full SRAM restore verification failed");
+}
+
+async function restoreAndResume(state) {
+    const { memory, registers, vtor, sram, timeoutMs, pollIntervalMs, observerTimeoutMs,
+        observerImage, observerSha256, expectedUid, expectedDeviceId, expectedClockHz } = state;
+    await restoreSram(memory, sram, timeoutMs, pollIntervalMs);
     await memory.write32(STM32F103C8_LAYOUT.vtor, vtor);
     for (const index of [20, 17, 18, ...Array.from({ length: 13 }, (_, i) => i), 13, 14, 16, 15]) {
         await writeRegister(memory, index, registers[index], timeoutMs, pollIntervalMs);
@@ -635,10 +639,13 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         try {
             if (modified && options.resetObserverAfterAgent) {
                 await options.beforeObserverResume?.(memory);
+                assert.ok(sramSnapshot, "Missing fixture SRAM snapshot");
+                await restoreSram(memory, sramSnapshot, 2000, pollIntervalMs);
                 await resetToObserver({ memory, observerImage: options.observerImage, observerSha256: options.observerSha256,
                     expectedUid: options.expectedUid, expectedDeviceId, expectedClockHz, timeoutMs: 5000,
                     pollIntervalMs, observerTimeoutMs });
-                cleanup = "reset-to-pinned-flash-observer";
+                assert.ok((await memory.read32(0x40022010)) & 0x80, "Observer flash controller is not locked");
+                cleanup = "full-sram-restored-and-locked-pinned-flash-observer-acknowledged";
             } else if (modified && sramSnapshot && savedRegisters) {
                 await options.beforeObserverResume?.(memory);
                 await restoreAndResume({ memory, registers: savedRegisters, vtor: savedVtor, sram: sramSnapshot,
