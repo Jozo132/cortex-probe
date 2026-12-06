@@ -475,7 +475,7 @@ export class CortexProbe extends EventEmitter {
             const data = motionHandle(handle, diagnostics ? 5 : 4);
             if (diagnostics) data[4] = 1;
             const result = await this.request(0x0652, data);
-            const states = ["idle", "running", "stopped", "expired", "overrun", "release-fault"];
+            const states = ["idle", "running", "stopped", "expired", "overrun", "release-fault", "macro-fault"];
             if (result.length !== (diagnostics ? 37 : 29) || result[0] >= states.length) throw new Error("Invalid motion status reply");
             return { state: states[result[0]], steps: result.readUInt32LE(1), position: result.readInt32LE(5),
                 setupViolations: result.readUInt32LE(9), holdViolations: result.readUInt32LE(13),
@@ -484,7 +484,8 @@ export class CortexProbe extends EventEmitter {
                 ...(diagnostics ? { captureOverruns: result.readUInt32LE(29), queueOverruns: result.readUInt32LE(33) } : {}) };
         },
         stop: async (/** @type {number} */ handle) => { await this.request(0x0653, motionHandle(handle)); },
-        unlink: async (/** @type {number} */ handle) => { await this.request(0x0654, motionHandle(handle)); }
+        unlink: async (/** @type {number} */ handle) => { await this.request(0x0654, motionHandle(handle)); },
+        grantMacro: async (/** @type {number} */ handle) => { await this.request(0x0655, motionHandle(handle)); }
     };
 
     macros = {

@@ -68,8 +68,8 @@ static bool fail(probe_motion_session *session) {
     return false;
 }
 
-bool probe_motion_sample(probe_motion_session *session, uint32_t tick, uint32_t levels) {
-    static const unsigned gray[] = {0, 1, 3, 2};
+bool probe_motion_decode(probe_motion_session *session, uint32_t tick, uint32_t levels, int *direction) {
+    *direction = 0;
     const probe_motion_config *config = &session->config;
     if (session->failed) return false;
     if (session->saw_sample && tick <= session->last_tick) return fail(session);
@@ -100,8 +100,15 @@ bool probe_motion_sample(probe_motion_session *session, uint32_t tick, uint32_t 
         return true;
     }
 
-    bool forward = (levels & config->direction) != 0;
-    session->result.signed_steps += forward ? 1 : -1;
+    *direction = (levels & config->direction) ? 1 : -1;
+    session->result.signed_steps += *direction;
+    return true;
+}
+
+bool probe_motion_generate(probe_motion_session *session, uint32_t tick, int direction) {
+    static const unsigned gray[] = {0, 1, 3, 2};
+    const probe_motion_config *config = &session->config;
+    if (session->failed || (direction != -1 && direction != 1)) return false;
     probe_transition_queue *queue = &session->output;
     uint64_t first = (uint64_t)tick + config->response_ticks;
     if (session->saw_output) {
@@ -111,7 +118,7 @@ bool probe_motion_sample(probe_motion_session *session, uint32_t tick, uint32_t 
     if (queue->count > PROBE_TRANSITION_CAPACITY - 4 || first + UINT64_C(3) * config->encoder_spacing_ticks > UINT32_MAX)
         return fail(session);
     for (unsigned edge = 0; edge < 4; ++edge) {
-        session->phase = (session->phase + (forward ? 1u : 3u)) % 4;
+        session->phase = (session->phase + (direction > 0 ? 1u : 3u)) % 4;
         unsigned code = gray[session->phase];
         probe_pin_transition transition = {(uint32_t)(first + (uint64_t)edge * config->encoder_spacing_ticks),
             config->encoder_a | config->encoder_b,
@@ -121,4 +128,10 @@ bool probe_motion_sample(probe_motion_session *session, uint32_t tick, uint32_t 
     }
     session->saw_output = true;
     return true;
+}
+
+bool probe_motion_sample(probe_motion_session *session, uint32_t tick, uint32_t levels) {
+    int direction;
+    return probe_motion_decode(session, tick, levels, &direction) &&
+           (!direction || probe_motion_generate(session, tick, direction));
 }

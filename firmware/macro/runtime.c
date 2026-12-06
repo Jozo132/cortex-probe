@@ -12,6 +12,7 @@ enum { RUN_NONE, RUN_ACTIVE, RUN_DONE, RUN_STOPPED, RUN_FAILED, RUN_OVERFLOW, RU
 static _Alignas(32) uint8_t image[MACRO_IMAGE_LIMIT];
 static uint8_t staging[MACRO_TIMED_HEADER_SIZE + MACRO_IMAGE_LIMIT], manifest[MACRO_TIMED_HEADER_SIZE];
 static size_t received;
+static uint32_t motion_identity;
 static struct {
     macro_context context;
     uint64_t deadline;
@@ -39,6 +40,29 @@ void probe_macro_init(void) {
 }
 
 bool probe_macro_active(void) { return run.state == RUN_ACTIVE; }
+
+uint32_t probe_macro_motion_identity(void) {
+    const uint8_t endpoint[16] = "signed-step";
+    if (!manifest[0] || probe_get16(manifest + 4) != MACRO_ABI || probe_macro_active() ||
+        memcmp(manifest + 32, endpoint, sizeof endpoint)) return 0;
+    return motion_identity == UINT32_MAX ? 0 : motion_identity;
+}
+
+bool probe_macro_motion_invoke(uint32_t identity, int direction, uint32_t tick, int *command) {
+    if (!identity || identity != probe_macro_motion_identity() || (direction != -1 && direction != 1)) return false;
+    macro_context context = {0};
+    const macro_event event = {.kind = MACRO_SIGNED_STEP, .endpoint = 1, .sample_index = tick, .value = (uint32_t)direction};
+    const uint8_t *entry = image + probe_get32(manifest + 52);
+#ifdef PROBE_MACRO_NATIVE_TEST
+    uint32_t action = probe_macro_test_call(entry, &context, &event);
+#else
+    uint32_t action = ((macro_entry)((uintptr_t)entry | 1u))(&context, &event);
+#endif
+    if (action == MACRO_CONTINUE) { *command = 0; return true; }
+    if (action != MACRO_GENERATE_STEP || (context.result != 1 && context.result != UINT32_MAX)) return false;
+    *command = context.result == 1 ? 1 : -1;
+    return true;
+}
 
 static void finish(probe_resources *resources, uint8_t result) {
 #if PROBE_PROFILE_CONNECTED
@@ -199,6 +223,7 @@ static void accept_package(const uint8_t *package, size_t size, size_t header) {
     __asm volatile("dsb\n isb" ::: "memory");
 #endif
     memcpy(manifest, package, header);
+    if (motion_identity != UINT32_MAX) ++motion_identity;
     run.state = RUN_NONE;
 }
 
@@ -309,6 +334,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
         case CMD_MACRO_UNLOAD:
             if (request->size) return STATUS_INVALID;
             memset(manifest, 0, sizeof manifest);
+            if (motion_identity != UINT32_MAX) ++motion_identity;
             received = 0;
             run.state = RUN_NONE;
             return 0;

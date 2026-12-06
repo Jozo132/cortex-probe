@@ -105,6 +105,24 @@ static void handle_request(uint16_t cmd, uint32_t handle, uint16_t error) {
     request(cmd, data, cmd == CMD_MOTION_ARM ? 8 : 4, error);
 }
 
+static uint32_t granted, swapped;
+static bool rebind_during_callback;
+static unsigned macro_events;
+
+static uint32_t identity(void) { return 17; }
+
+static bool macro_step(uint32_t image, int direction, uint32_t tick, int *command) {
+    assert(image == identity() && tick && direction == 1);
+    ++macro_events;
+    if (rebind_during_callback) {
+        swapped = link_route(granted, 6, 7, 0, 0);
+        handle_request(CMD_MOTION_GRANT, swapped, 0);
+        handle_request(CMD_MOTION_ARM, swapped, 0);
+    }
+    *command = -direction;
+    return true;
+}
+
 int main(void) {
     assert(probe_authorize_swd(&state.session, 30000, now));
     uint32_t first = link_route(0, 2, 3, 0, 0);
@@ -138,4 +156,26 @@ int main(void) {
     handle_request(CMD_MOTION_STOP, other, 0);
     assert(!driven && !timer);
     handle_request(CMD_MOTION_UNLINK, other, 0);
+
+    granted = link_route(0, 2, 3, 0, 0);
+    handle_request(CMD_MOTION_GRANT, granted, STATUS_CONFLICT);
+    probe_motion_set_macro(identity, macro_step);
+    handle_request(CMD_MOTION_GRANT, granted, 0);
+    handle_request(CMD_MOTION_ARM, granted, 0);
+    writes = 0;
+    sample(2);
+    sample(3);
+    probe_motion_service();
+    for (unsigned index = 0; index < 5; ++index) sample(2);
+    assert(macro_events == 1 && writes == 0xc && (levels & 0xc) == 0x8);
+    for (unsigned index = 0; index < 8; ++index) sample(2);
+    sample(3);
+    writes = 0;
+    rebind_during_callback = true;
+    probe_motion_service();
+    assert(macro_events == 2 && swapped != granted && driven == 0xc0);
+    for (unsigned index = 0; index < 20; ++index) sample(2);
+    assert(!writes && !(levels & 0xc0));
+    handle_request(CMD_MOTION_GRANT, granted, STATUS_CONFLICT);
+    handle_request(CMD_MOTION_UNLINK, swapped, 0);
 }

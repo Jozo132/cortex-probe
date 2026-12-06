@@ -31,8 +31,8 @@ that independent decoder. These are logical ticks, not measured GPIO latency.
 The connected Profile A build exposes `probe.motion.create`, `arm`, `read`,
 `stop`, `rebind`, and `unlink` via Master. The named `step` and `direction`
 input ports and `a` and `b` output ports are bound by fixture data; the
-built-in signed-step connection is fixed and needs no macro. Macro port
-grants are not implemented; the existing macro ABI is unchanged.
+built-in signed-step connection is fixed and needs no macro. An explicit
+macro grant can insert a trusted SRAM module between those same typed ports.
 
 Two routes can share input pins but cannot drive the same pin. Passive
 analyzer capture can observe either route. Arming checks the locked output
@@ -89,6 +89,29 @@ observations, and poll gaps can indicate loss, but do not always locate it.
 The Master read distinguishes sampler backlog from output queue exhaustion.
 The trial records receiver pull-up readback separately from unlink, which
 is a release indication, not a measurement of output impedance.
+
+## Trusted macro grant
+
+With `BASE` set to the load address reported by `probe.macros.inspect()`:
+
+```sh
+arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=soft -Os -ffreestanding \
+   -nostdlib -Ifirmware -Wl,-T,firmware/macro/module.ld,--defsym,MACRO_BASE="$BASE" \
+   -o build/step-relay.elf firmware/macro/examples/signed_step.c
+node host/tools/pack-macro.mjs build/step-relay.elf build/step-relay.bin \
+   "$BASE" step-relay 1 signed-step 1
+```
+
+Load the binary with `probe.macros.load()`, create a route, call
+`probe.motion.grantMacro(handle)`, then arm it. The ABI-1 module opts in
+by naming the `signed-step` endpoint. It receives one signed step at a time
+with the shared sample tick in `sample_index`. It can drop the event or return
+one signed generator command. The callback runs outside the timer interrupt;
+missing its response budget faults the route rather than replaying stale
+output. A rebind does not copy grants: the result is checked against the
+module identity, route generation and arm incarnation before scheduling.
+Existing macro layouts, event values, and regular start commands are unchanged.
+This is a trusted-code contract, not a sandbox.
 
 Remaining physical acceptance:
 

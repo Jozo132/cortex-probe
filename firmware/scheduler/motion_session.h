@@ -50,6 +50,8 @@ typedef struct {
 } probe_motion_session;
 
 bool probe_motion_init(probe_motion_session *session, const probe_motion_config *config, uint32_t initial_levels);
+bool probe_motion_decode(probe_motion_session *session, uint32_t tick, uint32_t levels, int *direction);
+bool probe_motion_generate(probe_motion_session *session, uint32_t tick, int direction);
 bool probe_motion_sample(probe_motion_session *session, uint32_t tick, uint32_t levels);
 
 #endif

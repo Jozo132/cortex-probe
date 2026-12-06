@@ -11,12 +11,14 @@
 #include "motion_sample.pio.h"
 
 enum { OWNER_BASE = 9, SAMPLER_OWNER = 11, SAMPLE_US = 32, POLL_US = 12, MAX_DURATION_US = 2000000 };
-enum { MOTION_IDLE, MOTION_RUNNING, MOTION_STOPPED, MOTION_EXPIRED, MOTION_OVERRUN, MOTION_RELEASE_FAULT };
+enum { MOTION_IDLE, MOTION_RUNNING, MOTION_STOPPED, MOTION_EXPIRED, MOTION_OVERRUN, MOTION_RELEASE_FAULT, MOTION_MACRO_FAULT };
 static probe_motion_routes routes;
 static struct {
     probe_session *session;
     uint64_t deadline;
     uint32_t capture_overruns;
+    uint32_t grant, event_tick, arms;
+    int event_direction;
     uint8_t status;
     bool primed;
 } slots[PROBE_MOTION_ROUTES];
@@ -24,6 +26,13 @@ static probe_pio_dma sampler;
 static uint32_t sample_tick;
 static repeating_timer_t timer;
 static bool timer_active, watchdog;
+static uint32_t (*macro_identity)(void);
+static bool (*macro_invoke)(uint32_t, int, uint32_t, int *);
+
+void probe_motion_set_macro(uint32_t (*identity)(void), bool (*invoke)(uint32_t, int, uint32_t, int *)) {
+    macro_identity = identity;
+    macro_invoke = invoke;
+}
 
 static uint32_t outputs(unsigned index) {
     return routes.route[index].config.encoder_a | routes.route[index].config.encoder_b;
@@ -32,6 +41,7 @@ static uint32_t outputs(unsigned index) {
 static void cut(unsigned index, uint8_t reason) {
     gpio_set_dir_in_masked(outputs(index));
     probe_motion_stop(&routes.route[index]);
+    slots[index].event_direction = 0;
     slots[index].status = reason;
 }
 
@@ -69,7 +79,19 @@ static bool poll_timer(repeating_timer_t *unused) {
             route->engine.levels = sample & (route->config.step | route->config.direction);
             continue;
         }
-        if (!probe_motion_sample(&route->engine, sample_tick, sample)) {
+        int direction;
+        if (!probe_motion_decode(&route->engine, sample_tick, sample, &direction)) {
+            cut(index, MOTION_OVERRUN);
+            continue;
+        }
+        if (direction && slots[index].grant) {
+            if (slots[index].event_direction) {
+                cut(index, MOTION_MACRO_FAULT);
+                continue;
+            }
+            slots[index].event_tick = sample_tick;
+            slots[index].event_direction = direction;
+        } else if (direction && !probe_motion_generate(&route->engine, sample_tick, direction)) {
             cut(index, MOTION_OVERRUN);
             continue;
         }
@@ -116,8 +138,27 @@ void probe_motion_cancel(void) {
 }
 
 void probe_motion_service(void) {
-    for (unsigned index = 0; index < PROBE_MOTION_ROUTES; ++index)
-        if (!routes.route[index].armed) release(index, MOTION_STOPPED);
+    for (unsigned index = 0; index < PROBE_MOTION_ROUTES; ++index) {
+        probe_motion_route *route = &routes.route[index];
+        if (!route->armed) { release(index, MOTION_STOPPED); continue; }
+        uint32_t irq = save_and_disable_interrupts();
+        uint32_t grant = slots[index].grant, handle = route->handle, arms = slots[index].arms;
+        uint32_t tick = slots[index].event_tick;
+        int direction = slots[index].event_direction;
+        slots[index].event_direction = 0;
+        restore_interrupts(irq);
+        if (!direction) continue;
+        int command = 0;
+        bool accepted = macro_invoke && macro_invoke(grant, direction, tick, &command);
+        irq = save_and_disable_interrupts();
+        if (route->armed && route->handle == handle && slots[index].grant == grant && slots[index].arms == arms) {
+            if (!accepted || command < -1 || command > 1 ||
+                (command && (uint64_t)sample_tick >= (uint64_t)tick + route->config.response_ticks))
+                cut(index, MOTION_MACRO_FAULT);
+            else if (command && !probe_motion_generate(&route->engine, tick, command)) cut(index, MOTION_OVERRUN);
+        }
+        restore_interrupts(irq);
+    }
     if (watchdog && !probe_watchdog_progress_drive()) probe_motion_cancel();
 }
 
@@ -144,6 +185,8 @@ static uint16_t arm(unsigned index, probe_session *session, uint32_t duration, u
     uint32_t out = outputs(index), inputs = route->config.step | route->config.direction;
     uint64_t deadline = now + duration;
     if (!duration || duration > MAX_DURATION_US || slots[index].session) return STATUS_INVALID;
+    if (slots[index].arms == UINT32_MAX || (slots[index].grant && (!macro_identity || slots[index].grant != macro_identity())))
+        return STATUS_CONFLICT;
     uint64_t divisor = ((uint64_t)clock_get_hz(clk_sys) * SAMPLE_US * 256u) / 1000000u;
     if (divisor < 256 || divisor > 0xffffffu || deadline > session->deadline_us ||
         !board_data_inputs_valid(out | inputs) || !probe_swd_master_locked_digital_inputs(session, out, now))
@@ -174,6 +217,7 @@ static uint16_t arm(unsigned index, probe_session *session, uint32_t duration, u
     }
     uint32_t irq = save_and_disable_interrupts();
     probe_motion_arm(route, gpio_get_all());
+    ++slots[index].arms;
     slots[index].status = MOTION_RUNNING;
     if (start_sampler) pio_sm_set_enabled(sampler.pio, sampler.sms[0], true);
     restore_interrupts(irq);
@@ -215,6 +259,8 @@ uint16_t probe_motion_command(probe_session *session, const probe_packet *reques
             unsigned linked_index = (unsigned)(probe_motion_find(&routes, linked) - routes.route);
             slots[linked_index].status = MOTION_IDLE;
             slots[linked_index].capture_overruns = 0;
+            slots[linked_index].grant = 0;
+            slots[linked_index].arms = 0;
             probe_put32(reply, linked);
             probe_put32(reply + 4, SAMPLE_US);
             *size = 8;
@@ -222,6 +268,13 @@ uint16_t probe_motion_command(probe_session *session, const probe_packet *reques
         }
         case CMD_MOTION_ARM:
             return request->size == 8 ? arm(index, session, probe_get32(data + 4), now) : STATUS_INVALID;
+        case CMD_MOTION_GRANT: {
+            if (request->size != 4) return STATUS_INVALID;
+            uint32_t identity = macro_identity ? macro_identity() : 0;
+            if (slots[index].session || !identity || !macro_invoke) return STATUS_CONFLICT;
+            slots[index].grant = identity;
+            return 0;
+        }
         case CMD_MOTION_STOP: case CMD_MOTION_UNLINK:
             if (request->size != 4) return STATUS_INVALID;
             if (!release(index, MOTION_STOPPED)) return STATUS_CONFLICT;

@@ -321,6 +321,9 @@ int main(void) {
     watchdog_start();
 #endif
     probe_macro_init();
+#if PROBE_PROFILE_CONNECTED
+    probe_motion_set_macro(probe_macro_motion_identity, probe_macro_motion_invoke);
+#endif
     if (!state.recovery_only) probe_internal_init();
     pico_get_unique_board_id_string(serial, sizeof(serial));
     if (!tusb_init()) {

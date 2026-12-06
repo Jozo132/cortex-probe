@@ -155,6 +155,12 @@ void reset(void) {
             reply.data[9] = cutoff_observation;
             probe_put32(reply.data + 10, arms);
             cutoff_observation = 0;
+        } else if (packet.command == 0x06fe && packet.size == 1) {
+            int command = 0;
+            bool ok = probe_macro_motion_invoke(probe_macro_motion_identity(), packet.payload[0] ? 1 : -1, 7, &command);
+            reply.packet = (probe_packet){PROBE_VERSION, PROBE_RESPONSE, packet.command, packet.id, 5, reply.data};
+            reply.data[0] = ok;
+            probe_put32(reply.data + 1, (uint32_t)command);
         } else {
             probe_dispatch(&state, &packet, &reply, now);
         }

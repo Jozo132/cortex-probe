@@ -168,6 +168,17 @@ test('Master loads and executes a separately linked timed Thumb macro', { timeou
             assert.equal((await step(251661)).asserted, true);
             assert.equal(arms, priorArms + 3);
             await probe.macros.stop(fresh);
+
+            assert.equal((await probe.request(0x06fe, Buffer.of(1)))[0], 0);
+            run('arm-none-eabi-gcc', [...flags, `-Wl,-T,firmware/macro/module.ld,--defsym,MACRO_BASE=${base}`,
+                '-o', module, 'firmware/macro/examples/signed_step.c']);
+            run(process.execPath, ['host/tools/pack-macro.mjs', module, pkg, base, 'step-relay', '1', 'signed-step', '1']);
+            await probe.macros.load(readFileSync(pkg));
+            for (const direction of [-1, 1]) {
+                const reply = await probe.request(0x06fe, Buffer.of(direction > 0 ? 1 : 0));
+                assert.equal(reply[0], 1);
+                assert.equal(reply.readInt32LE(1), direction);
+            }
         } finally {
             await probe.close();
         }
