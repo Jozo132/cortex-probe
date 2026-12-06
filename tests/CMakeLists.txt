@@ -33,18 +33,22 @@ target_compile_definitions(probe_capture_sim_tests PRIVATE PROBE_CAPTURE_WORDS=4
 target_compile_options(probe_capture_sim_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_capture_sim COMMAND probe_capture_sim_tests)
 add_executable(probe_macro_tests test_macro.c ../firmware/macro/module.c ../firmware/macro/runtime.c
-			   ../firmware/macro/store.c ../firmware/protocol/wire.c ../firmware/protocol/dispatch.c
+			   ../firmware/macro/store.c ../firmware/bench/store.c ../firmware/protocol/wire.c ../firmware/protocol/dispatch.c
 			   ../firmware/resource/manager.c ../firmware/board/gpio_lease.c ../firmware/safety/session.c
 			   ../firmware/scheduler/timing.c)
 set_target_properties(probe_macro_tests PROPERTIES C_STANDARD 11)
 target_include_directories(probe_macro_tests PRIVATE ../firmware)
-target_compile_definitions(probe_macro_tests PRIVATE PROBE_MACRO_NATIVE_TEST=1 PROBE_MACRO_PERSISTENCE=1)
+target_compile_definitions(probe_macro_tests PRIVATE PROBE_MACRO_NATIVE_TEST=1 PROBE_MACRO_PERSISTENCE=1 PROBE_BENCH_PERSISTENCE=1)
 target_compile_options(probe_macro_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_macro COMMAND probe_macro_tests)
 add_executable(probe_macro_store_tests test_macro_store.c ../firmware/macro/store.c ../firmware/protocol/wire.c)
 target_include_directories(probe_macro_store_tests PRIVATE ../firmware)
 target_compile_options(probe_macro_store_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_macro_store COMMAND probe_macro_store_tests)
+add_executable(probe_bench_store_tests test_bench_store.c ../firmware/bench/store.c ../firmware/protocol/wire.c)
+target_include_directories(probe_bench_store_tests PRIVATE ../firmware)
+target_compile_options(probe_bench_store_tests PRIVATE ${PROBE_TEST_OPTIONS})
+add_test(NAME probe_bench_store COMMAND probe_bench_store_tests)
 add_executable(probe_motion_session_tests test_motion_session.c ../firmware/scheduler/motion_session.c
 			   ../firmware/scheduler/motion_routes.c)
 target_include_directories(probe_motion_session_tests PRIVATE ../firmware)

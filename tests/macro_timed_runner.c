@@ -1,6 +1,9 @@
 #include "macro/runtime.h"
 #include "scheduler/timed_io.h"
 #include "analyzer/capture.h"
+#if PROBE_BENCH_PERSISTENCE
+#include "bench/store.h"
+#endif
 #include <string.h>
 
 static probe_gpio_lease lease;
@@ -29,6 +32,58 @@ int memcmp(const void *left, const void *right, size_t count) {
     for (size_t index = 0; index < count; ++index) if (lhs[index] != rhs[index]) return lhs[index] - rhs[index];
     return 0;
 }
+
+#if PROBE_BENCH_PERSISTENCE
+size_t strlen(const char *text) {
+    size_t length = 0;
+    while (text[length]) ++length;
+    return length;
+}
+
+int strcmp(const char *left, const char *right) {
+    while (*left && *left == *right) { ++left; ++right; }
+    return (unsigned char)*left - (unsigned char)*right;
+}
+
+void *memmove(void *destination, const void *source, size_t count) {
+    uint8_t *out = destination;
+    const uint8_t *in = source;
+    if (out < in) for (size_t index = 0; index < count; ++index) out[index] = in[index];
+    else while (count) { --count; out[count] = in[count]; }
+    return destination;
+}
+
+static uint8_t bench_flash[32768];
+static bool bench_read(void *context, uint32_t offset, void *data, size_t bytes) {
+    (void)context;
+    if (offset > sizeof bench_flash || bytes > sizeof bench_flash - offset) return false;
+    memcpy(data, bench_flash + offset, bytes);
+    return true;
+}
+static bool bench_erase(void *context, uint32_t offset, size_t bytes) {
+    (void)context;
+    if (offset % 16384 || bytes != 16384 || offset > sizeof bench_flash - bytes) return false;
+    memset(bench_flash + offset, 0xff, bytes);
+    return true;
+}
+static bool bench_program(void *context, uint32_t offset, const void *data, size_t bytes) {
+    (void)context;
+    if (offset % BENCH_STORE_PAGE || bytes != BENCH_STORE_PAGE || offset > sizeof bench_flash - bytes) return false;
+    const uint8_t *input = data;
+    for (size_t index = 0; index < bytes; ++index) {
+        if ((bench_flash[offset + index] & input[index]) != input[index]) return false;
+        bench_flash[offset + index] &= input[index];
+    }
+    return true;
+}
+const bench_store *probe_bench_board_store(void) {
+    static const bench_store store = {NULL, bench_read, bench_erase, bench_program,
+                                      {0, 16384}, 16384, 8192, 4096, true};
+    static bool initialized;
+    if (!initialized) { memset(bench_flash, 0xff, sizeof bench_flash); initialized = true; }
+    return &store;
+}
+#endif
 
 static bool accept(void *context, uint32_t mask) { (void)context; return mask != 0; }
 static uint32_t read_gpio(void *context) { (void)context; return 0; }

@@ -691,6 +691,8 @@ int main(void) {
         assert(recovery_reply.packet.size == 9 && probe_get32(recovery_reply.data) == 1 &&
             probe_get32(recovery_reply.data + 4) == 3 && recovery_reply.data[8] == 1);
     assert(probe_crc32((const uint8_t *)"123456789", 9) == UINT32_C(0xcbf43926));
+    uint32_t partial_crc = probe_crc32_extend(0, (const uint8_t *)"1234", 4);
+    assert(probe_crc32_extend(partial_crc, (const uint8_t *)"56789", 5) == UINT32_C(0xcbf43926));
     uint8_t payload[PROBE_MAX_PAYLOAD], frame[PROBE_MAX_FRAME];
     memset(payload, 0x7f, sizeof(payload));
     payload[0] = 0;

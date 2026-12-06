@@ -3,7 +3,7 @@
 
 import { EventEmitter } from "events";
 import { Buffer } from "buffer";
-import { Decoder, encode, MAX_PAYLOAD } from "./wire.js";
+import { Decoder, encode, MAX_PAYLOAD, crc32 } from "./wire.js";
 import { parseMacroV3 } from "./macro-v3.js";
 import { centerSequence } from "./center-sequence.js";
 
@@ -39,6 +39,16 @@ function macroRunId(id, length = 4) {
 function macroWord(value) {
     if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new RangeError("Invalid macro word");
     return value;
+}
+
+/** @param {number} kind @param {string} name @param {number} [length] */
+function benchRecord(kind, name, length = 20) {
+    if ((kind !== 1 && kind !== 2) || typeof name !== "string" || !/^[a-zA-Z0-9_-]{1,15}$/.test(name))
+        throw new RangeError("Invalid bench record identity");
+    const data = Buffer.alloc(length);
+    data.writeUInt32LE(kind, 0);
+    data.write(name, 4, 16, "ascii");
+    return data;
 }
 
 export const stepDirQuadrature = Object.freeze({
@@ -798,6 +808,102 @@ export class CortexProbe extends EventEmitter {
         },
         stop: async (/** @type {number} */ id) => { await this.request(0x0646, macroRunId(id)); },
         unload: async () => { await this.request(0x0647); }
+    };
+
+    /** @param {number} kind @param {string} name @param {Uint8Array} payload */
+    async #benchPut(kind, name, payload) {
+        const commit = benchRecord(kind, name, 28);
+        if (!(payload instanceof Uint8Array) || !payload.length || payload.length > (kind === 1 ? 82592 : 32768))
+            throw new RangeError("Invalid bench record size");
+        if (this.#loadingMacro) throw new Error("An upload is already in progress");
+        this.#loadingMacro = true;
+        try {
+            for (let offset = 0; offset < payload.length; offset += 1020) {
+                const chunk = payload.subarray(offset, offset + 1020), data = Buffer.alloc(4 + chunk.length);
+                data.writeUInt32LE(offset, 0);
+                data.set(chunk, 4);
+                await this.request(0x0672, data);
+            }
+            commit.writeUInt32LE(payload.length, 20);
+            commit.writeUInt32LE(crc32(payload), 24);
+            await this.request(0x0673, commit, { timeoutMs: 120000 });
+        } finally { this.#loadingMacro = false; }
+    }
+
+    /** @param {number} kind @param {string} name */
+    async #benchRead(kind, name) {
+        const record = (await this.bench.list()).find(item => item.kind === kind && item.name === name);
+        if (!record) throw new Error("Bench record not found");
+        const result = Buffer.alloc(record.size);
+        for (let offset = 0; offset < result.length; offset += MAX_PAYLOAD) {
+            const length = Math.min(MAX_PAYLOAD, result.length - offset), request = benchRecord(kind, name, 26);
+            request.writeUInt32LE(offset, 20);
+            request.writeUInt16LE(length, 24);
+            const data = await this.request(0x0674, request);
+            if (data.length !== length) throw new Error("Invalid bench read length");
+            data.copy(result, offset);
+        }
+        if (crc32(result) !== record.crc32) throw new Error("Bench record changed or is corrupt");
+        return result;
+    }
+
+    bench = {
+        capabilities: async () => {
+            const data = await this.request(0x0670);
+            if (data.length !== 17 || data[16] > 1) throw new Error("Invalid bench capabilities");
+            return { records: data.readUInt32LE(0), moduleBytes: data.readUInt32LE(4), configBytes: data.readUInt32LE(8),
+                bankBytes: data.readUInt32LE(12), writable: Boolean(data[16]) };
+        },
+        list: async () => {
+            const request = Buffer.alloc(4);
+            request.writeUInt32LE(0xffffffff, 0);
+            const header = await this.request(0x0671, request);
+            if (header.length !== 8 || header.readUInt32LE(4) > 64) throw new Error("Invalid bench list");
+            const generation = header.readUInt32LE(0), count = header.readUInt32LE(4), records = [];
+            for (let index = 0; index < count; ++index) {
+                request.writeUInt32LE(index, 0);
+                const data = await this.request(0x0671, request);
+                if (data.length !== 36 || data.readUInt32LE(0) !== generation || data.readUInt32LE(4) !== count)
+                    throw new Error("Bench library changed during listing");
+                const kind = data.readUInt32LE(8), name = data.toString("ascii", 12, 28).split("\0", 1)[0];
+                const size = data.readUInt32LE(28);
+                if ((kind !== 1 && kind !== 2) || !/^[a-zA-Z0-9_-]{1,15}$/.test(name) || !size ||
+                    size > (kind === 1 ? 82592 : 32768)) throw new Error("Invalid bench record");
+                records.push({ kind, name, size, crc32: data.readUInt32LE(32) });
+            }
+            return records;
+        },
+        saveModule: async () => { await this.request(0x0677, Buffer.alloc(0), { timeoutMs: 120000 }); },
+        restoreModule: async (/** @type {string} */ name) => { await this.request(0x0675, benchRecord(1, name)); },
+        removeModule: async (/** @type {string} */ name) => { await this.request(0x0676, benchRecord(1, name), { timeoutMs: 120000 }); },
+        readModule: (/** @type {string} */ name) => this.#benchRead(1, name),
+        putModule: async (/** @type {string} */ name, /** @type {Uint8Array} */ payload) => {
+            if (!(payload instanceof Uint8Array) || payload.length < 66) throw new RangeError("Invalid macro package");
+            const data = Buffer.from(payload);
+            if (data.toString("ascii", 0, 4) === "MAC3") {
+                const schema = parseMacroV3(data);
+                if (schema.name !== name || data.length !== data.readUInt32LE(60) + schema.codeBytes + schema.initialBytes)
+                    throw new Error("Macro identity or package length mismatch");
+            } else if (data.toString("ascii", 0, 4) !== "MAC1" || data.length > 4176 ||
+                data.toString("ascii", 16, 32).split("\0", 1)[0] !== name) throw new Error("Macro identity mismatch");
+            await this.#benchPut(1, name, data);
+        },
+        putConfig: async (/** @type {string} */ name, /** @type {object} */ value) => {
+            if (!value || typeof value !== "object" || Array.isArray(value) ||
+                !["target", "fixture", "calibration"].includes(/** @type {{kind?: string}} */ (value).kind ?? ""))
+                throw new TypeError("Bench configuration must specify target, fixture, or calibration kind");
+            const payload = Buffer.from(JSON.stringify({ format: "cortex-probe-bench", version: 1, value }), "utf8");
+            await this.#benchPut(2, name, payload);
+        },
+        getConfig: async (/** @type {string} */ name) => {
+            const record = JSON.parse((await this.#benchRead(2, name)).toString("utf8"));
+            if (!record || record.format !== "cortex-probe-bench" || record.version !== 1 ||
+                !record.value || typeof record.value !== "object" || Array.isArray(record.value) ||
+                !["target", "fixture", "calibration"].includes(record.value.kind))
+                throw new Error("Unsupported bench configuration");
+            return record.value;
+        },
+        removeConfig: async (/** @type {string} */ name) => { await this.request(0x0676, benchRecord(2, name), { timeoutMs: 120000 }); }
     };
 
     ioSession = {

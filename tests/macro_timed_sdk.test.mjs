@@ -195,9 +195,9 @@ test('Master executes ABI 3 Thumb code with named inputs and reset globals', { t
     try {
         const runner = join(directory, 'runner.elf'), module = join(directory, 'module.elf');
         const pkg = join(directory, 'module.bin'), manifest = join(directory, 'manifest.json');
-        run('arm-none-eabi-gcc', [...flags, '-fno-builtin', '-DPROBE_PROFILE_CONNECTED=1',
+        run('arm-none-eabi-gcc', [...flags, '-fno-builtin', '-DPROBE_PROFILE_CONNECTED=1', '-DPROBE_BENCH_PERSISTENCE=1',
             '-Wl,-T,tests/macro_timed_runner.ld', '-o', runner, 'tests/macro_timed_runner.c',
-            'firmware/macro/runtime.c', 'firmware/macro/module.c', 'firmware/protocol/wire.c',
+            'firmware/macro/runtime.c', 'firmware/macro/module.c', 'firmware/bench/store.c', 'firmware/protocol/wire.c',
             'firmware/protocol/dispatch.c', 'firmware/board/gpio_lease.c', 'firmware/resource/manager.c',
             'firmware/safety/session.c', 'firmware/scheduler/timing.c', '-lgcc']);
         const probe = await openRunner(runner);
@@ -238,6 +238,30 @@ test('Master executes ABI 3 Thumb code with named inputs and reset globals', { t
                 assert.equal((await probe.macros.poll(id)).state, 'done');
                 assert.deepEqual(await probe.macros.resultsV3(id), { total: 19, observed: 4 });
             }
+            stage = 'persistent library';
+            assert.equal((await probe.bench.capabilities()).writable, true);
+            await probe.bench.saveModule();
+            const secondManifest = JSON.parse(readFileSync(manifest, 'utf8'));
+            secondManifest.name = 'counter2';
+            writeFileSync(manifest, JSON.stringify(secondManifest));
+            run(process.execPath, ['host/tools/pack-macro-v3.mjs', module, pkg, base, manifest]);
+            const second = readFileSync(pkg);
+            await probe.bench.putModule('counter2', second);
+            await assert.rejects(probe.bench.putConfig('invalid', { pins: [] }), TypeError);
+            await probe.bench.putConfig('fixture', { kind: 'fixture', target: 'test', pins: [1, 2], revision: 1 });
+            await probe.bench.putConfig('target', { kind: 'target', identity: 'test' });
+            await probe.bench.putConfig('calibration', { kind: 'calibration', uncertainty: 2 });
+            assert.deepEqual((await probe.bench.list()).map(record => record.name),
+                ['counter', 'counter2', 'fixture', 'target', 'calibration']);
+            assert.deepEqual(await probe.bench.readModule('counter2'), second);
+            assert.deepEqual(await probe.bench.getConfig('fixture'), { kind: 'fixture', target: 'test', pins: [1, 2], revision: 1 });
+            await probe.bench.restoreModule('counter2');
+            assert.equal((await probe.macros.describeV3()).name, 'counter2');
+            await probe.bench.removeModule('counter');
+            await probe.bench.removeConfig('fixture');
+            await probe.bench.removeConfig('target');
+            await probe.bench.removeConfig('calibration');
+            assert.deepEqual((await probe.bench.list()).map(record => record.name), ['counter2']);
         } catch (error) { throw new Error(`ABI 3 test failed during ${stage}`, { cause: error }); }
         finally { await probe.close(); }
     } finally { rmSync(directory, { recursive: true, force: true }); }

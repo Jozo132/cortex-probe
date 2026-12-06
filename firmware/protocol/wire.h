@@ -36,6 +36,7 @@ uint32_t probe_get32(const uint8_t *data);
 void probe_put16(uint8_t *data, uint16_t value);
 void probe_put32(uint8_t *data, uint32_t value);
 uint32_t probe_crc32(const uint8_t *data, size_t size);
+uint32_t probe_crc32_extend(uint32_t crc, const uint8_t *data, size_t size);
 size_t probe_encode(const probe_packet *packet, uint8_t frame[PROBE_MAX_FRAME]);
 probe_rx_result probe_receive(probe_rx *rx, uint8_t byte, probe_packet *packet);
 

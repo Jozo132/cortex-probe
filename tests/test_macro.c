@@ -1,6 +1,7 @@
 #include "macro/module.h"
 #include "macro/runtime.h"
 #include "macro/store.h"
+#include "bench/store.h"
 #include "analyzer/capture.h"
 #include <assert.h>
 #include <string.h>
@@ -16,6 +17,8 @@ enum { SLOT_BYTES = 8192 };
 static uint8_t flash[2 * SLOT_BYTES];
 static bool store_enabled;
 static unsigned flash_operations;
+static uint8_t bench_flash[4 * 8192];
+static bool bench_enabled;
 
 static bool flash_read(void *context, uint32_t offset, void *data, size_t bytes) {
     (void)context;
@@ -41,6 +44,37 @@ static bool flash_program(void *context, uint32_t offset, const void *data, size
 const macro_store *probe_macro_board_store(void) {
     static const macro_store store = {NULL, flash_read, flash_erase, flash_program, {0, SLOT_BYTES}, SLOT_BYTES};
     return store_enabled ? &store : NULL;
+}
+
+static bool bench_read(void *context, uint32_t offset, void *data, size_t bytes) {
+    (void)context;
+    assert(offset <= sizeof bench_flash && bytes <= sizeof bench_flash - offset);
+    memcpy(data, bench_flash + offset, bytes);
+    return true;
+}
+
+static bool bench_erase(void *context, uint32_t offset, size_t bytes) {
+    (void)context;
+    assert(offset % 16384 == 0 && bytes == 16384 && offset <= sizeof bench_flash - bytes);
+    memset(bench_flash + offset, 0xff, bytes);
+    return true;
+}
+
+static bool bench_program(void *context, uint32_t offset, const void *data, size_t bytes) {
+    (void)context;
+    assert(offset % BENCH_STORE_PAGE == 0 && bytes == BENCH_STORE_PAGE && offset <= sizeof bench_flash - bytes);
+    const uint8_t *input = data;
+    for (size_t index = 0; index < bytes; ++index) {
+        assert((bench_flash[offset + index] & input[index]) == input[index]);
+        bench_flash[offset + index] &= input[index];
+    }
+    return true;
+}
+
+const bench_store *probe_bench_board_store(void) {
+    static const bench_store store = {NULL, bench_read, bench_erase, bench_program,
+                                      {0, 16384}, 16384, 8192, 4096, true};
+    return bench_enabled ? &store : NULL;
 }
 
 uint16_t probe_capture_command(probe_resources *grants, const probe_packet *request, uint8_t *output,
@@ -335,4 +369,47 @@ int main(void) {
     probe_macro_service(&resources, 1);
     probe_macro_service(&resources, 2);
     assert(!command(CMD_MACRO_V3_RESULTS, run_id, 4) && probe_get32(reply + 1) == 4);
+
+    assert(command(CMD_BENCH_CAPS, NULL, 0) == STATUS_UNSUPPORTED);
+    memset(bench_flash, 0xff, sizeof bench_flash);
+    bench_enabled = true;
+    assert(!command(CMD_BENCH_CAPS, NULL, 0) && reply_size == 17 && reply[16]);
+    assert(!command(CMD_BENCH_SAVE, NULL, 0));
+    assert(!install(2, false));
+    assert(!command(CMD_BENCH_SAVE, NULL, 0));
+    const uint8_t configuration[] = "{\"version\":1,\"kind\":\"fixture\"}";
+    uint8_t configuration_chunk[4 + sizeof configuration] = {0};
+    memcpy(configuration_chunk + 4, configuration, sizeof configuration);
+    assert(!command(CMD_BENCH_UPLOAD, configuration_chunk, sizeof configuration_chunk));
+    uint8_t record_request[28] = {0};
+    probe_put32(record_request, BENCH_STORE_CONFIG);
+    memcpy(record_request + 4, "fixture", 7);
+    probe_put32(record_request + 20, sizeof configuration);
+    probe_put32(record_request + 24, probe_crc32(configuration, sizeof configuration) ^ 1);
+    assert(command(CMD_BENCH_COMMIT, record_request, 28) == STATUS_INVALID);
+    assert(!command(CMD_BENCH_UPLOAD, configuration_chunk, sizeof configuration_chunk));
+    probe_put32(record_request + 24, probe_crc32(configuration, sizeof configuration));
+    assert(!command(CMD_BENCH_COMMIT, record_request, 28));
+    probe_put32(record_request + 20, 0);
+    probe_put16(record_request + 24, sizeof configuration);
+    assert(!command(CMD_BENCH_READ, record_request, 26));
+    assert(reply_size == sizeof configuration && !memcmp(reply, configuration, sizeof configuration));
+    probe_put32(record_request, UINT32_MAX);
+    assert(!command(CMD_BENCH_LIST, record_request, 4) && probe_get32(reply + 4) == 3);
+    probe_macro_init();
+    assert(!command(CMD_MACRO_INFO, NULL, 0) && !reply[8]);
+    memset(record_request, 0, sizeof record_request);
+    probe_put32(record_request, BENCH_STORE_MODULE);
+    memcpy(record_request + 4, "multi", 5);
+    assert(!command(CMD_BENCH_RESTORE, record_request, 20));
+    probe_dispatch(&state, &start_v3, &dispatched, 0);
+    assert(!(dispatched.packet.flags & PROBE_ERROR) && acquired);
+    assert(command(CMD_BENCH_SAVE, NULL, 0) == STATUS_CONFLICT);
+    memcpy(run_id, dispatched.data, 4);
+    complete = true;
+    probe_macro_service(&resources, 1);
+    probe_macro_service(&resources, 2);
+    assert(!command(CMD_MACRO_V3_RESULTS, run_id, 4) && probe_get32(reply + 1) == 4);
+    assert(!command(CMD_BENCH_REMOVE, record_request, 20));
+    assert(command(CMD_BENCH_RESTORE, record_request, 20) == STATUS_CONFLICT);
 }

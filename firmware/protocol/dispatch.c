@@ -514,6 +514,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_MACRO_POLL: case CMD_MACRO_SEND: case CMD_MACRO_STOP: case CMD_MACRO_UNLOAD:
             case CMD_MACRO_SAVE: case CMD_MACRO_LIST_SAVED: case CMD_MACRO_RESTORE_INACTIVE: case CMD_MACRO_REMOVE_SAVED:
             case CMD_MACRO_V3_CAPS: case CMD_MACRO_V3_DESCRIBE: case CMD_MACRO_V3_START: case CMD_MACRO_V3_RESULTS:
+            case CMD_BENCH_CAPS: case CMD_BENCH_LIST: case CMD_BENCH_UPLOAD: case CMD_BENCH_COMMIT:
+            case CMD_BENCH_READ: case CMD_BENCH_RESTORE: case CMD_BENCH_REMOVE: case CMD_BENCH_SAVE:
                 if (!state->macro_command) status = STATUS_UNSUPPORTED;
                 else if ((session->mode != PROBE_OBSERVE && session->mode != PROBE_COOPERATIVE) || session->stopped || session->dap_owned) status = STATUS_DENIED;
                 else if (state->runtime_pinout && request->command == CMD_MACRO_START && request->size == 27 &&

@@ -5,6 +5,9 @@
 #if PROBE_MACRO_PERSISTENCE
 #include "macro/store.h"
 #endif
+#if PROBE_BENCH_PERSISTENCE
+#include "bench/store.h"
+#endif
 #include <string.h>
 
 enum { RUN_NONE, RUN_ACTIVE, RUN_DONE, RUN_STOPPED, RUN_FAILED, RUN_OVERFLOW, RUN_TIMEOUT, RUN_MISSED };
@@ -342,11 +345,138 @@ static uint16_t persist(probe_session *session, uint16_t command, uint8_t *reply
 }
 #endif
 
+#if PROBE_BENCH_PERSISTENCE
+static uint16_t bench_status(bench_result result) {
+    return result == BENCH_OK ? 0 : result == BENCH_INVALID ? STATUS_INVALID :
+           result == BENCH_DENIED ? STATUS_DENIED : STATUS_CONFLICT;
+}
+
+static bool bench_name(const uint8_t *data, char name[16]) {
+    memcpy(name, data, 16);
+    size_t index = 0;
+    while (index < 16 && name[index]) ++index;
+    if (!index || index == 16) return false;
+    while (index < 16) if (name[index++]) return false;
+    return true;
+}
+
+static uint16_t bench_command(probe_session *session, const probe_packet *request, uint8_t *reply, uint32_t *size) {
+    const bench_store *store = probe_bench_board_store();
+    static bench_workspace workspace;
+    if (!store) return STATUS_UNSUPPORTED;
+    if (session->mode != PROBE_OBSERVE) return STATUS_DENIED;
+    if (probe_macro_active()) return STATUS_CONFLICT;
+    for (size_t index = 0; index < PROBE_RESOURCE_SLOTS; ++index)
+        if (session->resources.driver[index] || session->resources.observers[index]) return STATUS_CONFLICT;
+    const uint8_t *data = request->payload;
+    if (request->command == CMD_BENCH_CAPS) {
+        if (request->size) return STATUS_INVALID;
+        probe_put32(reply, BENCH_STORE_RECORDS);
+        probe_put32(reply + 4, store->module_quota);
+        probe_put32(reply + 8, store->config_quota);
+        probe_put32(reply + 12, store->bank_size);
+        reply[16] = store->writable;
+        *size = 17;
+        return 0;
+    }
+    if (request->command == CMD_BENCH_UPLOAD) {
+        if (request->size <= 4) return STATUS_INVALID;
+        uint32_t offset = probe_get32(data), length = request->size - 4;
+        if (offset > sizeof staging || length > sizeof staging - offset || (offset && offset != received)) return STATUS_INVALID;
+        memcpy(staging + offset, data + 4, length);
+        received = offset + length;
+        return 0;
+    }
+    if (request->command == CMD_BENCH_COMMIT) {
+        if (request->size != 28) return STATUS_INVALID;
+        char name[16];
+        uint32_t kind = probe_get32(data), length = probe_get32(data + 20);
+        if (!bench_name(data + 4, name) || length != received || !length || probe_get32(data + 24) != probe_crc32(staging, length)) {
+            received = 0;
+            return STATUS_INVALID;
+        }
+        uint16_t status = 0;
+        if (kind == BENCH_STORE_MODULE) {
+            size_t header;
+            status = package_header(staging, length, &header);
+            if (!status && memcmp(name, staging + 16, 16)) status = STATUS_INVALID;
+        } else if (kind != BENCH_STORE_CONFIG) status = STATUS_INVALID;
+        if (!status) status = bench_status(bench_store_replace(store, &workspace, kind, name, staging, length));
+        received = 0;
+        return status;
+    }
+    if (received) return STATUS_CONFLICT;
+    if (request->command == CMD_BENCH_LIST) {
+        if (request->size != 4) return STATUS_INVALID;
+        bench_result result = bench_store_scan(store, &workspace);
+        if (result != BENCH_OK && result != BENCH_EMPTY) return bench_status(result);
+        uint32_t index = probe_get32(data);
+        probe_put32(reply, workspace.generation);
+        probe_put32(reply + 4, workspace.count);
+        *size = 8;
+        if (index != UINT32_MAX) {
+            if (index >= workspace.count) return STATUS_INVALID;
+            const bench_record *record = &workspace.records[index];
+            probe_put32(reply + 8, record->kind);
+            memcpy(reply + 12, record->name, 16);
+            probe_put32(reply + 28, record->size);
+            probe_put32(reply + 32, record->crc);
+            *size = 36;
+        }
+        return 0;
+    }
+    if (request->command == CMD_BENCH_SAVE) {
+        if (request->size) return STATUS_INVALID;
+        if (!manifest[0]) return STATUS_CONFLICT;
+        bool v3 = probe_get16(manifest + 4) == MACRO_V3_ABI;
+        size_t header = v3 ? probe_get32(manifest + 60) :
+                        probe_get16(manifest + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
+        size_t bytes = header + (v3 ? probe_get32(manifest + 32) + probe_get32(manifest + 40) : probe_get32(manifest + 48));
+        memcpy(staging, manifest, header);
+        memcpy(staging + header, memory.image, bytes - header);
+        return bench_status(bench_store_replace(store, &workspace, BENCH_STORE_MODULE, (const char *)manifest + 16, staging, bytes));
+    }
+    if (request->command == CMD_BENCH_READ || request->command == CMD_BENCH_REMOVE || request->command == CMD_BENCH_RESTORE) {
+        if (request->size != (request->command == CMD_BENCH_READ ? 26u : 20u)) return STATUS_INVALID;
+        char name[16];
+        uint32_t kind = probe_get32(data);
+        if (!bench_name(data + 4, name)) return STATUS_INVALID;
+        if (request->command == CMD_BENCH_REMOVE)
+            return bench_status(bench_store_replace(store, &workspace, kind, name, NULL, 0));
+        if (request->command == CMD_BENCH_READ) {
+            uint32_t length = probe_get16(data + 24);
+            if (!length || length > PROBE_MAX_PAYLOAD) return STATUS_INVALID;
+            bench_result result = bench_store_read(store, &workspace, kind, name, probe_get32(data + 20), reply, length);
+            if (result == BENCH_OK) *size = length;
+            return bench_status(result);
+        }
+        if (kind != BENCH_STORE_MODULE) return STATUS_INVALID;
+        bench_result result = bench_store_scan(store, &workspace);
+        if (result != BENCH_OK) return bench_status(result);
+        uint32_t bytes = 0;
+        for (uint32_t index = 0; index < workspace.count; ++index)
+            if (workspace.records[index].kind == kind && !strcmp(workspace.records[index].name, name)) bytes = workspace.records[index].size;
+        if (!bytes || bytes > sizeof staging) return STATUS_CONFLICT;
+        result = bench_store_read(store, &workspace, kind, name, 0, staging, bytes);
+        if (result != BENCH_OK) return bench_status(result);
+        size_t header;
+        uint16_t status = package_header(staging, bytes, &header);
+        if (!status) accept_package(staging, bytes, header);
+        return status;
+    }
+    return STATUS_UNSUPPORTED;
+}
+#endif
+
 uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, const probe_packet *request,
                              uint8_t *reply, uint32_t *size, uint64_t now) {
     probe_resources *resources = &session->resources;
     (void)gpio;
     const uint8_t *data = request->payload;
+#if PROBE_BENCH_PERSISTENCE
+    if (request->command >= CMD_BENCH_CAPS && request->command <= CMD_BENCH_SAVE)
+        return bench_command(session, request, reply, size);
+#endif
     if (request->command == CMD_MACRO_V3_CAPS) {
         if (request->size) return STATUS_INVALID;
         probe_put32(reply, MACRO_V3_ABI);
