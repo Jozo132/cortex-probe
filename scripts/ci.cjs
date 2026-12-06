@@ -24,6 +24,7 @@ const jobs = {
         run(process.execPath, 'tools/cortex-emu/scripts/build.js');
         npm('ci');
         npm('test');
+        run(process.execPath, '--test', 'tests/macro_timed_sdk.test.mjs');
     },
     firmware() {
         const sdk = process.env.PICO_SDK_PATH;
