@@ -222,6 +222,7 @@ test('Master executes ABI 3 Thumb code with named inputs and reset globals', { t
             stage = 'describe';
             const description = await probe.macros.describeV3();
             assert.deepEqual(description.endpoints, ['first', 'second']);
+            assert.equal((await probe.macros.list())[0].name, 'counter');
             assert.ok(description.initialBytes > 0 && description.dataBytes > description.initialBytes);
             const settings = { bindings: { first: 1, second: 2 }, parameters: { weight: 3 }, hz: 10000, samples: 4 };
             await assert.rejects(probe.macros.startV3({ ...settings, parameters: { weight: 11 } }), RangeError);
@@ -262,6 +263,38 @@ test('Master executes ABI 3 Thumb code with named inputs and reset globals', { t
             await probe.bench.removeConfig('target');
             await probe.bench.removeConfig('calibration');
             assert.deepEqual((await probe.bench.list()).map(record => record.name), ['counter2']);
+            stage = 'timestamped edges';
+            assert.deepEqual(await probe.macros.edgeInfoV3(),
+                { resolutionUs: 4, measuredUncertaintyUs: null, endpoints: 4, clockHz: 1000000 });
+            run('arm-none-eabi-gcc', [...flags, `-Wl,-T,firmware/macro/module-v3.ld,--defsym,MACRO_BASE=${base}`,
+                '-o', module, 'tests/macro_v3_edges_fixture.c']);
+            for (const endpoints of [['DIR', 'STEP'], ['clock', 'signal']]) {
+                writeFileSync(manifest, JSON.stringify({ name: 'edges', version: 1, capture: 'edges', maxSamples: 4,
+                    endpoints, parameters: [], results: ['count', 'first', 'second'].map(name =>
+                        ({ name, type: 'u32', min: 0, max: 1000 })) }));
+                run(process.execPath, ['host/tools/pack-macro-v3.mjs', module, pkg, base, manifest]);
+                await probe.macros.replace(readFileSync(pkg));
+                assert.equal((await probe.macros.describeV3()).capability, 2);
+                assert.equal((await probe.macros.list())[0].capability, 'timestamped-edges');
+                const settings = { bindings: { [endpoints[0]]: 3, [endpoints[1]]: 7 }, parameters: {}, hz: 1000000, samples: 4 };
+                await assert.rejects(probe.macros.startV3({ ...settings, hz: 10000 }), RangeError);
+                const id = await probe.macros.startV3(settings);
+                await probe.request(0x06ff, Buffer.alloc(9));
+                assert.equal((await probe.macros.poll(id)).state, 'done');
+                assert.deepEqual(await probe.macros.resultsV3(id), { count: 4, first: 26, second: 18 });
+                const overflowId = await probe.macros.startV3(settings);
+                const overflow = Buffer.alloc(9); overflow[8] = 16;
+                await probe.request(0x06ff, overflow);
+                assert.equal((await probe.macros.poll(overflowId)).state, 'overflow');
+            }
+            const edgeSettings = { bindings: { clock: 3, signal: 7 }, parameters: {}, hz: 1000000, samples: 4 };
+            const stopped = await probe.macros.startV3(edgeSettings);
+            await probe.macros.stop(stopped);
+            assert.equal((await probe.macros.poll(stopped)).state, 'stopped');
+            const timedOut = await probe.macros.startV3(edgeSettings);
+            const expiry = Buffer.alloc(9); expiry.writeUInt32LE(2000000);
+            await probe.request(0x06ff, expiry);
+            assert.equal((await probe.macros.poll(timedOut)).state, 'timeout');
         } catch (error) { throw new Error(`ABI 3 test failed during ${stage}`, { cause: error }); }
         finally { await probe.close(); }
     } finally { rmSync(directory, { recursive: true, force: true }); }

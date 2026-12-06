@@ -187,7 +187,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
         status = STATUS_CONFLICT;
     } else if (state->macro_active && state->macro_active() &&
                (request->command < CMD_MACRO_INFO || request->command > CMD_MACRO_UNLOAD) &&
-               (request->command < CMD_MACRO_V3_CAPS || request->command > CMD_MACRO_V3_RESULTS) &&
+               (request->command < CMD_MACRO_V3_CAPS || request->command > CMD_MACRO_V3_EDGE_INFO) &&
                request->command != CMD_STOP && request->command != CMD_RELEASE && request->command != CMD_KEEPALIVE) {
         status = STATUS_CONFLICT;
     } else {
@@ -513,7 +513,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_MACRO_INFO: case CMD_MACRO_UPLOAD: case CMD_MACRO_COMMIT: case CMD_MACRO_START:
             case CMD_MACRO_POLL: case CMD_MACRO_SEND: case CMD_MACRO_STOP: case CMD_MACRO_UNLOAD:
             case CMD_MACRO_SAVE: case CMD_MACRO_LIST_SAVED: case CMD_MACRO_RESTORE_INACTIVE: case CMD_MACRO_REMOVE_SAVED:
-            case CMD_MACRO_V3_CAPS: case CMD_MACRO_V3_DESCRIBE: case CMD_MACRO_V3_START: case CMD_MACRO_V3_RESULTS:
+            case CMD_MACRO_V3_CAPS: case CMD_MACRO_V3_DESCRIBE: case CMD_MACRO_V3_START: case CMD_MACRO_V3_RESULTS: case CMD_MACRO_V3_EDGE_INFO:
             case CMD_BENCH_CAPS: case CMD_BENCH_LIST: case CMD_BENCH_UPLOAD: case CMD_BENCH_COMMIT:
             case CMD_BENCH_READ: case CMD_BENCH_RESTORE: case CMD_BENCH_REMOVE: case CMD_BENCH_SAVE: case CMD_BENCH_PROVISION:
                 if (!state->macro_command) status = STATUS_UNSUPPORTED;

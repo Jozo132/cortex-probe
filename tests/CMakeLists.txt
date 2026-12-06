@@ -49,6 +49,11 @@ add_executable(probe_bench_store_tests test_bench_store.c ../firmware/bench/stor
 target_include_directories(probe_bench_store_tests PRIVATE ../firmware)
 target_compile_options(probe_bench_store_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_bench_store COMMAND probe_bench_store_tests)
+add_executable(probe_edge_capture_tests test_edge_capture.c ../firmware/scheduler/edge_capture.c
+			   ../firmware/scheduler/io_pulse.c ../firmware/resource/manager.c ../firmware/safety/session.c)
+target_include_directories(probe_edge_capture_tests PRIVATE mocks ../firmware)
+target_compile_options(probe_edge_capture_tests PRIVATE ${PROBE_TEST_OPTIONS})
+add_test(NAME probe_edge_capture COMMAND probe_edge_capture_tests)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	add_executable(probe_bench_flash_tests test_bench_flash.c ../firmware/bench/store.c ../firmware/bench/ownership.c
 				   ../firmware/board/bench_flash.c ../firmware/protocol/wire.c)

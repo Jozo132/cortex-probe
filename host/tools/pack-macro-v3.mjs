@@ -41,8 +41,9 @@ if (!code || code.type !== 1 || code.address !== base || code.size < 2 || code.s
     throw new Error("ELF does not fit the ABI 3 executable and data slots");
 }
 const endpoints = schema.endpoints, parameters = schema.parameters ?? [], results = schema.results ?? [];
+const capability = schema.capture === 'edges' ? 2 : schema.capture === undefined || schema.capture === 'samples' ? 1 : 0;
 if (!Array.isArray(endpoints) || !Array.isArray(parameters) || !Array.isArray(results) ||
-    !endpoints.length || endpoints.length > 8 || parameters.length > 8 || results.length > 8 ||
+    !capability || !endpoints.length || endpoints.length > (capability === 2 ? 4 : 8) || parameters.length > 8 || results.length > 8 ||
     !Number.isInteger(schema.version) || schema.version < 1 || schema.version > 0xffffffff ||
     !Number.isInteger(schema.maxSamples) || schema.maxSamples < 1 || schema.maxSamples > 4096) throw new Error("Invalid ABI 3 schema");
 const header = Buffer.alloc(64 + endpoints.length * 20 + (parameters.length + results.length) * 28);
@@ -50,7 +51,7 @@ const writeName = (name, offset) => {
     if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]{1,15}$/.test(name)) throw new Error("Invalid ABI 3 name");
     header.write(name, offset, 'ascii');
 };
-header.write('MAC3'); header.writeUInt16LE(3, 4); header.writeUInt16LE(1, 6);
+header.write('MAC3'); header.writeUInt16LE(3, 4); header.writeUInt16LE(capability, 6);
 header.writeUInt32LE(base, 8); header.writeUInt32LE(schema.version, 12); writeName(schema.name, 16);
 header.writeUInt32LE(code.size, 32); header.writeUInt32LE(entry - 1 - base, 36);
 header.writeUInt32LE(initialized?.size ?? 0, 40);
@@ -58,7 +59,7 @@ header.writeUInt32LE(Math.max(initialized?.size ?? 0, zeroed ? zeroed.address + 
 header[52] = endpoints.length; header[53] = parameters.length; header[54] = results.length;
 header.writeUInt32LE(schema.maxSamples, 56); header.writeUInt32LE(header.length, 60);
 let offset = 64;
-for (const name of endpoints) { writeName(name, offset); header.writeUInt32LE(1, offset + 16); offset += 20; }
+for (const name of endpoints) { writeName(name, offset); header.writeUInt32LE(capability, offset + 16); offset += 20; }
 for (const field of [...parameters, ...results]) {
     writeName(field.name, offset);
     const signed = field.type === 'i32';

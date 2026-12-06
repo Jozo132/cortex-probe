@@ -8,7 +8,7 @@ typedef unsigned int uint;
 typedef struct { uint32_t fdebug, rxf[4]; } sim_pio_registers;
 typedef sim_pio_registers *PIO;
 typedef struct { const uint16_t *instructions; uint8_t length; int8_t origin; } pio_program_t;
-typedef struct { uint wrap_bottom, wrap_top; } pio_sm_config;
+typedef struct { uint wrap_bottom, wrap_top, jump_pin; } pio_sm_config;
 enum { PIO_FDEBUG_RXSTALL_LSB = 0, PIO_FIFO_JOIN_RX = 2 };
 enum { pio_pins, pio_x, pio_y, pio_osr };
 
@@ -21,6 +21,7 @@ static inline uint16_t pio_encode_set(uint dest, uint value) { return 0xe000 | (
 static inline uint16_t pio_encode_wait_gpio(bool high, uint pin) { return 0x2000 | (high << 7) | pin; }
 static inline pio_sm_config pio_get_default_sm_config(void) { return (pio_sm_config){0}; }
 static inline void sm_config_set_in_pins(pio_sm_config *config, uint pin) { (void)config; (void)pin; }
+static inline void sm_config_set_jmp_pin(pio_sm_config *config, uint pin) { config->jump_pin = pin; }
 static inline void sm_config_set_in_shift(pio_sm_config *config, bool right, bool push, uint threshold) {
     (void)config; (void)right; (void)push; (void)threshold;
 }
@@ -36,6 +37,8 @@ uint pio_sm_get_rx_fifo_level(PIO pio, uint sm);
 uint32_t pio_sm_get(PIO pio, uint sm);
 void pio_sm_put(PIO pio, uint sm, uint32_t value);
 void pio_sm_set_enabled(PIO pio, uint sm, bool enabled);
+bool pio_sm_is_rx_fifo_empty(PIO pio, uint sm);
+void pio_enable_sm_mask_in_sync(PIO pio, uint mask);
 uint pio_get_dreq(PIO pio, uint sm, bool tx);
 
 #endif

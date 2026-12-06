@@ -1,6 +1,7 @@
 #include "macro/runtime.h"
 #include "scheduler/timed_io.h"
 #include "analyzer/capture.h"
+#include "scheduler/edge_capture.h"
 #if PROBE_BENCH_PERSISTENCE
 #include "bench/store.h"
 #endif
@@ -13,6 +14,33 @@ static uint8_t cutoff_observation;
 static bool queued, pending_edge, revoked, open_drain;
 static uint16_t capture_mask, capture_count;
 static bool capture_active;
+static probe_session *edge_session;
+static uint8_t edge_position;
+static bool edge_overflow;
+uint16_t probe_edge_capture_start(probe_session *session, const uint8_t *pins, uint8_t count, uint64_t deadline) {
+    if (!session || session->mode != PROBE_OBSERVE || !pins || count != 2 || deadline <= now || edge_session) return STATUS_INVALID;
+    probe_claim claims[2] = {{RES_GPIO, pins[0], false}, {RES_GPIO, pins[1], false}};
+    if (!probe_claim_resources(&session->resources, 14, claims, 2)) return STATUS_CONFLICT;
+    edge_session = session;
+    edge_position = 0;
+    edge_overflow = false;
+    return 0;
+}
+uint8_t probe_edge_capture_next(uint32_t *endpoint, uint32_t *level, uint32_t *timestamp) {
+    if (!edge_session) return EDGE_CAPTURE_EXPIRED;
+    if (edge_overflow) return EDGE_CAPTURE_OVERFLOW;
+    if (edge_position >= 6) return EDGE_CAPTURE_EMPTY;
+    static const uint32_t levels[] = {0, 1, 1, 0, 0, 1};
+    static const uint32_t stamps[] = {0, 0, 26, 18, 42, 34};
+    *endpoint = (edge_position % 2) + 1;
+    *level = levels[edge_position];
+    *timestamp = stamps[edge_position];
+    return edge_position++ < 2 ? EDGE_CAPTURE_INITIAL : EDGE_CAPTURE_EDGE;
+}
+void probe_edge_capture_stop(void) {
+    if (edge_session) probe_release_resources(&edge_session->resources, 14);
+    edge_session = NULL;
+}
 
 void *memcpy(void *destination, const void *source, size_t count) {
     uint8_t *out = destination;
@@ -229,6 +257,7 @@ void reset(void) {
             }
             if (packet.payload[8] & 4) probe_release_resources(&state.session.resources, 1);
             if (packet.payload[8] & 8) probe_release_state(&state);
+            if (packet.payload[8] & 16) edge_overflow = true;
             probe_expire_state(&state, now);
             probe_macro_service(&state.session.resources, now);
             probe_macro_service(&state.session.resources, now);

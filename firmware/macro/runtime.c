@@ -2,6 +2,7 @@
 #include "macro/module.h"
 #include "analyzer/capture.h"
 #include "scheduler/timed_io.h"
+#include "scheduler/edge_capture.h"
 #if PROBE_MACRO_PERSISTENCE
 #include "macro/store.h"
 #endif
@@ -30,8 +31,8 @@ static struct {
     uint32_t parameters[MACRO_V3_FIELD_LIMIT], results[MACRO_V3_FIELD_LIMIT];
     uint8_t pins[MACRO_V3_ENDPOINT_LIMIT];
     uint16_t levels;
-    uint8_t state, pulse_reply;
-    bool began, pending, timed, reply_pending, v3;
+    uint8_t state, pulse_reply, known;
+    bool began, pending, timed, reply_pending, v3, edges;
 } run;
 
 #ifdef PROBE_MACRO_NATIVE_TEST
@@ -65,11 +66,12 @@ static bool v3_result(macro_v3_context *context, uint32_t index, uint32_t value)
 
 static bool v3_level(macro_v3_context *context, uint32_t endpoint, bool *value) {
     if (context != &run.v3_context || !run.v3 || !probe_macro_active() || !value || !endpoint || endpoint > manifest[52]) return false;
+    if (run.edges && !(run.known & (1u << (endpoint - 1)))) return false;
     *value = (run.levels & (1u << run.pins[endpoint - 1])) != 0;
     return true;
 }
 
-static const macro_v3_services v3_services = {1, sizeof(macro_v3_services), MACRO_V3_CAPTURE,
+static const macro_v3_services v3_services = {1, sizeof(macro_v3_services), MACRO_V3_CAPTURE | MACRO_V3_EDGES,
                                               v3_parameter, v3_result, v3_level};
 
 static uint16_t capture(probe_resources *resources, uint16_t command, const uint8_t *payload, uint32_t size,
@@ -111,11 +113,14 @@ bool probe_macro_motion_invoke(uint32_t identity, int direction, uint32_t tick, 
 }
 
 static void finish(probe_resources *resources, uint8_t result) {
+    if (run.edges) probe_edge_capture_stop();
+    else {
 #if PROBE_PROFILE_CONNECTED
     if (run.timed) probe_timed_io_stop();
     else
 #endif
         probe_capture_cancel_finite(resources);
+    }
     run.pending = false;
     run.state = result;
 }
@@ -125,8 +130,8 @@ void probe_macro_cancel(probe_resources *resources) {
     if (probe_macro_active()) finish(resources, RUN_STOPPED);
 }
 
-static bool invoke_v3(probe_resources *resources, uint32_t kind, uint32_t endpoint, uint32_t value) {
-    macro_event event = {kind, endpoint, run.offset, value, 0, 0};
+static bool invoke_v3(probe_resources *resources, uint32_t kind, uint32_t endpoint, uint32_t value, uint32_t timestamp) {
+    macro_event event = {kind, endpoint, run.offset, value, 0, timestamp};
     const uint8_t *entry = memory.image + probe_get32(manifest + 36);
 #ifdef PROBE_MACRO_NATIVE_TEST
     uint32_t action = probe_macro_v3_test_call(entry, &run.v3_context, &event);
@@ -141,7 +146,7 @@ static bool invoke_v3(probe_resources *resources, uint32_t kind, uint32_t endpoi
 }
 
 static bool invoke(probe_resources *resources, uint32_t kind, uint32_t value, uint32_t timestamp) {
-    if (run.v3) return invoke_v3(resources, kind, 0, value);
+    if (run.v3) return invoke_v3(resources, kind, 0, value, timestamp);
 #if PROBE_PROFILE_CONNECTED
     const bool timed = run.timed;
     const uint32_t run_id = run.id;
@@ -224,6 +229,33 @@ void probe_macro_service(probe_resources *resources, uint64_t now) {
 #if PROBE_PROFILE_CONNECTED
     if (run.timed) { service_timed(resources); return; }
 #endif
+    if (run.edges) {
+        if (!run.began) {
+            run.began = true;
+            if (!invoke_v3(resources, MACRO_BEGIN, 0, 0, 0)) return;
+        }
+        if (run.pending) {
+            run.pending = false;
+            if (!invoke_v3(resources, MACRO_MESSAGE, 0, run.message, 0)) return;
+        }
+        for (unsigned index = 0; index < 16; ++index) {
+            uint32_t endpoint, level, timestamp;
+            uint8_t status = probe_edge_capture_next(&endpoint, &level, &timestamp);
+            if (status == EDGE_CAPTURE_OVERFLOW) { finish(resources, RUN_OVERFLOW); return; }
+            if (status == EDGE_CAPTURE_EXPIRED) { finish(resources, RUN_TIMEOUT); return; }
+            if (run.offset == run.count) { (void)invoke_v3(resources, MACRO_END, 0, 0, 0); return; }
+            if (status == EDGE_CAPTURE_EMPTY) return;
+            uint32_t mask = UINT32_C(1) << run.pins[endpoint - 1];
+            run.known |= (uint8_t)(1u << (endpoint - 1));
+            if (level) run.levels |= (uint16_t)mask;
+            else run.levels &= (uint16_t)~mask;
+            bool continuing = invoke_v3(resources, status == EDGE_CAPTURE_INITIAL ? MACRO_SAMPLE : MACRO_EDGE,
+                                        endpoint, level, timestamp);
+            if (status == EDGE_CAPTURE_EDGE) ++run.offset;
+            if (!continuing) return;
+        }
+        return;
+    }
     uint8_t status[19];
     if (capture(resources, CMD_CAPTURE_STATUS, NULL, 0, status, sizeof status)) {
         finish(resources, RUN_FAILED);
@@ -257,7 +289,7 @@ void probe_macro_service(probe_resources *resources, uint64_t now) {
         if (run.v3) {
             run.levels = levels;
             for (uint32_t endpoint = 1; endpoint <= manifest[52]; ++endpoint)
-                if (!invoke_v3(resources, MACRO_SAMPLE, endpoint, (levels & (1u << run.pins[endpoint - 1])) != 0)) return;
+                if (!invoke_v3(resources, MACRO_SAMPLE, endpoint, (levels & (1u << run.pins[endpoint - 1])) != 0, 0)) return;
             ++run.offset;
         } else if (!invoke(resources, MACRO_SAMPLE, (levels & run.mask) != 0, 0)) return;
     }
@@ -272,6 +304,7 @@ static void begin_run(uint32_t count, uint32_t parameter, uint64_t deadline, boo
     run.deadline = deadline;
     run.timed = timed;
     run.v3 = false;
+    run.edges = false;
     run.began = run.pending = run.reply_pending = false;
     run.state = RUN_ACTIVE;
     probe_put32(reply, run.id);
@@ -489,7 +522,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
         probe_put32(reply + 8, MACRO_V3_DATA_LIMIT);
         probe_put32(reply + 12, MACRO_V3_ENDPOINT_LIMIT);
         probe_put32(reply + 16, MACRO_V3_FIELD_LIMIT);
-        probe_put32(reply + 20, MACRO_V3_CAPTURE);
+        probe_put32(reply + 20, MACRO_V3_CAPTURE | MACRO_V3_EDGES);
         probe_put32(reply + 24, (uint32_t)(uintptr_t)memory.image);
         probe_put32(reply + 28, (uint32_t)(uintptr_t)memory.data);
         *size = 32;
@@ -500,6 +533,15 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
         if (!manifest[0] || probe_get16(manifest + 4) != MACRO_V3_ABI) return STATUS_CONFLICT;
         *size = probe_get32(manifest + 60);
         memcpy(reply, manifest, *size);
+        return 0;
+    }
+    if (request->command == CMD_MACRO_V3_EDGE_INFO) {
+        if (request->size) return STATUS_INVALID;
+        probe_put32(reply, EDGE_CAPTURE_RESOLUTION_US);
+        probe_put32(reply + 4, UINT32_MAX);
+        probe_put32(reply + 8, EDGE_CAPTURE_LIMIT);
+        probe_put32(reply + 12, 1000000);
+        *size = 16;
         return 0;
     }
     if (request->command == CMD_MACRO_V3_RESULTS) {
@@ -558,15 +600,26 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 parameters[index] = probe_get32(data + 12 + data[6] + 4 * index);
                 if (!v3_in_range(v3_field(false, index), parameters[index])) return STATUS_INVALID;
             }
-            uint8_t settings[10] = {0};
-            memcpy(settings, data, 6);
-            probe_put16(settings + 6, (uint16_t)mask);
-            uint16_t status = capture(resources, CMD_CAPTURE_START, settings, sizeof settings, NULL, 0);
+            bool edges = probe_get16(manifest + 6) == MACRO_V3_EDGES;
+            uint64_t deadline = now + 2000000u;
+            if (edges && deadline > session->deadline_us) deadline = session->deadline_us;
+            uint16_t status;
+            if (edges) {
+                if (probe_get32(data) != 1000000) return STATUS_INVALID;
+                status = probe_edge_capture_start(session, data + 12, data[6], deadline);
+            } else {
+                uint8_t settings[10] = {0};
+                memcpy(settings, data, 6);
+                probe_put16(settings + 6, (uint16_t)mask);
+                status = capture(resources, CMD_CAPTURE_START, settings, sizeof settings, NULL, 0);
+            }
             if (status) return status;
-            begin_run(probe_get16(data + 4), 0, now + 2000000u, false, reply, size);
+            begin_run(probe_get16(data + 4), 0, deadline, false, reply, size);
             run.v3 = true;
+            run.edges = edges;
             run.mask = mask;
             run.levels = 0;
+            run.known = 0;
             memcpy(run.pins, data + 12, data[6]);
             memcpy(run.parameters, parameters, data[7] * sizeof parameters[0]);
             for (uint32_t index = 0; index < manifest[54]; ++index)

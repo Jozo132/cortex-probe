@@ -2,6 +2,7 @@
 #include "macro/runtime.h"
 #include "macro/store.h"
 #include "bench/store.h"
+#include "scheduler/edge_capture.h"
 #include "analyzer/capture.h"
 #include <assert.h>
 #include <string.h>
@@ -77,6 +78,15 @@ const bench_store *probe_bench_board_store(void) {
     return bench_enabled ? &store : NULL;
 }
 bench_result probe_bench_board_provision(const uint8_t evidence[32]) { (void)evidence; return BENCH_DENIED; }
+uint16_t probe_edge_capture_start(probe_session *session, const uint8_t *pins, uint8_t count, uint64_t deadline) {
+    (void)session; (void)pins; (void)count; (void)deadline;
+    return STATUS_UNSUPPORTED;
+}
+uint8_t probe_edge_capture_next(uint32_t *endpoint, uint32_t *level, uint32_t *timestamp) {
+    (void)endpoint; (void)level; (void)timestamp;
+    return EDGE_CAPTURE_EMPTY;
+}
+void probe_edge_capture_stop(void) {}
 
 uint16_t probe_capture_command(probe_resources *grants, const probe_packet *request, uint8_t *output,
                                size_t capacity, uint32_t *size) {
@@ -127,7 +137,7 @@ uint32_t probe_macro_v3_test_call(const uint8_t *entry, macro_v3_context *contex
     (void)entry;
     uint8_t *data = context->data;
     uint32_t parameter;
-    assert(context->services->version == 1 && context->services->capabilities == MACRO_V3_CAPTURE);
+    assert(context->services->version == 1 && (context->services->capabilities & MACRO_V3_CAPTURE));
     assert(context->services->parameter(context, 0, &parameter) && parameter == 3);
     if (event->kind == MACRO_BEGIN) {
         assert(context->data_size == 8 && data[0] == 11 && !data[4]);
@@ -307,6 +317,14 @@ int main(void) {
     package[sizeof package - 4] = 11;
     probe_put32(package + 48, probe_crc32(package + sizeof package - 6, 6));
     assert(probe_macro_validate(package, sizeof package, base));
+    probe_put16(package + 6, MACRO_V3_EDGES);
+    assert(!probe_macro_validate(package, sizeof package, base));
+    probe_put32(package + 80, MACRO_V3_EDGES);
+    probe_put32(package + 100, MACRO_V3_EDGES);
+    assert(probe_macro_validate(package, sizeof package, base));
+    probe_put16(package + 6, MACRO_V3_CAPTURE);
+    probe_put32(package + 80, MACRO_V3_CAPTURE);
+    probe_put32(package + 100, MACRO_V3_CAPTURE);
     uint8_t upload[sizeof package + 4] = {0};
     memcpy(upload + 4, package, sizeof package);
     assert(!command(CMD_MACRO_UPLOAD, upload, sizeof upload));

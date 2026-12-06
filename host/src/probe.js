@@ -535,6 +535,15 @@ export class CortexProbe extends EventEmitter {
 
     async #inspectMacro(/** @type {number} */ command) {
         const data = await this.request(command);
+        if (command === 0x0640 && data.length === 72 && data.toString("ascii", 8, 12) === "MAC3") {
+            const manifest = await this.request(0x0661);
+            if (manifest.length < 64 || data.subarray(8).some((byte, index) => byte !== manifest[index]))
+                throw new Error("Macro changed during inspection");
+            const schema = parseMacroV3(manifest);
+            return { loadAddress: schema.loadAddress, abi: 3, imageLimit: 65536,
+                module: { ...schema, access: "observe", capability: schema.capability === 2 ? "timestamped-edges" : "passive-digital",
+                    imageBytes: schema.codeBytes, crc32: data.readUInt32LE(56) } };
+        }
         if (data.length !== 72 && data.length !== 88 || data.readUInt16LE(4) !== 1 ||
             data[8] && data.toString("ascii", 8, 12) !== "MAC1" ||
             (data.length === 88) !== (data.readUInt16LE(12) === 2)) {
@@ -705,11 +714,19 @@ export class CortexProbe extends EventEmitter {
                 loadAddress: data.readUInt32LE(24), dataAddress: data.readUInt32LE(28) };
         },
         describeV3: async () => parseMacroV3(await this.request(0x0661)),
+        edgeInfoV3: async () => {
+            const data = await this.request(0x0664);
+            if (data.length !== 16) throw new Error("Invalid ABI 3 edge capabilities");
+            const uncertainty = data.readUInt32LE(4);
+            return { resolutionUs: data.readUInt32LE(0), measuredUncertaintyUs: uncertainty === 0xffffffff ? null : uncertainty,
+                endpoints: data.readUInt32LE(8), clockHz: data.readUInt32LE(12) };
+        },
         startV3: async (/** @type {{bindings: Record<string, number>, parameters: Record<string, number>, hz: number, samples: number}} */ options) => {
             const schema = await this.macros.describeV3();
             const { bindings, parameters, hz, samples } = options;
             if (!bindings || !parameters || Object.keys(bindings).length !== schema.endpoints.length ||
                 Object.keys(parameters).length !== schema.parameters.length || !Number.isInteger(hz) || hz < 10000 || hz > 20000000 ||
+                (schema.capability === 2 && hz !== 1000000) ||
                 !Number.isInteger(samples) || samples < 1 || samples > schema.maxSamples) throw new RangeError("Invalid ABI 3 start");
             const pins = schema.endpoints.map(name => {
                 if (!Object.hasOwn(bindings, name) || !Number.isInteger(bindings[name]) || bindings[name] < 0 || bindings[name] > 15)
