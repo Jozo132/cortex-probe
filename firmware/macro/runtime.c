@@ -2,6 +2,9 @@
 #include "macro/module.h"
 #include "analyzer/capture.h"
 #include "scheduler/timed_io.h"
+#if PROBE_MACRO_PERSISTENCE
+#include "macro/store.h"
+#endif
 #include <string.h>
 
 enum { RUN_NONE, RUN_ACTIVE, RUN_DONE, RUN_STOPPED, RUN_FAILED, RUN_OVERFLOW, RUN_TIMEOUT, RUN_MISSED };
@@ -27,6 +30,12 @@ static uint16_t capture(probe_resources *resources, uint16_t command, const uint
     probe_packet request = {.command = command, .payload = payload, .size = size};
     uint32_t written = 0;
     return probe_capture_command(resources, &request, reply, capacity, &written);
+}
+
+void probe_macro_init(void) {
+    received = 0;
+    memset(manifest, 0, sizeof manifest);
+    memset(&run, 0, sizeof run);
 }
 
 bool probe_macro_active(void) { return run.state == RUN_ACTIVE; }
@@ -175,6 +184,70 @@ static void begin_run(uint32_t count, uint32_t parameter, uint64_t deadline, boo
     *size = 4;
 }
 
+static uint16_t package_header(const uint8_t *package, size_t size, size_t *header) {
+    if (!probe_macro_validate(package, size, (uint32_t)(uintptr_t)image)) return STATUS_INVALID;
+    *header = probe_get16(package + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
+#if !PROBE_PROFILE_CONNECTED
+    if (*header == MACRO_TIMED_HEADER_SIZE) return STATUS_UNSUPPORTED;
+#endif
+    return 0;
+}
+
+static void accept_package(const uint8_t *package, size_t size, size_t header) {
+    memcpy(image, package + header, size - header);
+#ifndef PROBE_MACRO_NATIVE_TEST
+    __asm volatile("dsb\n isb" ::: "memory");
+#endif
+    memcpy(manifest, package, header);
+    run.state = RUN_NONE;
+}
+
+static void reply_slot(uint8_t *reply, uint32_t *size, const uint8_t *header, size_t length) {
+    probe_put32(reply, (uint32_t)(uintptr_t)image);
+    probe_put16(reply + 4, MACRO_ABI);
+    probe_put16(reply + 6, MACRO_IMAGE_LIMIT);
+    if (header) memcpy(reply + 8, header, length);
+    else memset(reply + 8, 0, length);
+    *size = 8 + (uint32_t)length;
+}
+
+#if PROBE_MACRO_PERSISTENCE
+static uint16_t persist(probe_session *session, uint16_t command, uint8_t *reply, uint32_t *size) {
+    const macro_store *store = probe_macro_board_store();
+    if (!store) return STATUS_UNSUPPORTED;
+    if (session->mode != PROBE_OBSERVE || received) return STATUS_CONFLICT;
+    for (size_t index = 0; index < PROBE_RESOURCE_SLOTS; ++index)
+        if (session->resources.driver[index] || session->resources.observers[index]) return STATUS_CONFLICT;
+
+    static uint8_t scratch[MACRO_STORE_PACKAGE];
+    size_t bytes, header;
+    if (command == CMD_MACRO_SAVE) {
+        if (!manifest[0]) return STATUS_CONFLICT;
+        header = probe_get16(manifest + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
+        bytes = header + probe_get32(manifest + 48);
+        memcpy(staging, manifest, header);
+        memcpy(staging + header, image, bytes - header);
+        uint16_t status = package_header(staging, bytes, &header);
+        if (status) return status;
+        return macro_store_replace(store, staging, bytes, scratch) == MACRO_STORE_OK ? 0 : STATUS_CONFLICT;
+    }
+    if (command == CMD_MACRO_REMOVE_SAVED)
+        return macro_store_replace(store, NULL, 0, scratch) == MACRO_STORE_OK ? 0 : STATUS_CONFLICT;
+
+    macro_store_result result = macro_store_load(store, scratch, &bytes);
+    if (result == MACRO_STORE_EMPTY && command == CMD_MACRO_LIST_SAVED) {
+        reply_slot(reply, size, NULL, MACRO_HEADER_SIZE);
+        return 0;
+    }
+    if (result != MACRO_STORE_OK) return STATUS_CONFLICT;
+    uint16_t status = package_header(scratch, bytes, &header);
+    if (status) return status;
+    if (command == CMD_MACRO_LIST_SAVED) reply_slot(reply, size, scratch, header);
+    else accept_package(scratch, bytes, header);
+    return 0;
+}
+#endif
+
 uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, const probe_packet *request,
                              uint8_t *reply, uint32_t *size, uint64_t now) {
     probe_resources *resources = &session->resources;
@@ -182,12 +255,8 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
     const uint8_t *data = request->payload;
     if (request->command == CMD_MACRO_INFO) {
         if (request->size) return STATUS_INVALID;
-        probe_put32(reply, (uint32_t)(uintptr_t)image);
-        probe_put16(reply + 4, MACRO_ABI);
-        probe_put16(reply + 6, MACRO_IMAGE_LIMIT);
         uint32_t header = probe_get16(manifest + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
-        memcpy(reply + 8, manifest, header);
-        *size = 8 + header;
+        reply_slot(reply, size, manifest, header);
         return 0;
     }
     if (request->command >= CMD_MACRO_POLL && request->command <= CMD_MACRO_STOP) {
@@ -225,24 +294,18 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
             return 0;
         }
         case CMD_MACRO_COMMIT: {
-            if (request->size != 4 || probe_get32(data) != received ||
-                !probe_macro_validate(staging, received, (uint32_t)(uintptr_t)image)) {
-                received = 0;
-                return STATUS_INVALID;
-            }
-            size_t header = probe_get16(staging + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
-#if !PROBE_PROFILE_CONNECTED
-            if (header == MACRO_TIMED_HEADER_SIZE) { received = 0; return STATUS_UNSUPPORTED; }
-#endif
-            memcpy(image, staging + header, received - header);
-#ifndef PROBE_MACRO_NATIVE_TEST
-            __asm volatile("dsb\n isb" ::: "memory");
-#endif
-            memcpy(manifest, staging, header);
+            size_t header;
+            uint16_t status = request->size == 4 && probe_get32(data) == received ?
+                package_header(staging, received, &header) : STATUS_INVALID;
+            if (!status) accept_package(staging, received, header);
             received = 0;
-            run.state = RUN_NONE;
-            return 0;
+            return status;
         }
+#if PROBE_MACRO_PERSISTENCE
+        case CMD_MACRO_SAVE: case CMD_MACRO_LIST_SAVED: case CMD_MACRO_RESTORE_INACTIVE: case CMD_MACRO_REMOVE_SAVED:
+            if (request->size) return STATUS_INVALID;
+            return persist(session, request->command, reply, size);
+#endif
         case CMD_MACRO_UNLOAD:
             if (request->size) return STATUS_INVALID;
             memset(manifest, 0, sizeof manifest);

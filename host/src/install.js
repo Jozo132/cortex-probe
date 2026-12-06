@@ -2,7 +2,11 @@
 "use strict";
 
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+
+const flashLayout = JSON.parse(readFileSync(new URL("../../boards/rp2350-flash-layout.json", import.meta.url), "utf8"));
+const { flashBase, applicationEnd, moduleEnd, eraseBytes } = flashLayout;
 
 /** @param {string} root @param {string | undefined} explicit @param {string | undefined} cache
  * @param {(path: string) => boolean} [supportsUsb] */
@@ -39,7 +43,7 @@ export async function classifyResponsiveProbe(state, identify) {
 
 /** @param {Buffer} image @param {number} flashBytes */
 export function validateUf2(image, flashBytes) {
-    if (!image.length || image.length % 512 !== 0 || !Number.isSafeInteger(flashBytes) || flashBytes < 2097152) {
+    if (!image.length || image.length % 512 !== 0 || !Number.isSafeInteger(flashBytes) || flashBytes < moduleEnd - flashBase) {
         throw new Error("Invalid UF2 image or flash size");
     }
     const count = image.length / 512;
@@ -50,8 +54,9 @@ export function validateUf2(image, flashBytes) {
             image.readUInt32LE(offset + 508) !== 0x0ab16f30 || image.readUInt32LE(offset + 8) !== 0x2000 ||
             image.readUInt32LE(offset + 16) !== 256 || image.readUInt32LE(offset + 24) !== count ||
             image.readUInt32LE(offset + 28) !== 0xe48bff59 || number >= count || numbers.has(number) ||
-            address % 256 !== 0 || address < 0x10000000 || address + 256 > 0x10200000 ||
-            address + 256 > 0x10000000 + flashBytes || addresses.has(address)) {
+            address % 256 !== 0 || address < flashBase ||
+            Math.ceil((address + 256 - flashBase) / eraseBytes) * eraseBytes + flashBase > applicationEnd ||
+            address + 256 > flashBase + flashBytes || addresses.has(address)) {
             throw new Error("Unsafe or malformed RP2350 UF2 block");
         }
         numbers.add(number);
@@ -60,40 +65,49 @@ export function validateUf2(image, flashBytes) {
     return { blocks: count, minAddress: Math.min(...addresses), maxAddressExclusive: Math.max(...addresses) + 256 };
 }
 
+    /** @param {number} minAddress @param {number} maxAddressExclusive */
+    export function uf2SectorSpan(minAddress, maxAddressExclusive) {
+        return {
+            start: Math.floor(minAddress / eraseBytes) * eraseBytes,
+            end: Math.ceil(maxAddressExclusive / eraseBytes) * eraseBytes
+        };
+    }
+
 /** @param {Buffer} image @param {Buffer} backup @param {number} [flashBytes] @param {number} [backupBase] */
-export function preserveUf2Sectors(image, backup, flashBytes = backup.length, backupBase = 0x10000000) {
+export function preserveUf2Sectors(image, backup, flashBytes = backup.length, backupBase = flashBase) {
     validateUf2(image, flashBytes);
-    if (!Number.isSafeInteger(backupBase) || backupBase < 0x10000000 || backupBase % 4096 || backup.length % 4096 ||
-        backupBase + backup.length > 0x10000000 + flashBytes) throw new Error("Invalid sector backup range");
+    if (!Number.isSafeInteger(backupBase) || backupBase < flashBase || (backupBase - flashBase) % eraseBytes ||
+        backup.length % eraseBytes || backupBase + backup.length > flashBase + flashBytes) throw new Error("Invalid sector backup range");
     const sectors = new Set();
     for (let offset = 0; offset < image.length; offset += 512) {
-        sectors.add((image.readUInt32LE(offset + 12) - 0x10000000) & ~4095);
+        sectors.add(Math.floor((image.readUInt32LE(offset + 12) - flashBase) / eraseBytes) * eraseBytes);
     }
     const offsets = [...sectors].sort((first, second) => first - second);
-    if (offsets.some(offset => 0x10000000 + offset < backupBase || 0x10000000 + offset + 4096 > backupBase + backup.length)) {
+    if (offsets.some(offset => flashBase + offset < backupBase || flashBase + offset + eraseBytes > backupBase + backup.length)) {
         throw new Error("Sector backup does not cover the image");
     }
-    const blocks = offsets.length * 16;
+    const pagesPerSector = eraseBytes / 256;
+    const blocks = offsets.length * pagesPerSector;
     const output = Buffer.alloc(blocks * 512);
     const indices = new Map();
     for (let block = 0; block < blocks; block++) {
-        const address = offsets[Math.floor(block / 16)] + (block % 16) * 256;
+        const address = offsets[Math.floor(block / pagesPerSector)] + (block % pagesPerSector) * 256;
         const offset = block * 512;
         output.writeUInt32LE(0x0a324655, offset);
         output.writeUInt32LE(0x9e5d5157, offset + 4);
         output.writeUInt32LE(0x2000, offset + 8);
-        output.writeUInt32LE(0x10000000 + address, offset + 12);
+        output.writeUInt32LE(flashBase + address, offset + 12);
         output.writeUInt32LE(256, offset + 16);
         output.writeUInt32LE(block, offset + 20);
         output.writeUInt32LE(blocks, offset + 24);
         output.writeUInt32LE(0xe48bff59, offset + 28);
-        const source = 0x10000000 + address - backupBase;
+        const source = flashBase + address - backupBase;
         backup.copy(output, offset + 32, source, source + 256);
         output.writeUInt32LE(0x0ab16f30, offset + 508);
         indices.set(address, offset + 32);
     }
     for (let offset = 0; offset < image.length; offset += 512) {
-        const address = image.readUInt32LE(offset + 12) - 0x10000000;
+        const address = image.readUInt32LE(offset + 12) - flashBase;
         image.copy(output, /** @type {number} */ (indices.get(address)), offset + 32, offset + 288);
     }
     return output;

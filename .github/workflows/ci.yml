@@ -30,7 +30,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: host/package-lock.json
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
       - run: node scripts/ci.cjs host
       - uses: actions/upload-artifact@v4
         with:

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getDeviceList, InEndpoint, OutEndpoint } from "usb";
 import { CortexProbe, listProbes } from "../src/index.js";
-import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, selectPicotool, validateUf2 } from "../src/install.js";
+import { classifyProbe, classifyResponsiveProbe, executeInstall, preserveUf2Sectors, selectPicotool, uf2SectorSpan, validateUf2 } from "../src/install.js";
 import { listUsbDevices, waitForBootsel } from "../src/serial.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -20,6 +20,7 @@ const { values } = parseArgs({ options: {
     serial: { type: "string" }, profile: { type: "string" }, "flash-bytes": { type: "string" },
     "confirm-write": { type: "boolean" }, "confirm-no-target": { type: "boolean" },
     "fast-iteration": { type: "boolean" },
+    "firmware-image": { type: "string" }, "expected-build-id": { type: "string" },
     picotool: { type: "string" }, "sdk-path": { type: "string" },
     vid: { type: "string", default: "1209" }, pid: { type: "string", default: "0001" }
 } });
@@ -34,12 +35,16 @@ assert.ok(Number.isSafeInteger(flashBytes) && flashBytes >= 2097152 && flashByte
     (flashBytes & (flashBytes - 1)) === 0, "--flash-bytes must be a power of two from 2 MiB to 8 MiB");
 assert.match(values.vid, /^[0-9a-f]{4}$/i);
 assert.match(values.pid, /^[0-9a-f]{4}$/i);
+assert.equal(Boolean(values["firmware-image"]), Boolean(values["expected-build-id"]),
+    "Supply both --firmware-image and --expected-build-id for a prebuilt image");
+if (values["expected-build-id"]) assert.match(values["expected-build-id"], /^[a-zA-Z0-9._-]{1,64}$/);
 const serial = /** @type {string} */ (values.serial);
 const profile = /** @type {string} */ (values.profile);
 const usb = { vid: values.vid.toLowerCase(), pid: values.pid.toLowerCase() };
 const rom = ["--ser", serial, "--vid", "0x2e8a", "--pid", "0x000f"];
 const picotool = selectPicotool(root, values.picotool ?? process.env.PICOTOOL, process.env.PICOTOOL_FETCH_FROM_GIT_PATH);
 const buildId = randomBytes(12).toString("hex");
+const expectedBuildId = values["expected-build-id"] ?? buildId;
 const output = join(root, "build/validation", buildId);
 const build = join(root, "build/install", profile);
 const image = join(output, "firmware.uf2");
@@ -137,26 +142,32 @@ try {
         },
         buildAndTest: async () => {
             stage = "build-and-test";
-            const sdk = values["sdk-path"] ? [`-DPICO_SDK_PATH=${resolve(values["sdk-path"])}`] : [];
-            run("cmake", ["-S", ".", "-B", build, `-DPROBE_PROFILE=${profile}`, `-DPROBE_BUILD_ID=${buildId}`,
-                `-DPROBE_USB_VID=0x${usb.vid}`, `-DPROBE_USB_PID=0x${usb.pid}`, ...sdk]);
-            run("cmake", ["--build", build]);
-            run("cmake", ["-S", "tests", "-B", "build-tests"]);
-            run("cmake", ["--build", "build-tests"]);
-            run("ctest", ["--test-dir", "build-tests", "--output-on-failure"]);
-            run("npm", ["--prefix", "host", "test"]);
-            await copyFile(join(build, "cortex_probe.uf2"), image);
+            if (values["firmware-image"]) {
+                await copyFile(resolve(values["firmware-image"]), image);
+                report.expectedBuildId = expectedBuildId;
+            } else {
+                const sdk = values["sdk-path"] ? [`-DPICO_SDK_PATH=${resolve(values["sdk-path"])}`] : [];
+                run("cmake", ["-S", ".", "-B", build, `-DPROBE_PROFILE=${profile}`, `-DPROBE_BUILD_ID=${buildId}`,
+                    "-DPROBE_MACRO_STORE_SERIAL=", `-DPROBE_USB_VID=0x${usb.vid}`, `-DPROBE_USB_PID=0x${usb.pid}`, ...sdk]);
+                run("cmake", ["--build", build]);
+                run("cmake", ["-S", "tests", "-B", "build-tests"]);
+                run("cmake", ["--build", "build-tests"]);
+                run("ctest", ["--test-dir", "build-tests", "--output-on-failure"]);
+                run("npm", ["--prefix", "host", "test"]);
+                await copyFile(join(build, "cortex_probe.uf2"), image);
+                report.verification.software = true;
+            }
             report.imageRange = validateUf2(await readFile(image), flashBytes);
             report.imageSha256 = await digest(image);
-            report.verification.software = true;
         },
         backup: async () => {
             stage = "backup";
             assert.equal(await detect(), "rom", "Selected ROM identity changed before backup");
             const imageBytes = await readFile(image);
             const range = validateUf2(imageBytes, flashBytes);
-            const start = values["fast-iteration"] ? Math.floor(range.minAddress / 4096) * 4096 : 0x10000000;
-            const end = values["fast-iteration"] ? Math.ceil(range.maxAddressExclusive / 4096) * 4096 : 0x10000000 + flashBytes;
+            const span = uf2SectorSpan(range.minAddress, range.maxAddressExclusive);
+            const start = values["fast-iteration"] ? span.start : 0x10000000;
+            const end = values["fast-iteration"] ? span.end : 0x10000000 + flashBytes;
             run(picotool, ["save", "-r", `0x${start.toString(16)}`, `0x${end.toString(16)}`, "-v", backup, ...rom]);
             assert.equal((await stat(backup)).size, end - start, "Incomplete flash backup range");
             report.preflash = { path: backup, sha256: await digest(backup), bytes: end - start, startAddress: start,
@@ -179,7 +190,7 @@ try {
             const probe = await CortexProbe.connect({ serial, ...usb });
             try {
                 report.identity = await probe.system.info();
-                assert.equal(report.identity.buildId, buildId);
+                assert.equal(report.identity.buildId, expectedBuildId);
                 assert.equal(report.identity.profile, profile);
                 report.gpio = [];
                 for (let pin = 0; pin < 29; pin++) {
@@ -206,6 +217,10 @@ try {
         },
         promote: async () => {
             stage = "promote";
+            if (values["firmware-image"]) {
+                report.status = "passed";
+                return;
+            }
             const directory = join(root, "build/recovery", serial);
             await mkdir(directory, { recursive: true });
             const next = join(directory, `${buildId}.uf2`);

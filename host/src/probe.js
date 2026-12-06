@@ -407,31 +407,40 @@ export class CortexProbe extends EventEmitter {
         }
     }
 
+    async #inspectMacro(/** @type {number} */ command) {
+        const data = await this.request(command);
+        if (data.length !== 72 && data.length !== 88 || data.readUInt16LE(4) !== 1 ||
+            data[8] && data.toString("ascii", 8, 12) !== "MAC1" ||
+            (data.length === 88) !== (data.readUInt16LE(12) === 2)) {
+            throw new Error("Invalid macro slot reply");
+        }
+        const name = (/** @type {number} */ offset) => data.toString("ascii", offset, offset + 16).split("\0", 1)[0];
+        return {
+            loadAddress: data.readUInt32LE(0), abi: data.readUInt16LE(4), imageLimit: data.readUInt16LE(6),
+            module: data[8] ? {
+                name: name(24), version: data.readUInt32LE(20), endpoint: name(40), access: "observe",
+                capability: data.length === 88 ? "timed-digital" : "passive-digital", imageBytes: data.readUInt32LE(56), maxSamples: data.readUInt32LE(64),
+                ...(data.length === 88 ? { outputEndpoint: name(72), outputAccess: "drive", maxEvents: data.readUInt32LE(64) } : {}),
+                crc32: data.readUInt32LE(68)
+            } : null
+        };
+    }
+
     macros = {
-        inspect: async () => {
-            const data = await this.request(0x0640);
-            if (data.length !== 72 && data.length !== 88 || data.readUInt16LE(4) !== 1 ||
-                data[8] && data.toString("ascii", 8, 12) !== "MAC1" ||
-                (data.length === 88) !== (data.readUInt16LE(12) === 2)) {
-                throw new Error("Invalid macro slot reply");
-            }
-            const name = (/** @type {number} */ offset) => data.toString("ascii", offset, offset + 16).split("\0", 1)[0];
-            return {
-                loadAddress: data.readUInt32LE(0), abi: data.readUInt16LE(4), imageLimit: data.readUInt16LE(6),
-                module: data[8] ? {
-                    name: name(24), version: data.readUInt32LE(20), endpoint: name(40), access: "observe",
-                    capability: data.length === 88 ? "timed-digital" : "passive-digital", imageBytes: data.readUInt32LE(56), maxSamples: data.readUInt32LE(64),
-                    ...(data.length === 88 ? { outputEndpoint: name(72), outputAccess: "drive", maxEvents: data.readUInt32LE(64) } : {}),
-                    crc32: data.readUInt32LE(68)
-                } : null
-            };
-        },
+        inspect: () => this.#inspectMacro(0x0640),
         list: async () => {
             const { module } = await this.macros.inspect();
             return module ? [module] : [];
         },
         load: (/** @type {Uint8Array} */ data) => this.#installMacro(data),
         replace: (/** @type {Uint8Array} */ data) => this.#installMacro(data),
+        save: async () => { await this.request(0x0648); },
+        listSaved: async () => {
+            const { module } = await this.#inspectMacro(0x0649);
+            return module ? [module] : [];
+        },
+        restoreInactive: async () => { await this.request(0x064a); },
+        removeSaved: async () => { await this.request(0x064b); },
         start: async (/** @type {{bindings: Record<string, number>, hz: number, samples: number, parameter?: number}} */ options) => {
             const { bindings, hz, samples, parameter = 0 } = options;
             const entries = Object.entries(bindings);

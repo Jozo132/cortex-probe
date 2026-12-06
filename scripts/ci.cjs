@@ -31,8 +31,19 @@ const jobs = {
         if (!sdk || !fs.existsSync(path.join(sdk, 'external', 'pico_sdk_import.cmake'))) {
             throw new Error('Set PICO_SDK_PATH to a Pico SDK 2.2.0 checkout with the TinyUSB submodule initialized');
         }
-        run('cmake', '-S', '.', '-B', 'build', '-G', 'Ninja', `-DPICO_SDK_PATH=${path.resolve(sdk)}`);
+        const sdkOption = `-DPICO_SDK_PATH=${path.resolve(sdk)}`;
+        run('cmake', '-S', '.', '-B', 'build', '-G', 'Ninja', sdkOption,
+            '-DPROBE_PROFILE=blackpill-standalone', '-DPROBE_SYSTEM_WATCHDOG=OFF', '-DPROBE_MACRO_STORE_SERIAL=');
         run('cmake', '--build', 'build');
+        const candidate = 'build/macro-store-ci';
+        run('cmake', '-S', '.', '-B', candidate, '-G', 'Ninja', sdkOption,
+            '-DPROBE_PROFILE=blackpill-bluepill-profile-a', '-DPROBE_SYSTEM_WATCHDOG=OFF',
+            '-DPROBE_MACRO_STORE_SERIAL=0123456789ABCDEF');
+        run('cmake', '--build', candidate);
+        run(process.execPath, '--input-type=module', '--eval',
+            'import { readFileSync } from "node:fs"; import { validateUf2 } from "./host/src/install.js";' +
+            'for (const file of process.argv.slice(1)) console.log(file, validateUf2(readFileSync(file), 2 * 1024 * 1024));',
+            'build/cortex_probe.uf2', `${candidate}/cortex_probe.uf2`);
     }
 };
 

@@ -11,7 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { CortexProbe, listProbes } from "../src/index.js";
-import { selectPicotool } from "../src/install.js";
+import { preserveUf2Sectors, selectPicotool, uf2SectorSpan, validateUf2 } from "../src/install.js";
 import { waitForBootsel } from "../src/serial.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -69,7 +69,8 @@ try {
     report.git = { commit: run("git", ["rev-parse", "HEAD"], true).trim(),
         dirty: Boolean(run("git", ["status", "--porcelain"], true).trim()) };
     const sdk = values["sdk-path"] ? [`-DPICO_SDK_PATH=${resolve(values["sdk-path"] )}`] : [];
-    run("cmake", ["-S", ".", "-B", "build", "-DPROBE_PROFILE=blackpill-standalone", `-DPROBE_BUILD_ID=${buildId}`, ...sdk]);
+    run("cmake", ["-S", ".", "-B", "build", "-DPROBE_PROFILE=blackpill-standalone", "-DPROBE_MACRO_STORE_SERIAL=",
+        `-DPROBE_BUILD_ID=${buildId}`, ...sdk]);
     run("cmake", ["--build", "build"]);
     const cache = await readFile(join(root, "build/CMakeCache.txt"), "utf8");
     report.configuration = Object.fromEntries([...cache.matchAll(/^(PICO_BOARD|PICO_PLATFORM|PICO_SDK_PATH|CMAKE_BUILD_TYPE|PROBE_\w+):[^=]+=(.*)$/gm)]
@@ -78,6 +79,9 @@ try {
     const pid = Number(report.configuration.PROBE_USB_PID).toString(16).padStart(4, "0");
     const usb = { vid, pid };
     await copyFile(join(root, "build/cortex_probe.uf2"), image);
+    const flashBytes = 2 * 1024 * 1024;
+    const imageBytes = await readFile(image);
+    report.imageRange = validateUf2(imageBytes, flashBytes);
     report.imageSha256 = await digest(image);
 
     stage = "software-tests";
@@ -111,8 +115,15 @@ try {
     const backup = join(output, "preflash.uf2");
     run(picotool, ["save", "-p", "-v", backup, ...rom]);
     report.preflash = { path: backup, sha256: await digest(backup), master };
+    const sectorBackup = join(output, "preflash-sectors.bin");
+    const preservedImage = join(output, "sector-preserved.uf2");
+    const span = uf2SectorSpan(report.imageRange.minAddress, report.imageRange.maxAddressExclusive);
+    run(picotool, ["save", "-r", `0x${span.start.toString(16)}`, `0x${span.end.toString(16)}`, "-v", sectorBackup, ...rom]);
+    const backupBytes = await readFile(sectorBackup);
+    assert.equal(backupBytes.length, span.end - span.start, "Incomplete flash backup range");
+    await writeFile(preservedImage, preserveUf2Sectors(imageBytes, backupBytes, flashBytes, span.start), { flag: "wx" });
     stage = "flash";
-    run(picotool, ["load", "-v", image, ...rom]);
+    run(picotool, ["load", "-u", "-v", preservedImage, ...rom]);
     report.verification.flashReadback = true;
     run(picotool, ["reboot", ...rom]);
 

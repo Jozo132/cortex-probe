@@ -391,6 +391,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             }
             case CMD_MACRO_INFO: case CMD_MACRO_UPLOAD: case CMD_MACRO_COMMIT: case CMD_MACRO_START:
             case CMD_MACRO_POLL: case CMD_MACRO_SEND: case CMD_MACRO_STOP: case CMD_MACRO_UNLOAD:
+            case CMD_MACRO_SAVE: case CMD_MACRO_LIST_SAVED: case CMD_MACRO_RESTORE_INACTIVE: case CMD_MACRO_REMOVE_SAVED:
                 if (!state->macro_command) status = STATUS_UNSUPPORTED;
                 else if ((session->mode != PROBE_OBSERVE && session->mode != PROBE_COOPERATIVE) || session->stopped || session->dap_owned) status = STATUS_DENIED;
                 else status = state->macro_command(session, state->gpio_io, request, reply->data, &reply->packet.size, now);

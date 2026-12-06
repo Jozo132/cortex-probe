@@ -1,5 +1,6 @@
 #include "macro/module.h"
 #include "macro/runtime.h"
+#include "macro/store.h"
 #include "analyzer/capture.h"
 #include <assert.h>
 #include <string.h>
@@ -9,6 +10,37 @@ static uint8_t reply[72], run_id[8];
 static bool complete, acquired;
 static probe_session session = {.mode = PROBE_OBSERVE};
 #define resources (session.resources)
+
+enum { SLOT_BYTES = 8192 };
+static uint8_t flash[2 * SLOT_BYTES];
+static bool store_enabled;
+static unsigned flash_operations;
+
+static bool flash_read(void *context, uint32_t offset, void *data, size_t bytes) {
+    (void)context;
+    ++flash_operations;
+    memcpy(data, flash + offset, bytes);
+    return true;
+}
+
+static bool flash_erase(void *context, uint32_t offset, size_t bytes) {
+    (void)context;
+    ++flash_operations;
+    memset(flash + offset, 0xff, bytes);
+    return true;
+}
+
+static bool flash_program(void *context, uint32_t offset, const void *data, size_t bytes) {
+    (void)context;
+    ++flash_operations;
+    memcpy(flash + offset, data, bytes);
+    return true;
+}
+
+const macro_store *probe_macro_board_store(void) {
+    static const macro_store store = {NULL, flash_read, flash_erase, flash_program, {0, SLOT_BYTES}, SLOT_BYTES};
+    return store_enabled ? &store : NULL;
+}
 
 uint16_t probe_capture_command(probe_resources *grants, const probe_packet *request, uint8_t *output,
                                size_t capacity, uint32_t *size) {
@@ -128,6 +160,42 @@ int main(void) {
     assert(!command(CMD_MACRO_STOP, run_id, 4));
     assert(!command(CMD_MACRO_POLL, run_id, 4) && reply[0] == 3);
     assert(starts == releases && starts == 4);
+    assert(command(CMD_MACRO_SAVE, NULL, 0) == STATUS_UNSUPPORTED);
+    memset(flash, 0xff, sizeof flash);
+    store_enabled = true;
+    assert(!command(CMD_MACRO_LIST_SAVED, NULL, 0) && !reply[8]);
+    resources.driver[0] = 1;
+    assert(command(CMD_MACRO_SAVE, NULL, 0) == STATUS_CONFLICT);
+    resources.driver[0] = 0;
+    assert(!command(CMD_MACRO_SAVE, NULL, 0));
+    unsigned before_boot = flash_operations;
+    probe_macro_init();
+    probe_macro_service(&resources, 0);
+    assert(!probe_macro_active() && starts == 4 && flash_operations == before_boot);
+    assert(!command(CMD_MACRO_INFO, NULL, 0) && !reply[8]);
+    assert(!command(CMD_MACRO_LIST_SAVED, NULL, 0) && probe_get32(reply + 20) == 2);
+    assert(!command(CMD_MACRO_RESTORE_INACTIVE, NULL, 0));
+    unsigned previous_calls = calls;
+    probe_macro_service(&resources, 0);
+    assert(!probe_macro_active() && calls == previous_calls);
+    assert(command(CMD_MACRO_POLL, run_id, 4) == STATUS_CONFLICT);
+    assert(!command(CMD_MACRO_INFO, NULL, 0) && probe_get32(reply + 20) == 2);
+
+    uint8_t scratch[MACRO_STORE_PACKAGE], valid[MACRO_HEADER_SIZE + 2], incompatible[sizeof valid];
+    size_t bytes;
+    assert(macro_store_load(probe_macro_board_store(), scratch, &bytes) == MACRO_STORE_OK && bytes == sizeof incompatible);
+    memcpy(valid, scratch, bytes);
+    for (unsigned variant = 0; variant < 3; ++variant) {
+        memcpy(incompatible, valid, bytes);
+        incompatible[variant == 0 ? 8 : variant == 1 ? 4 : MACRO_HEADER_SIZE] ^= 1;
+        assert(macro_store_replace(probe_macro_board_store(), incompatible, bytes, scratch) == MACRO_STORE_OK);
+        assert(command(CMD_MACRO_RESTORE_INACTIVE, NULL, 0) == STATUS_INVALID);
+        assert(!command(CMD_MACRO_INFO, NULL, 0) && probe_get32(reply + 20) == 2);
+    }
+    assert(!command(CMD_MACRO_REMOVE_SAVED, NULL, 0));
+    assert(!command(CMD_MACRO_LIST_SAVED, NULL, 0) && !reply[8]);
+    assert(command(CMD_MACRO_RESTORE_INACTIVE, NULL, 0) == STATUS_CONFLICT);
+    assert(!command(CMD_MACRO_INFO, NULL, 0) && probe_get32(reply + 20) == 2);
     assert(!command(CMD_MACRO_UNLOAD, NULL, 0));
     assert(!command(CMD_MACRO_INFO, NULL, 0) && !reply[8]);
 }

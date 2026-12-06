@@ -13,6 +13,9 @@
 #include "hardware/uart.h"
 #include "pico/multicore.h"
 #include "pico/time.h"
+#if PROBE_MACRO_PERSISTENCE
+#include "pico/flash.h"
+#endif
 
 #include <stdatomic.h>
 #include <string.h>
@@ -296,6 +299,9 @@ static unsigned core_result(unsigned token, unsigned core) {
 }
 
 static void core_worker(void) {
+#if PROBE_MACRO_PERSISTENCE
+    flash_safe_execute_core_init();
+#endif
     unsigned previous = 0, busy = 0;
     for (;;) {
 #if PROBE_SYSTEM_WATCHDOG

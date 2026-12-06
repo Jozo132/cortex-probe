@@ -1,6 +1,6 @@
 # Native Macro Programs (ABI 1)
 
-Build a trusted C module separately from the RP2350 probe firmware, upload it over Master, and explicitly start it. ABI 1 has a single volatile slot and one passive digital endpoint. There is no output service, hardware event-to-output path, or flash persistence. The Cortex-emu and WASM builds are not involved.
+Build a trusted C module separately from the RP2350 probe firmware, upload it over Master, and explicitly start it. The ABI 1 execution slot is volatile and has one passive digital endpoint, with no output service or hardware event-to-output path. The optional flash store does not change the SRAM workflow. Cortex-emu and WASM are not involved on the physical probe.
 
 ## Build and run
 
@@ -125,3 +125,67 @@ Profile A route check using the installed checkpoint 1 firmware: TIM1 CH1 genera
 Checkpoint 2 candidate `aea81a9b7aec1f5202c8e14a`, probe `06CA3118C2203560`: the independently linked module responded to D8 on open-drain D10. STM32 DMA buffered TIM1 CH2/CH3/CH4 at a nominal 1 us tick. The 502 us request produced 496–500 ticks (18 idle, 18 under repeated Master polls); the 902 us request produced 894–898 ticks (17 idle, 17 loaded), excluding the final idle pulse that was shortened by stop. Each group spanned four ticks. There were zero reported missed deadlines and capture overruns. No sub-tick timing was resolved. Idle and loaded each recorded 37 stimulus edges, including stimulus outside the active interval. See the [artifact hashes, replay instructions, and remaining controls](../evidence/stm32f103/macro-timed-aea81a9b.md).
 
 Under the PA10 pull-up, normal completion canceled a queued pulse without an edge, and normal asserted completion released after 402 ticks. Master stop and CDC close produced no queued assertion and shortened asserted pulses to 2168 and 2158 ticks, respectively, versus a 7999 us request. The host initiating events were not independently timestamped; low-pulse width is an observable upper bound, not a measured command-to-release latency. The stalled asserted pulse first fell at 18501 and rose at 273, a difference of 1772 ticks modulo 20000; the separate capture streams do not record the exact wrap count. A second falling edge at 19931 and rising edge at 8322 were observed. Delayed low intervals also appeared in both stalled staged and stalled queued trials outside their original assertion windows. These are electrical observations, not proof of their source. Reset/boot pad behavior must be investigated before claiming fail-passive stall handling. Lease-expiry release is not qualified. The observer image matched, flash stayed locked, a fresh mailbox request was acknowledged, Master INFO matched, and all 16 HIL GPIOs returned passive.
+
+## Explicit persistence (offline verified, silicon pending)
+
+SRAM iteration is unchanged: `macros.load()`, `replace()`, `list()`, and
+`unload()` do not write flash. In an idle Observe session, `macros.save()` saves
+the currently loaded package, `listSaved()` inspects the saved package,
+`restoreInactive()` installs it in SRAM without starting it, and `removeSaved()`
+records its logical removal without unloading SRAM. Remove is not secure erase.
+Boot does not load or start saved code. A new run always requires a separate
+start and the existing permissions. Save and restore recheck package integrity,
+ABI, profile and exact load address. If a later firmware moves the SRAM slot,
+an incompatible saved package is rejected; rebuild it for the new address
+rather than relocating or running the saved bytes.
+
+[The Blackpill layout](../boards/rp2350-flash-layout.json) ends the application
+at `0x101fc000` and assigns `0x101fc000` through `0x101fffff` to two independent
+8 KiB slots. The noncurrent slot is erased and its payload verified before the
+checksummed generation header is written. Booting after interruption leaves the
+old generation or a fully valid new one. A valid empty generation is a removal
+record. The verified 4 MiB backups for `06CA3118C2203560` have an identical
+occupied sector at `0x103ff000` (SHA-256
+`50df7a35862eecfbf0bd5bde63a62620f160c7e0ec0addc138a37f55210847b0`). Its ownership
+is unknown: do not erase, program, or use that sector for storage.
+
+Both supported installers reject UF2 payloads whose erase sectors cross the
+application limit and rebuild touched sectors from verified readback. Recover
+with the normal installer using `--firmware-image` and `--expected-build-id`
+alongside its usual serial, profile, flash size and confirmation options. The
+prebuilt image still passes admission and write verification and is not promoted
+over last-known-good. Raw ROM or picotool writes do not enforce this policy.
+
+The default build has persistence disabled. An experimental Blackpill build
+requires `-DPROBE_MACRO_STORE_SERIAL=<serial>` and `PROBE_SYSTEM_WATCHDOG=OFF`;
+its backend also verifies the running board's serial before exposing the store.
+The CI candidate uses a placeholder serial and is not a release artifact.
+
+For bench qualification only after approval, select `06CA3118C2203560` and take
+a verified full 4 MiB readback before any write. Stop if the candidate range
+contains unexplained data, the tail hash differs, or a validated original
+recovery image is unavailable. Use the guarded installer for candidate and
+recovery application writes below `0x101fc000`. Use Master in Observe to test
+save, reboot without activation, restore inactive, replacement, and removal.
+To check upgrade and recovery preservation, compare the saved-slot range before
+and after each application install. To roll back the experiment, restore only
+the four store sectors from the preflight backup, verify them byte-for-byte,
+then reinstall the original verified application and confirm its identity and
+passive pin postflight. Read and compare the occupied tail; never write it.
+The archived original is build `aea81a9b7aec1f5202c8e14a`, UF2 SHA-256
+`cbfe8ffa18409325a6a6ee48c4b2b4d2ac198a256983a8b306eeb1cf38f84494`.
+Its archived preflash readback had an erased store range; this is not a
+substitute for the fresh preflight.
+
+## CI coverage
+
+The published probe gate at `52c6f47` ran 17 CTests and 113 host package tests.
+The three committed `probe_physical_*` tests are offline replays, not live bench
+tests. `probe_stream_archive_import`, `probe_pinout_observer`, and
+`probe_cpu_basic` require opt-in local inputs (`PROBE_STREAM_ARCHIVE`,
+`PROBE_PINOUT_OBSERVER_IMAGE`, and `PROBE_CPU_BASIC_IMAGE`). With those inputs
+and `probe_macro_store`, the cached native configuration registers 21 tests;
+the clean gate registers 18. The checkpoint 2 standalone timed Master test
+lives outside host package discovery and now runs explicitly in the shared
+host job with Arm GNU and QEMU. These offline checks do not change the timed
+drive verdict or qualify flash writes on silicon.

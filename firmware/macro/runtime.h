@@ -3,6 +3,7 @@
 
 #include "protocol/dispatch.h"
 
+void probe_macro_init(void);
 bool probe_macro_active(void);
 void probe_macro_cancel(probe_resources *resources);
 void probe_macro_service(probe_resources *resources, uint64_t now);

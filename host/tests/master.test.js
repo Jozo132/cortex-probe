@@ -286,6 +286,61 @@ test("installer preserves unrelated bytes in touched erase sectors", () => {
     assert.throws(() => preserveUf2Sectors(secondSector, partial, backup.length, 0x10002000), /does not cover/);
 });
 
+test("sector-preserving upgrade and recovery keep reserved module slots and the occupied flash tail", () => {
+    const flash = Buffer.alloc(4 * 1024 * 1024, 0xff);
+    flash.fill(0x55, 0x1fc000, 0x200000);
+    flash.fill(0x33, 0x3ff000);
+    const protectedBytes = Buffer.from(flash.subarray(0x1fc000, 0x200000));
+    const occupiedTail = Buffer.from(flash.subarray(0x3ff000));
+    const image = Buffer.alloc(512);
+    image.writeUInt32LE(0x0a324655, 0); image.writeUInt32LE(0x9e5d5157, 4);
+    image.writeUInt32LE(0x2000, 8); image.writeUInt32LE(0x101fbf00, 12);
+    image.writeUInt32LE(256, 16); image.writeUInt32LE(1, 24);
+    image.writeUInt32LE(0xe48bff59, 28); image.writeUInt32LE(0x0ab16f30, 508);
+    const full = preserveUf2Sectors(image, flash);
+    const partial = preserveUf2Sectors(image, flash.subarray(0x1fb000, 0x1fc000), flash.length, 0x101fb000);
+    assert.deepEqual(partial, full);
+    assert.equal(validateUf2(full, flash.length).maxAddressExclusive, 0x101fc000);
+    for (const version of [0x19, 0x28]) {
+        image.fill(version, 32, 288);
+        const payload = preserveUf2Sectors(image, flash);
+        flash.fill(0xff, 0x1fb000, 0x1fc000);
+        for (let offset = 0; offset < payload.length; offset += 512) {
+            payload.copy(flash, payload.readUInt32LE(offset + 12) - 0x10000000, offset + 32, offset + 288);
+        }
+        assert.equal(flash[0x1fbf00], version);
+        assert.deepEqual(flash.subarray(0x1fc000, 0x200000), protectedBytes);
+        assert.deepEqual(flash.subarray(0x3ff000), occupiedTail);
+    }
+    for (const address of [0x101fc000, 0x101fff00, 0x103ff000]) {
+        image.writeUInt32LE(address, 12);
+        assert.throws(() => preserveUf2Sectors(image, flash), /Unsafe/);
+    }
+});
+
+test("Master uses separate commands for RAM and saved macro programs", async () => {
+    const probe = new CortexProbe({ onData() {}, onDisconnect() {} });
+    const commands = [];
+    probe.request = async command => {
+        commands.push(command);
+        if (command !== 0x0640 && command !== 0x0649) return Buffer.alloc(0);
+        const reply = Buffer.alloc(72);
+        reply.writeUInt16LE(1, 4);
+        if (command === 0x0649) {
+            reply.write("MAC1", 8);
+            reply.writeUInt16LE(1, 12);
+            reply.write("saved", 24);
+        }
+        return reply;
+    };
+    assert.deepEqual(await probe.macros.list(), []);
+    await probe.macros.save();
+    assert.equal((await probe.macros.listSaved())[0].name, "saved");
+    await probe.macros.restoreInactive();
+    await probe.macros.removeSaved();
+    assert.deepEqual(commands, [0x0640, 0x0648, 0x0649, 0x064a, 0x064b]);
+});
+
 test("STM32F1 debug ID decoding preserves raw supplied evidence", () => {
     assert.deepEqual(decodeStm32F1DebugId(0x10010410), {
         raw: 0x10010410, deviceId: 0x410, revisionId: 0x1001, reservedBits: 0, authenticity: "unverified"
