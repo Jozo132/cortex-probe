@@ -1,5 +1,13 @@
 #include "profile_a_input.h"
 
+bool probe_profile_a_inputs_locked(uint32_t channels, uint32_t lock_a, uint32_t lock_b) {
+    if (!channels || (channels & ~UINT32_C(0xffff))) return false;
+    uint32_t need_a = channels & 0x7ffu;
+    uint32_t need_b = ((channels & 0x7800u) >> 5) | ((channels & 0x8000u) >> 15);
+    return (!need_a || (lock_a & (0x10000u | need_a)) == (0x10000u | need_a)) &&
+           (!need_b || (lock_b & (0x10000u | need_b)) == (0x10000u | need_b));
+}
+
 bool probe_profile_a_encoder_receivers(uint32_t channels, uint32_t lock_a, uint32_t lock_b,
                                        uint32_t crl_a, uint32_t crl_b) {
     if (!channels || (channels & ~PROBE_PROFILE_A_ENCODER_MASK)) return false;

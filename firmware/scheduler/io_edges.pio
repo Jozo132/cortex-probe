@@ -1,0 +1,38 @@
+.program probe_io_timestamp_edges
+.wrap_target
+    mov x, ~null
+    jmp pin initial_high
+    set y, 0
+    mov isr, y
+    push noblock
+    jmp sample_low
+initial_high:
+    set y, 1
+    mov isr, y
+    push noblock
+    jmp sample_high
+sample_low:
+    jmp pin rising
+    nop
+    nop
+    jmp x-- sample_low
+    jmp exhausted
+rising:
+    mov isr, x
+    push noblock
+    jmp x-- sample_high
+    jmp exhausted
+sample_high:
+    jmp pin stay_high
+    mov isr, x
+    push noblock
+    jmp x-- sample_low
+    jmp exhausted
+stay_high:
+    nop
+    nop
+    jmp x-- sample_high
+    jmp exhausted
+exhausted:
+    jmp exhausted
+.wrap

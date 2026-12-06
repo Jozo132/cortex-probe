@@ -386,7 +386,7 @@ export class CortexProbe extends EventEmitter {
     /** @param {Uint8Array} modulePackage */
     async #installMacro(modulePackage) {
         if (this.#loadingMacro) throw new Error("A macro upload is already in progress");
-        if (!(modulePackage instanceof Uint8Array) || modulePackage.length < 66 || modulePackage.length > 4160) {
+        if (!(modulePackage instanceof Uint8Array) || modulePackage.length < 66 || modulePackage.length > 4176) {
             throw new RangeError("Invalid macro package size");
         }
         const image = Buffer.from(modulePackage);
@@ -410,7 +410,9 @@ export class CortexProbe extends EventEmitter {
     macros = {
         inspect: async () => {
             const data = await this.request(0x0640);
-            if (data.length !== 72 || data.readUInt16LE(4) !== 1 || data[8] && data.toString("ascii", 8, 12) !== "MAC1") {
+            if (data.length !== 72 && data.length !== 88 || data.readUInt16LE(4) !== 1 ||
+                data[8] && data.toString("ascii", 8, 12) !== "MAC1" ||
+                (data.length === 88) !== (data.readUInt16LE(12) === 2)) {
                 throw new Error("Invalid macro slot reply");
             }
             const name = (/** @type {number} */ offset) => data.toString("ascii", offset, offset + 16).split("\0", 1)[0];
@@ -418,7 +420,8 @@ export class CortexProbe extends EventEmitter {
                 loadAddress: data.readUInt32LE(0), abi: data.readUInt16LE(4), imageLimit: data.readUInt16LE(6),
                 module: data[8] ? {
                     name: name(24), version: data.readUInt32LE(20), endpoint: name(40), access: "observe",
-                    capability: "passive-digital", imageBytes: data.readUInt32LE(56), maxSamples: data.readUInt32LE(64),
+                    capability: data.length === 88 ? "timed-digital" : "passive-digital", imageBytes: data.readUInt32LE(56), maxSamples: data.readUInt32LE(64),
+                    ...(data.length === 88 ? { outputEndpoint: name(72), outputAccess: "drive", maxEvents: data.readUInt32LE(64) } : {}),
                     crc32: data.readUInt32LE(68)
                 } : null
             };
@@ -448,11 +451,32 @@ export class CortexProbe extends EventEmitter {
             if (reply.length !== 4 || !reply.readUInt32LE(0)) throw new Error("Invalid macro run reply");
             return reply.readUInt32LE(0);
         },
+        startTimed: async (/** @type {{input: {name: string, pin: number}, output: {name: string, pin: number, openDrain?: boolean}, durationMs: number, parameter?: number}} */ options) => {
+            const { input, output, durationMs, parameter = 0 } = options;
+            if (![input, output].every(binding => /^[a-zA-Z0-9_-]{1,15}$/.test(binding.name) &&
+                Number.isInteger(binding.pin) && binding.pin >= 0 && binding.pin <= 15) ||
+                input.pin === output.pin || input.name === output.name || !Number.isInteger(durationMs) || durationMs < 10 || durationMs > 10000 ||
+                (output.openDrain !== undefined && typeof output.openDrain !== "boolean")) {
+                throw new RangeError("Invalid timed macro bindings or duration");
+            }
+            const data = Buffer.alloc(42);
+            data.writeUInt32LE(durationMs);
+            data.writeUInt32LE(macroWord(parameter), 4);
+            data[8] = input.pin;
+            data[9] = output.pin | (output.openDrain ? 0x80 : 0);
+            data.write(input.name, 10, "ascii");
+            data.write(output.name, 26, "ascii");
+            const reply = await this.request(0x0643, data);
+            if (reply.length !== 4 || !reply.readUInt32LE(0)) throw new Error("Invalid macro run reply");
+            return reply.readUInt32LE(0);
+        },
         poll: async (/** @type {number} */ id) => {
             const reply = await this.request(0x0644, macroRunId(id));
-            const state = [null, "running", "done", "stopped", "failed", "overflow", "timeout"][reply[0]];
-            if (reply.length !== 9 || !state) throw new Error("Invalid macro status reply");
-            return { state, result: reply.readUInt32LE(1), samplesProcessed: reply.readUInt32LE(5) };
+            const state = [null, "running", "done", "stopped", "failed", "overflow", "timeout", "missed"][reply[0]];
+            if (reply.length !== 9 && reply.length !== 21 || !state) throw new Error("Invalid macro status reply");
+            return { state, result: reply.readUInt32LE(1), samplesProcessed: reply.readUInt32LE(5),
+                ...(reply.length === 21 ? { missedDeadlines: reply.readUInt32LE(9), rejectedPulses: reply.readUInt32LE(13),
+                    completedPulses: reply.readUInt32LE(17) } : {}) };
         },
         send: async (/** @type {number} */ id, /** @type {number} */ value) => {
             const data = macroRunId(id, 8);

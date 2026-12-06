@@ -39,7 +39,7 @@ typedef struct {
     uint16_t (*cnc_command)(probe_gpio_lease *, const probe_packet *, uint8_t *, uint32_t *);
     bool (*cnc_active)(void);
     bool (*macro_active)(void);
-    uint16_t (*macro_command)(probe_resources *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
+    uint16_t (*macro_command)(probe_session *, const probe_gpio_io *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     void (*cnc_cancel)(void);
     uint32_t bad_frames, requests, stops, expiries, button_presses;
     bool (*gpio_status)(uint8_t pin, uint8_t *status);

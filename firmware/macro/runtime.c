@@ -1,19 +1,21 @@
 #include "macro/runtime.h"
 #include "macro/module.h"
 #include "analyzer/capture.h"
+#include "scheduler/timed_io.h"
 #include <string.h>
 
-enum { RUN_NONE, RUN_ACTIVE, RUN_DONE, RUN_STOPPED, RUN_FAILED, RUN_OVERFLOW, RUN_TIMEOUT };
+enum { RUN_NONE, RUN_ACTIVE, RUN_DONE, RUN_STOPPED, RUN_FAILED, RUN_OVERFLOW, RUN_TIMEOUT, RUN_MISSED };
 
 static _Alignas(32) uint8_t image[MACRO_IMAGE_LIMIT];
-static uint8_t staging[MACRO_HEADER_SIZE + MACRO_IMAGE_LIMIT], manifest[MACRO_HEADER_SIZE];
+static uint8_t staging[MACRO_TIMED_HEADER_SIZE + MACRO_IMAGE_LIMIT], manifest[MACRO_TIMED_HEADER_SIZE];
 static size_t received;
 static struct {
     macro_context context;
     uint64_t deadline;
     uint32_t id, parameter, message, offset, count, mask;
-    uint8_t state;
-    bool began, pending;
+    uint32_t late, rejected, pulses;
+    uint8_t state, pulse_reply;
+    bool began, pending, timed, reply_pending;
 } run;
 
 #ifdef PROBE_MACRO_NATIVE_TEST
@@ -30,7 +32,11 @@ static uint16_t capture(probe_resources *resources, uint16_t command, const uint
 bool probe_macro_active(void) { return run.state == RUN_ACTIVE; }
 
 static void finish(probe_resources *resources, uint8_t result) {
-    probe_capture_cancel_finite(resources);
+#if PROBE_PROFILE_CONNECTED
+    if (run.timed) probe_timed_io_stop();
+    else
+#endif
+        probe_capture_cancel_finite(resources);
     run.pending = false;
     run.state = result;
 }
@@ -40,14 +46,39 @@ void probe_macro_cancel(probe_resources *resources) {
     if (probe_macro_active()) finish(resources, RUN_STOPPED);
 }
 
-static bool invoke(probe_resources *resources, uint32_t kind, uint32_t value) {
-    macro_event event = {kind, kind == MACRO_SAMPLE ? 1u : 0u, run.offset, value, run.parameter};
-    if (kind == MACRO_SAMPLE) ++run.offset;
+static bool invoke(probe_resources *resources, uint32_t kind, uint32_t value, uint32_t timestamp) {
+#if PROBE_PROFILE_CONNECTED
+    const bool timed = run.timed;
+    const uint32_t run_id = run.id;
+    if (timed && !probe_timed_io_callback_begin()) {
+        finish(resources, RUN_TIMEOUT);
+        return false;
+    }
+    run.context.pulse_width_us = 0;
+#endif
+    uint32_t endpoint = kind == MACRO_EDGE || kind == MACRO_SAMPLE ? 1u :
+                        kind == MACRO_OUTPUT || kind == MACRO_OUTPUT_DONE ? 2u : 0u;
+    macro_event event = {kind, endpoint, run.offset, value, run.parameter, timestamp};
+    if (kind == MACRO_SAMPLE || kind == MACRO_EDGE) ++run.offset;
     const uint8_t *entry = image + probe_get32(manifest + 52);
 #ifdef PROBE_MACRO_NATIVE_TEST
     uint32_t action = probe_macro_test_call(entry, &run.context, &event);
 #else
     uint32_t action = ((macro_entry)((uintptr_t)entry | 1u))(&run.context, &event);
+#endif
+#if PROBE_PROFILE_CONNECTED
+    if (run.id != run_id || !probe_macro_active()) return false;
+    if (timed && !probe_timed_io_callback_end()) {
+        finish(resources, RUN_TIMEOUT);
+        return false;
+    }
+    if (timed && action == MACRO_PULSE && (kind == MACRO_EDGE || kind == MACRO_MESSAGE)) {
+        run.pulse_reply = probe_timed_io_pulse(run.context.pulse_at_us, run.context.pulse_width_us, run.context.pulse_level);
+        run.reply_pending = true;
+        if (run.pulse_reply == TIMED_PULSE_LATE) ++run.late;
+        else if (run.pulse_reply != TIMED_PULSE_OK) ++run.rejected;
+        return true;
+    }
 #endif
     if (action != MACRO_CONTINUE || kind == MACRO_END) {
         finish(resources, action <= MACRO_FINISH ? RUN_DONE : RUN_FAILED);
@@ -56,9 +87,48 @@ static bool invoke(probe_resources *resources, uint32_t kind, uint32_t value) {
     return true;
 }
 
+#if PROBE_PROFILE_CONNECTED
+static void service_timed(probe_resources *resources) {
+    if (!run.began) {
+        run.began = true;
+        if (!invoke(resources, MACRO_BEGIN, 0, 0)) return;
+    }
+    if (run.reply_pending) {
+        run.reply_pending = false;
+        if (!invoke(resources, MACRO_OUTPUT, run.pulse_reply, 0)) return;
+    }
+    if (run.pending) {
+        run.pending = false;
+        run.parameter = run.message;
+        if (!invoke(resources, MACRO_MESSAGE, run.message, 0)) return;
+    }
+    if (run.offset == run.count && !probe_timed_io_pending()) {
+        (void)invoke(resources, MACRO_END, 0, 0);
+        return;
+    }
+    uint32_t stamp, level;
+    switch (probe_timed_io_next(&stamp, &level)) {
+        case TIMED_IO_EDGE:
+            if (run.offset < run.count) (void)invoke(resources, MACRO_EDGE, level, stamp);
+            break;
+        case TIMED_IO_PULSE_DONE:
+            ++run.pulses;
+            (void)invoke(resources, MACRO_OUTPUT_DONE, 0, 0);
+            break;
+        case TIMED_IO_MISSED: ++run.late; finish(resources, RUN_MISSED); break;
+        case TIMED_IO_EXPIRED: finish(resources, RUN_TIMEOUT); break;
+        case TIMED_IO_OVERFLOW: finish(resources, RUN_OVERFLOW); break;
+        default: break;
+    }
+}
+#endif
+
 void probe_macro_service(probe_resources *resources, uint64_t now) {
     if (!probe_macro_active()) return;
     if (now >= run.deadline) { finish(resources, RUN_TIMEOUT); return; }
+#if PROBE_PROFILE_CONNECTED
+    if (run.timed) { service_timed(resources); return; }
+#endif
     uint8_t status[19];
     if (capture(resources, CMD_CAPTURE_STATUS, NULL, 0, status, sizeof status)) {
         finish(resources, RUN_FAILED);
@@ -71,13 +141,13 @@ void probe_macro_service(probe_resources *resources, uint64_t now) {
     }
     if (!run.began) {
         run.began = true;
-        if (!invoke(resources, MACRO_BEGIN, 0)) return;
+        if (!invoke(resources, MACRO_BEGIN, 0, 0)) return;
     }
     if (run.pending) {
         run.pending = false;
-        if (!invoke(resources, MACRO_MESSAGE, run.message)) return;
+        if (!invoke(resources, MACRO_MESSAGE, run.message, 0)) return;
     }
-    if (run.offset == run.count) { (void)invoke(resources, MACRO_END, 0); return; }
+    if (run.offset == run.count) { (void)invoke(resources, MACRO_END, 0, 0); return; }
     uint8_t range[4], samples[32];
     uint16_t count = (uint16_t)(run.count - run.offset);
     if (count > 16) count = 16;
@@ -88,19 +158,36 @@ void probe_macro_service(probe_resources *resources, uint64_t now) {
         return;
     }
     for (uint16_t sample = 0; sample < count; ++sample)
-        if (!invoke(resources, MACRO_SAMPLE, (probe_get16(samples + 2 * sample) & run.mask) != 0)) return;
+        if (!invoke(resources, MACRO_SAMPLE, (probe_get16(samples + 2 * sample) & run.mask) != 0, 0)) return;
 }
 
-uint16_t probe_macro_command(probe_resources *resources, const probe_packet *request, uint8_t *reply,
-                             uint32_t *size, uint64_t now) {
+static void begin_run(uint32_t count, uint32_t parameter, uint64_t deadline, bool timed, uint8_t *reply, uint32_t *size) {
+    if (++run.id == 0) ++run.id;
+    memset(&run.context, 0, sizeof run.context);
+    run.offset = run.late = run.rejected = run.pulses = 0;
+    run.count = count;
+    run.parameter = parameter;
+    run.deadline = deadline;
+    run.timed = timed;
+    run.began = run.pending = run.reply_pending = false;
+    run.state = RUN_ACTIVE;
+    probe_put32(reply, run.id);
+    *size = 4;
+}
+
+uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, const probe_packet *request,
+                             uint8_t *reply, uint32_t *size, uint64_t now) {
+    probe_resources *resources = &session->resources;
+    (void)gpio;
     const uint8_t *data = request->payload;
     if (request->command == CMD_MACRO_INFO) {
         if (request->size) return STATUS_INVALID;
         probe_put32(reply, (uint32_t)(uintptr_t)image);
         probe_put16(reply + 4, MACRO_ABI);
         probe_put16(reply + 6, MACRO_IMAGE_LIMIT);
-        memcpy(reply + 8, manifest, sizeof manifest);
-        *size = 8 + sizeof manifest;
+        uint32_t header = probe_get16(manifest + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
+        memcpy(reply + 8, manifest, header);
+        *size = 8 + header;
         return 0;
     }
     if (request->command >= CMD_MACRO_POLL && request->command <= CMD_MACRO_STOP) {
@@ -111,6 +198,12 @@ uint16_t probe_macro_command(probe_resources *resources, const probe_packet *req
             probe_put32(reply + 1, run.context.result);
             probe_put32(reply + 5, run.offset);
             *size = 9;
+            if (run.timed) {
+                probe_put32(reply + 9, run.late);
+                probe_put32(reply + 13, run.rejected);
+                probe_put32(reply + 17, run.pulses);
+                *size = 21;
+            }
         } else if (!probe_macro_active()) return STATUS_CONFLICT;
         else if (request->command == CMD_MACRO_STOP) finish(resources, RUN_STOPPED);
         else {
@@ -131,20 +224,25 @@ uint16_t probe_macro_command(probe_resources *resources, const probe_packet *req
             received = offset + length;
             return 0;
         }
-        case CMD_MACRO_COMMIT:
+        case CMD_MACRO_COMMIT: {
             if (request->size != 4 || probe_get32(data) != received ||
                 !probe_macro_validate(staging, received, (uint32_t)(uintptr_t)image)) {
                 received = 0;
                 return STATUS_INVALID;
             }
-            memcpy(image, staging + MACRO_HEADER_SIZE, received - MACRO_HEADER_SIZE);
+            size_t header = probe_get16(staging + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
+#if !PROBE_PROFILE_CONNECTED
+            if (header == MACRO_TIMED_HEADER_SIZE) { received = 0; return STATUS_UNSUPPORTED; }
+#endif
+            memcpy(image, staging + header, received - header);
 #ifndef PROBE_MACRO_NATIVE_TEST
             __asm volatile("dsb\n isb" ::: "memory");
 #endif
-            memcpy(manifest, staging, sizeof manifest);
+            memcpy(manifest, staging, header);
             received = 0;
             run.state = RUN_NONE;
             return 0;
+        }
         case CMD_MACRO_UNLOAD:
             if (request->size) return STATUS_INVALID;
             memset(manifest, 0, sizeof manifest);
@@ -153,6 +251,21 @@ uint16_t probe_macro_command(probe_resources *resources, const probe_packet *req
             return 0;
         case CMD_MACRO_START: {
             if (!manifest[0]) return STATUS_CONFLICT;
+#if PROBE_PROFILE_CONNECTED
+            if (probe_get16(manifest + 4) == MACRO_TIMED_ABI) {
+                if (session->mode != PROBE_COOPERATIVE) return STATUS_DENIED;
+                if (request->size != 42 || memcmp(data + 10, manifest + 32, 16) ||
+                    memcmp(data + 26, manifest + 64, 16)) return STATUS_INVALID;
+                uint32_t duration = probe_get32(data);
+                if (duration < 10 || duration > 10000) return STATUS_INVALID;
+                uint64_t deadline = now + (uint64_t)duration * 1000;
+                uint16_t status = probe_timed_io_start(session, gpio, data[8], data[9], deadline);
+                if (status) return status;
+                begin_run(probe_get32(manifest + 56), probe_get32(data + 4), deadline, true, reply, size);
+                return 0;
+            }
+#endif
+            if (session->mode != PROBE_OBSERVE) return STATUS_DENIED;
             if (request->size != 27 || memcmp(data + 11, manifest + 32, 16) || data[10] > 15 || !probe_get16(data + 4) ||
                 probe_get16(data + 4) > probe_get32(manifest + 56)) return STATUS_INVALID;
             uint8_t settings[10] = {0};
@@ -161,17 +274,8 @@ uint16_t probe_macro_command(probe_resources *resources, const probe_packet *req
             probe_put16(settings + 6, mask);
             uint16_t status = capture(resources, CMD_CAPTURE_START, settings, sizeof settings, NULL, 0);
             if (status) return status;
-            if (++run.id == 0) ++run.id;
-            memset(&run.context, 0, sizeof run.context);
-            run.offset = 0;
-            run.count = probe_get16(data + 4);
-            run.parameter = probe_get32(data + 6);
             run.mask = mask;
-            run.deadline = now + 2000000u;
-            run.began = run.pending = false;
-            run.state = RUN_ACTIVE;
-            probe_put32(reply, run.id);
-            *size = 4;
+            begin_run(probe_get16(data + 4), probe_get32(data + 6), now + 2000000u, false, reply, size);
             return 0;
         }
         default: return STATUS_UNSUPPORTED;

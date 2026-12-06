@@ -1,0 +1,40 @@
+.program probe_io_bounded_pulse
+.wrap_target
+    mov x, ~null [5]
+idle:
+    mov y, status
+    jmp !y load
+    nop
+    jmp x-- idle
+load:
+    pull block
+    jmp x-- stage_level
+stage_level:
+    out pins, 1
+    pull block
+    mov isr, osr
+    jmp x-- stage_deadline
+stage_deadline:
+    pull block
+    mov y, osr
+    nop
+    jmp x-- compare
+compare:
+    jmp x!=y delay_compare
+    mov y, isr
+    set pindirs, 1
+    jmp x-- hold
+delay_compare:
+    nop
+    nop
+    jmp x-- compare
+hold:
+    jmp y-- keep
+    set pindirs, 0
+    push noblock
+    jmp x-- idle
+keep:
+    nop
+    nop
+    jmp x-- hold
+.wrap

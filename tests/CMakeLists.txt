@@ -53,7 +53,8 @@ target_compile_options(probe_cnc_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_cnc_offline COMMAND probe_cnc_tests)
 add_test(NAME probe_cnc_queue_stress COMMAND probe_cnc_tests stress)
 
-add_executable(probe_gpio_lease_tests test_gpio_lease.c ../firmware/board/gpio_lease.c ../firmware/board/profile_a_input.c ../firmware/resource/manager.c ../firmware/safety/session.c)
+add_executable(probe_gpio_lease_tests test_gpio_lease.c ../firmware/board/gpio_lease.c ../firmware/board/profile_a_input.c
+	../firmware/resource/manager.c ../firmware/safety/session.c ../firmware/scheduler/io_pulse.c)
 target_include_directories(probe_gpio_lease_tests PRIVATE ../firmware)
 target_compile_options(probe_gpio_lease_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_gpio_lease COMMAND probe_gpio_lease_tests)

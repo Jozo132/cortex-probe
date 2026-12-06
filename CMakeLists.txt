@@ -49,7 +49,8 @@ add_executable(cortex_probe firmware/main.c firmware/board/onboard.c firmware/bo
                firmware/usb/descriptors.c firmware/usb/dap.c firmware/protocol/wire.c
                firmware/protocol/dispatch.c firmware/resource/manager.c firmware/safety/session.c
                firmware/scheduler/timing.c firmware/diagnostics/internal.c firmware/analyzer/capture.c
-               firmware/resource/pio_dma.c firmware/macro/module.c firmware/macro/runtime.c)
+               firmware/resource/pio_dma.c firmware/macro/module.c firmware/macro/runtime.c
+               firmware/scheduler/io_pulse.c)
 if(PROBE_PROFILE_CONNECTED)
     target_sources(cortex_probe PRIVATE firmware/swd/master.c firmware/swd/rp2350_gpio.c
                    firmware/swd/bitbang.c firmware/swd/transfer.c firmware/swd/controller.c firmware/jtag/sequence.c
@@ -64,6 +65,11 @@ target_compile_definitions(cortex_probe PRIVATE PROBE_USB_VID=${PROBE_USB_VID}
     PROBE_PROFILE_NAME="${PROBE_PROFILE}" PROBE_SYSTEM_WATCHDOG=$<BOOL:${PROBE_SYSTEM_WATCHDOG}>)
 target_link_libraries(cortex_probe PRIVATE pico_stdlib pico_bootrom pico_unique_id tinyusb_device
     pico_multicore hardware_dma hardware_pio hardware_pwm hardware_spi hardware_i2c)
+pico_generate_pio_header(cortex_probe ${CMAKE_CURRENT_LIST_DIR}/firmware/scheduler/io_pulse.pio)
+pico_generate_pio_header(cortex_probe ${CMAKE_CURRENT_LIST_DIR}/firmware/scheduler/io_edges.pio)
+if(PROBE_PROFILE_CONNECTED)
+    target_sources(cortex_probe PRIVATE firmware/scheduler/timed_io.c)
+endif()
 target_compile_options(cortex_probe PRIVATE -Wall -Wextra)
 pico_enable_stdio_usb(cortex_probe 0)
 pico_enable_stdio_uart(cortex_probe 0)

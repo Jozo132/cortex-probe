@@ -25,21 +25,27 @@ bool probe_gpio_service(probe_gpio_lease *lease, uint64_t now) {
 
 bool probe_gpio_acquire(probe_gpio_lease *lease, probe_session *session, const probe_gpio_io *io,
                         uint32_t mask, uint64_t now) {
+    return probe_gpio_acquire_mixed(lease, session, io, 0, mask, now);
+}
+
+bool probe_gpio_acquire_mixed(probe_gpio_lease *lease, probe_session *session, const probe_gpio_io *io,
+                             uint32_t observe_mask, uint32_t drive_mask, uint64_t now) {
     if (!lease || lease->session || !session || session->stopped || session->dap_owned ||
         session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now) ||
         !io || !io->prepare || !io->release || !io->read ||
-        !mask || (mask & ~UINT32_C(0xffff))) return false;
+        !drive_mask || (observe_mask & drive_mask) || ((observe_mask | drive_mask) & ~UINT32_C(0xffff))) return false;
     for (size_t slot = 0; slot < PROBE_RESOURCE_SLOTS; ++slot) {
         if (session->resources.driver[slot] == GPIO_OWNER) return false;
     }
     probe_claim claims[16];
     size_t count = 0;
     for (uint8_t pin = 0; pin < 16; ++pin) {
-        if (mask & (UINT32_C(1) << pin)) claims[count++] = (probe_claim){RES_GPIO, pin, true};
+        uint32_t bit = UINT32_C(1) << pin;
+        if ((observe_mask | drive_mask) & bit) claims[count++] = (probe_claim){RES_GPIO, pin, (drive_mask & bit) != 0};
     }
     if (!probe_claim_resources(&session->resources, GPIO_OWNER, claims, count)) return false;
-    *lease = (probe_gpio_lease){.session = session, .io = io, .mask = mask};
-    if (!io->prepare(io->context, mask)) {
+    *lease = (probe_gpio_lease){.session = session, .io = io, .mask = drive_mask, .observe_mask = observe_mask};
+    if (!io->prepare(io->context, drive_mask)) {
         probe_gpio_release(lease);
         return false;
     }
@@ -65,6 +71,6 @@ bool probe_gpio_configure(probe_gpio_lease *lease, uint32_t outputs, uint32_t va
 
 bool probe_gpio_read(probe_gpio_lease *lease, uint32_t *value, uint64_t now) {
     if (!value || !probe_gpio_service(lease, now)) return false;
-    *value = lease->io->read(lease->io->context) & lease->mask;
+    *value = lease->io->read(lease->io->context) & (lease->mask | lease->observe_mask);
     return true;
 }

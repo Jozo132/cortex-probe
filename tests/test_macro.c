@@ -7,7 +7,8 @@
 static uint32_t calls, starts, releases, reply_size;
 static uint8_t reply[72], run_id[8];
 static bool complete, acquired;
-static probe_resources resources;
+static probe_session session = {.mode = PROBE_OBSERVE};
+#define resources (session.resources)
 
 uint16_t probe_capture_command(probe_resources *grants, const probe_packet *request, uint8_t *output,
                                size_t capacity, uint32_t *size) {
@@ -56,7 +57,7 @@ uint32_t probe_macro_test_call(const uint8_t *entry, macro_context *context, con
 static uint16_t command(uint16_t code, const uint8_t *data, uint32_t length) {
     const probe_packet packet = {.command = code, .payload = data, .size = length};
     reply_size = 0;
-    return probe_macro_command(&resources, &packet, reply, &reply_size, 0);
+    return probe_macro_command(&session, NULL, &packet, reply, &reply_size, 0);
 }
 
 static uint16_t install(uint32_t revision, bool corrupt) {

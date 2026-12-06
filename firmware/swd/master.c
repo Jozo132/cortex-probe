@@ -160,14 +160,23 @@ bool probe_swd_master_encoder_inputs(probe_session *session, uint32_t mask, uint
            probe_profile_a_encoder_receivers(mask, lock_a, lock_b, crl_a, crl_b);
 }
 
-bool probe_swd_master_locked_inputs(probe_session *session, uint32_t mask, uint64_t now) {
+static bool locked_receivers(probe_session *session, uint32_t mask, uint64_t now, bool legacy_all) {
     if (!probe_swd_master_encoder_lease(session, now) || !memory_prepare()) return false;
-    uint32_t lock_a, lock_b, modes[4];
-    return memory_read32(0x40010818u, &lock_a) && (lock_a & 0x107ffu) == 0x107ffu &&
-           memory_read32(0x40010c18u, &lock_b) && (lock_b & 0x103c1u) == 0x103c1u &&
+    uint32_t lock_a, lock_b, modes[4], flash;
+    return memory_read32(0x40010818u, &lock_a) && memory_read32(0x40010c18u, &lock_b) &&
+           probe_profile_a_inputs_locked(legacy_all ? UINT32_C(0xffff) : mask, lock_a, lock_b) &&
+           (legacy_all || (memory_read32(0x40022010u, &flash) && (flash & 0x80u))) &&
            memory_read32(0x40010800u, &modes[0]) && memory_read32(0x40010804u, &modes[1]) &&
            memory_read32(0x40010c00u, &modes[2]) && memory_read32(0x40010c04u, &modes[3]) &&
-           probe_profile_a_receivers_valid(mask, modes[0], modes[1], modes[2], modes[3], true);
+           probe_profile_a_receivers_valid(mask, modes[0], modes[1], modes[2], modes[3], legacy_all);
+}
+
+bool probe_swd_master_locked_inputs(probe_session *session, uint32_t mask, uint64_t now) {
+    return locked_receivers(session, mask, now, true);
+}
+
+bool probe_swd_master_locked_digital_inputs(probe_session *session, uint32_t mask, uint64_t now) {
+    return locked_receivers(session, mask, now, false);
 }
 
 uint16_t probe_swd_master_command(probe_session *session, const probe_packet *request,

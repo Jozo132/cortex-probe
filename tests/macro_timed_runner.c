@@ -1,0 +1,155 @@
+#include "macro/runtime.h"
+#include "scheduler/timed_io.h"
+#include "analyzer/capture.h"
+#include <string.h>
+
+static probe_gpio_lease lease;
+static uint64_t now, expires, cutoff;
+static uint32_t edge, requested, width, arms;
+static uint8_t cutoff_observation;
+static bool queued, pending_edge, revoked, open_drain;
+
+void *memcpy(void *destination, const void *source, size_t count) {
+    uint8_t *out = destination;
+    const uint8_t *in = source;
+    for (size_t index = 0; index < count; ++index) out[index] = in[index];
+    return destination;
+}
+
+void *memset(void *destination, int value, size_t count) {
+    uint8_t *out = destination;
+    for (size_t index = 0; index < count; ++index) out[index] = value;
+    return destination;
+}
+
+int memcmp(const void *left, const void *right, size_t count) {
+    const uint8_t *lhs = left, *rhs = right;
+    for (size_t index = 0; index < count; ++index) if (lhs[index] != rhs[index]) return lhs[index] - rhs[index];
+    return 0;
+}
+
+static bool accept(void *context, uint32_t mask) { (void)context; return mask != 0; }
+static uint32_t read_gpio(void *context) { (void)context; return 0; }
+static const probe_gpio_io gpio = {.prepare = accept, .release = accept, .read = read_gpio};
+
+uint16_t probe_timed_io_start(probe_session *session, const probe_gpio_io *receiver, uint8_t input, uint8_t output,
+                              uint64_t deadline) {
+    open_drain = (output & TIMED_IO_OPEN_DRAIN) != 0;
+    output &= ~TIMED_IO_OPEN_DRAIN;
+    if (input >= 16 || output >= 16 || input == output) return STATUS_INVALID;
+    if (!probe_gpio_acquire_mixed(&lease, session, receiver, 1u << input, 1u << output, now)) return STATUS_CONFLICT;
+    expires = deadline;
+    queued = pending_edge = revoked = false;
+    return 0;
+}
+
+uint8_t probe_timed_io_next(uint32_t *timestamp, uint32_t *level) {
+    if (revoked || now >= expires) return TIMED_IO_EXPIRED;
+    if (queued && now >= requested + width) { queued = false; return TIMED_IO_PULSE_DONE; }
+    if (!pending_edge) return TIMED_IO_EMPTY;
+    pending_edge = false;
+    *timestamp = edge;
+    *level = 1;
+    return TIMED_IO_EDGE;
+}
+
+uint8_t probe_timed_io_pulse(uint32_t at, uint32_t duration, uint32_t level) {
+    if (revoked || !lease.session) return TIMED_PULSE_DENIED;
+    if (at < now + 32) return TIMED_PULSE_LATE;
+    if (queued) return TIMED_PULSE_BUSY;
+    if (level > 1 || (open_drain && level)) return TIMED_PULSE_INVALID;
+    requested = at;
+    width = duration;
+    queued = true;
+    ++arms;
+    return TIMED_PULSE_OK;
+}
+
+bool probe_timed_io_pending(void) { return queued; }
+bool probe_timed_io_callback_begin(void) {
+    cutoff = now + TIMED_IO_CALLBACK_BUDGET_US;
+    if (cutoff > expires) cutoff = expires;
+    return lease.session && !revoked && now < cutoff;
+}
+bool probe_timed_io_callback_end(void) { return lease.session && !revoked && now < expires; }
+
+__attribute__((used, noinline)) static void advance_callback_time(const uint32_t *frame) {
+    const uint8_t *resume = (const uint8_t *)(uintptr_t)frame[6];
+    if (resume[-2] == 1) { now += 80; return; }
+    cutoff_observation = 1 + (queued ? 1 : 0) + (queued && now >= requested && now < requested + width ? 1 : 0);
+    now = cutoff;
+    revoked = true;
+    queued = false;
+}
+
+__attribute__((naked)) static void simulate_callback_interrupt(void) {
+    __asm volatile("mrs r0, msp\n b advance_callback_time");
+}
+
+void probe_timed_io_stop(void) {
+    queued = pending_edge = false;
+    if (lease.session) probe_gpio_release(&lease);
+}
+
+uint16_t probe_capture_command(probe_resources *resources, const probe_packet *request, uint8_t *output,
+                               size_t capacity, uint32_t *size) {
+    (void)resources; (void)request; (void)output; (void)capacity; (void)size;
+    return STATUS_UNSUPPORTED;
+}
+
+void probe_capture_cancel_finite(probe_resources *resources) { (void)resources; }
+
+static uint16_t swd_command(probe_session *session, const probe_packet *packet, uint8_t *reply,
+                            uint32_t *size, uint64_t timestamp) {
+    (void)session; (void)packet; (void)reply; (void)size; (void)timestamp;
+    return 0;
+}
+
+static probe_state state = {.gpio_io = &gpio, .swd_command = swd_command, .quiesce = probe_macro_cancel,
+                            .macro_command = probe_macro_command, .macro_active = probe_macro_active};
+
+static uint32_t host(uint32_t operation, uintptr_t argument) {
+    register uint32_t result __asm("r0") = operation;
+    register uintptr_t value __asm("r1") = argument;
+    __asm volatile("bkpt 0xab" : "+r"(result) : "r"(value) : "memory");
+    return result;
+}
+
+void reset(void) {
+    static probe_rx rx;
+    static probe_reply reply;
+    static uint8_t frame[PROBE_MAX_FRAME];
+    for (;;) {
+        probe_packet packet;
+        if (probe_receive(&rx, (uint8_t)host(7, 0), &packet) != PROBE_RX_PACKET) continue;
+        if (packet.command == 0x06ff && packet.size == 9) {
+            now = probe_get32(packet.payload);
+            edge = probe_get32(packet.payload + 4);
+            pending_edge = packet.payload[8] & 1;
+            if (packet.payload[8] & 2) {
+                const probe_claim conflict = {RES_GPIO, 2, true};
+                probe_claim_resources(&state.session.resources, 1, &conflict, 1);
+            }
+            if (packet.payload[8] & 4) probe_release_resources(&state.session.resources, 1);
+            if (packet.payload[8] & 8) probe_release_state(&state);
+            probe_expire_state(&state, now);
+            probe_macro_service(&state.session.resources, now);
+            probe_macro_service(&state.session.resources, now);
+            reply.packet = (probe_packet){PROBE_VERSION, PROBE_RESPONSE, packet.command, packet.id, 14, reply.data};
+            probe_put32(reply.data, queued ? requested : 0);
+            probe_put32(reply.data + 4, state.session.resources.observers[1]);
+            reply.data[8] = queued && now >= requested && now < requested + width;
+            reply.data[9] = cutoff_observation;
+            probe_put32(reply.data + 10, arms);
+            cutoff_observation = 0;
+        } else {
+            probe_dispatch(&state, &packet, &reply, now);
+        }
+        size_t length = probe_encode(&reply.packet, frame);
+        for (size_t index = 0; index < length; ++index) host(3, (uintptr_t)&frame[index]);
+    }
+}
+
+const uintptr_t vector[] __attribute__((section(".vectors"), used)) = {
+    [0] = 0x20007ff8, [1] = (uintptr_t)reset, [11] = (uintptr_t)simulate_callback_interrupt
+};
