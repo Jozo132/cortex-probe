@@ -12,7 +12,7 @@ import { runSramAgent } from "../src/stm32-sram-runner.js";
 const completion = 0x4d4f544e;
 const fixtureUrl = new URL("../../targets/stm32f103c8/sram-agent/motion-fixture.json", import.meta.url);
 
-function agentAddresses(directory) {
+export function agentAddresses(directory) {
     const symbols = new Map(execFileSync("arm-none-eabi-nm", ["-n", join(directory, "agent.elf")], { encoding: "utf8" })
         .split("\n").map(line => line.match(/^([0-9a-f]+) \w _agent_(\w+)$/)).filter(Boolean)
         .map(([, address, name]) => [name, Number.parseInt(address, 16)]));

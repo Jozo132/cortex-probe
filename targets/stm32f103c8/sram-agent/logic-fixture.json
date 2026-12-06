@@ -1,0 +1,25 @@
+{
+  "profile": "blackpill-bluepill-profile-a",
+  "clockHz": 8000000,
+  "tickUs": 32,
+  "restrictions": [
+    "MCU logic pins only; no gate driver, power stage, motor, or external output connected",
+    "Experimental bidirectional drive; one device drives at a time",
+    "RP2350 drive requires SWD-verified locked STM32 digital inputs and locked flash",
+    "Reset to the pinned observer and verify SRAM restoration after each trial"
+  ],
+  "dirPwm": { "bindings": { "pwm": 0, "direction": 1 }, "timers": { "0": "TIM2 CH1 and indirect CH2: both PWM edges" } },
+  "halfBridge": {
+    "legs": [
+      { "high": 0, "low": 1 },
+      { "high": 2, "low": 3, "highActiveHigh": false },
+      { "high": 4, "low": 5, "lowActiveHigh": false },
+      { "high": 6, "low": 7, "highActiveHigh": false, "lowActiveHigh": false },
+      { "high": 8, "low": 9 }
+    ],
+    "timers": { "0": "TIM2 CH1", "1": "TIM2 CH2", "2": "TIM2 CH3", "3": "TIM2 CH4", "6": "TIM3 CH1",
+      "7": "TIM3 CH2", "8": "TIM1 CH1", "9": "TIM1 CH2" }
+  },
+  "seeds": { "fixed": 42, "heldOut": 2917185653 },
+  "periodTicks": 64
+}
