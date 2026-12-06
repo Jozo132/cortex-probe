@@ -9,10 +9,11 @@ const usb = require('../tools/cortex-emu/scripts/rp2350-usb-host.js');
 const runUsbHost = usb.runUsbHost;
 
 const [elf, rom, symbols, agentDir, mode, ...extra] = process.argv.slice(2);
-assert.ok(elf && rom && symbols && agentDir && (!mode || mode === '--sweep') && !extra.length,
-    'Usage: node tests/replay_rp2350_pad_timing.cjs ELF ROM ROM_ELF CARRIER_AGENT_DIR [--sweep]');
+assert.ok(elf && rom && symbols && agentDir && (!mode || mode === '--sweep' || mode === '--profile-a-forward') && !extra.length,
+    'Usage: node tests/replay_rp2350_pad_timing.cjs ELF ROM ROM_ELF CARRIER_AGENT_DIR [--sweep|--profile-a-forward]');
 const rates = mode ? [1000, 5000, 10000, 15000, 20000] : [20000];
-const pins = [8, 7, 9, 15, 10, 11];
+const physicalForward = mode === '--profile-a-forward';
+const pins = physicalForward ? [8, 7, 9, 15, 10] : [8, 7, 9, 15, 10, 11];
 const mask = pins.reduce((value, pin) => value | (1 << pin), 0);
 
 usb.runUsbHost = options => {
@@ -136,7 +137,7 @@ usb.runUsbHost = options => {
             assert.ok(source && stm32f103c8.configure(emu, source));
             for (const rate of rates) {
                 for (const seed of mode ? [42, 2917185653] : [42]) {
-                    console.log(`STM32 to RP2350: ${rate} Hz, seed ${seed}, starting six-pad capture`);
+                    console.log(`STM32 to RP2350: ${rate} Hz, seed ${seed}, starting ${pins.length}-pad capture`);
                     await checkCapture(source, addresses, image, capacity.capacityWords, rate, seed);
                 }
             }
@@ -185,7 +186,7 @@ usb.runUsbHost = options => {
             drive();
             await probe.capture.start({ hz, count, mask, width: 16, mode: 1, pin: pins[0] });
             const epochRp = time(), epochStm = cycle();
-            const ports = [[0, 8], [0, 7], [0, 9], [1, 0], [0, 10], [1, 1]];
+            const ports = [[0, 8], [0, 7], [0, 9], [1, 0], [0, 10], [1, 1]].slice(0, pins.length);
             advanceSource = now => {
                 const targetCycle = epochStm + Math.floor((now - epochRp) * stmClockHz / clockHz);
                 if (cycle() >= targetCycle || mailbox(0)) return;
@@ -218,14 +219,17 @@ usb.runUsbHost = options => {
                 const uncertainty = 2 * tickPerSample + 6;
                 const end = count * tickPerSample;
                 const matched = pins.map(() => new Map());
+                const expectedLines = [];
                 for (const [index, pin] of pins.entries()) {
                     const phase = Math.floor(index / 2);
                     const low = index % 2 !== 0;
                     const expected = frames.flatMap((widths, frame) => {
                         const up = frame * carrier.period + (carrier.center ? widths[phase] : 0);
                         const down = carrier.center ? (frame + 1) * carrier.period - widths[phase] : up + widths[phase];
-                        return low ? [[up, false], [down + carrier.deadTicks, true]] : [[up + carrier.deadTicks, true], [down, false]];
+                        const dead = pins[phase * 2 + 1] === undefined ? 0 : carrier.deadTicks;
+                        return low ? [[up, false], [down + dead, true]] : [[up + dead, true], [down, false]];
                     }).map(([tick, level]) => [tick - trigger, level]);
+                    expectedLines.push({ pin, edges: expected });
                     const observed = edges.filter(edge => edge.changed & (1 << pin))
                         .map(edge => [edge.index * tickPerSample, Boolean(edge.levels & (1 << pin))]);
                     const within = ([tick]) => tick > uncertainty && tick < end - uncertainty;
@@ -249,14 +253,16 @@ usb.runUsbHost = options => {
                 const metrics = [];
                 for (let leg = 0; leg < 3; ++leg) {
                     const [high, low] = matched.slice(2 * leg, 2 * leg + 2);
-                    const overlap = classifyOverlap(runs, (1 << pins[2 * leg]) | (1 << pins[2 * leg + 1]), 1e9 / status.sampleHz, 750);
+                    const overlap = low
+                        ? classifyOverlap(runs, (1 << pins[2 * leg]) | (1 << pins[2 * leg + 1]), 1e9 / status.sampleHz, 750)
+                        : { verdict: 'unobserved' };
                     assert.notEqual(overlap.verdict, 'overlap', `seed=${seed} leg=${leg}: unintended overlap`);
                     let maxDutyError = 0, maxCenterError = 0, maxPeriodError = 0, complete = 0, previousRise;
                     const deadLowToHigh = [], deadHighToLow = [];
                     for (const [frame, values] of frames.entries()) {
                         const up = frame * carrier.period + (carrier.center ? values[leg] : 0) - trigger;
                         const down = carrier.center ? (frame + 1) * carrier.period - values[leg] - trigger : up + values[leg];
-                        const riseExpected = up + carrier.deadTicks;
+                        const riseExpected = up + (low ? carrier.deadTicks : 0);
                         const rise = high.get(riseExpected), fall = high.get(down);
                         if (rise === undefined || fall === undefined) continue;
                         ++complete;
@@ -265,22 +271,26 @@ usb.runUsbHost = options => {
                         if (previousRise) maxPeriodError = Math.max(maxPeriodError, Math.abs(rise - previousRise.observed -
                             (riseExpected - previousRise.expected)));
                         previousRise = { observed: rise, expected: riseExpected };
-                        if (low.has(up)) deadLowToHigh.push(rise - low.get(up));
-                        if (low.has(down + carrier.deadTicks)) deadHighToLow.push(low.get(down + carrier.deadTicks) - fall);
+                        if (low?.has(up)) deadLowToHigh.push(rise - low.get(up));
+                        if (low?.has(down + carrier.deadTicks)) deadHighToLow.push(low.get(down + carrier.deadTicks) - fall);
                     }
                     const range = readings => readings.length ? [Math.min(...readings), Math.max(...readings)] : null;
                     metrics.push({ leg, complete, maxDutyError, maxCenterError, maxPeriodError, deadLowToHigh: range(deadLowToHigh),
                         deadHighToLow: range(deadHighToLow), overlap: overlap.verdict });
                 }
-                console.log(`Emulator ${rate} Hz seed ${seed} ${alignment}: TIM1 ${carrier.period} ticks; six-pad capture ` +
+                console.log(`Emulator ${rate} Hz seed ${seed} ${alignment}: TIM1 ${carrier.period} ticks; ${pins.length}-pad capture ` +
                     `${status.sampleHz} samples/s, ${edges.length} bundled transitions; ${carrier.deadTicks} timer ticks of dead time`);
                 console.log(`Capture metrics (8 MHz ticks except duty): ${JSON.stringify(metrics)}`);
+                if (physicalForward) console.log(`Frozen forward: ${JSON.stringify({ rate, seed, alignment, carrier, frames,
+                    capture: { hz, count, mask, width: 16, mode: 1, pin: pins[0] }, sampleHz: status.sampleHz,
+                    uncertainty, expectedLines })}`);
             } finally {
                 advanceSource = null;
                 await probe.capture.cancel();
             }
         }
 
+        if (physicalForward) return;
         const memory = new SwdMemory(probe);
         swd = true;
         await memory.open({ halfPeriodUs: 1 });
