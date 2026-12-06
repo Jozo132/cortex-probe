@@ -22,9 +22,13 @@ unsigned gpio_get_dir(unsigned pin) { return (output_mask >> pin) & 1u; }
 bool gpio_get(unsigned pin) { (void)pin; return false; }
 void gpio_set_oeover(unsigned pin, unsigned value) {
     if (data_test) {
-        if (value == GPIO_OVERRIDE_NORMAL) assert((output_mask & (1u << pin)) && stage[pin] == 4);
-        else assert(value == GPIO_OVERRIDE_LOW);
-        if (value == GPIO_OVERRIDE_LOW) stage[pin] = just_initialized[pin] ? 4 : 1;
+        if (value == GPIO_OVERRIDE_NORMAL) {
+            assert(stage[pin] == 5);
+            stage[pin] = 6;
+        } else {
+            assert(value == GPIO_OVERRIDE_LOW);
+            stage[pin] = just_initialized[pin] ? 4 : 1;
+        }
         just_initialized[pin] = false;
         return;
     }
@@ -45,10 +49,17 @@ void gpio_put(unsigned pin, bool value) { (void)pin; (void)value; assert(false);
 void gpio_set_dir(unsigned pin, bool output) { (void)pin; (void)output; assert(false); }
 void gpio_put_masked(uint32_t mask, uint32_t values) {
     assert(data_test && !(values & ~mask));
-    for (unsigned pin = 0; pin < 16; ++pin) if (mask & (1u << pin)) assert(stage[pin] == 4);
+    for (unsigned pin = 0; pin < 16; ++pin) if (mask & (1u << pin)) {
+        assert(stage[pin] == ((output_mask & (1u << pin)) ? 6u : 4u));
+        stage[pin] = 5;
+    }
     output_value = values;
 }
-void gpio_set_dir_out_masked(uint32_t mask) { assert(data_test); output_mask |= mask; }
+void gpio_set_dir_out_masked(uint32_t mask) {
+    assert(data_test);
+    for (unsigned pin = 0; pin < 16; ++pin) if (mask & (1u << pin)) assert(stage[pin] == 6);
+    output_mask |= mask;
+}
 void gpio_set_dir_in_masked(uint32_t mask) {
     assert(data_test);
     output_mask &= ~mask;
