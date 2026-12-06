@@ -47,6 +47,23 @@ export const stepDirQuadrature = Object.freeze({
 /** @typedef {{step: number, direction: number, a: number, b: number}} MotionPins */
 /** @typedef {{bindings: MotionPins, initialAB: number, setupTicks: number, holdTicks: number,
  * responseTicks: number, spacingTicks: number}} MotionConfig */
+/** @typedef {{periodTicks: number, activeTicks: number, direction: boolean}} PwmParameters */
+/** @typedef {{bindings: {pwm: number, direction: number}, pwmActiveHigh?: boolean, directionActiveHigh?: boolean,
+ * output?: PwmParameters}} PwmConfig */
+
+const motionStates = ["idle", "running", "stopped", "expired", "overrun", "release-fault", "macro-fault"];
+
+/** @param {Buffer} data @param {number} offset @param {PwmParameters} parameters */
+function encodePwm(data, offset, { periodTicks, activeTicks, direction }) {
+    if (!Number.isInteger(periodTicks) || periodTicks < 2 || periodTicks > 62500 ||
+        !Number.isInteger(activeTicks) || activeTicks < 0 || activeTicks > periodTicks || typeof direction !== "boolean" ||
+        (activeTicks !== 0 && activeTicks !== periodTicks && (activeTicks < 2 || periodTicks - activeTicks < 2))) {
+        throw new RangeError("Invalid DIR/PWM timing or direction");
+    }
+    data.writeUInt32LE(periodTicks, offset);
+    data.writeUInt32LE(activeTicks, offset + 4);
+    data[offset + 8] = Number(direction);
+}
 
 /** @param {number} handle @param {number} [size] */
 function motionHandle(handle, size = 4) {
@@ -477,9 +494,8 @@ export class CortexProbe extends EventEmitter {
             const data = motionHandle(handle, diagnostics ? 5 : 4);
             if (diagnostics) data[4] = 1;
             const result = await this.request(0x0652, data);
-            const states = ["idle", "running", "stopped", "expired", "overrun", "release-fault", "macro-fault"];
-            if (result.length !== (diagnostics ? 37 : 29) || result[0] >= states.length) throw new Error("Invalid motion status reply");
-            return { state: states[result[0]], steps: result.readUInt32LE(1), position: result.readInt32LE(5),
+            if (result.length !== (diagnostics ? 37 : 29) || result[0] >= motionStates.length) throw new Error("Invalid motion status reply");
+            return { state: motionStates[result[0]], steps: result.readUInt32LE(1), position: result.readInt32LE(5),
                 setupViolations: result.readUInt32LE(9), holdViolations: result.readUInt32LE(13),
                 overruns: result.readUInt32LE(17), lastHighTicks: result.readUInt32LE(21),
                 lastPeriodTicks: result.readUInt32LE(25),
@@ -488,6 +504,45 @@ export class CortexProbe extends EventEmitter {
         stop: async (/** @type {number} */ handle) => { await this.request(0x0653, motionHandle(handle)); },
         unlink: async (/** @type {number} */ handle) => { await this.request(0x0654, motionHandle(handle)); },
         grantMacro: async (/** @type {number} */ handle) => { await this.request(0x0655, motionHandle(handle)); }
+    };
+
+    /** @param {PwmConfig} config @param {number} [previous] */
+    async #linkPwm({ bindings, pwmActiveHigh = true, directionActiveHigh = true, output }, previous) {
+        const pins = [bindings.pwm, bindings.direction];
+        if (pins[0] === pins[1] || pins.some(pin => !Number.isInteger(pin) || pin < 0 || pin > 15) ||
+            typeof pwmActiveHigh !== "boolean" || typeof directionActiveHigh !== "boolean") throw new RangeError("Invalid DIR/PWM bindings");
+        const size = output ? 17 : 8;
+        const data = previous === undefined ? Buffer.alloc(size) : motionHandle(previous, size);
+        data.set([...pins, Number(pwmActiveHigh) + 2 * Number(directionActiveHigh), Number(Boolean(output))], 4);
+        if (output) encodePwm(data, 8, output);
+        const result = await this.request(0x0656, data);
+        if (result.length !== 8 || !result.readUInt32LE(0) || !result.readUInt32LE(4)) throw new Error("Invalid DIR/PWM link reply");
+        return { handle: result.readUInt32LE(0), tickUs: result.readUInt32LE(4) };
+    }
+
+    dirPwm = {
+        create: (/** @type {PwmConfig} */ config) => this.#linkPwm(config),
+        rebind: (/** @type {number} */ handle, /** @type {PwmConfig} */ config) => this.#linkPwm(config, handle),
+        arm: this.motion.arm,
+        stop: this.motion.stop,
+        unlink: this.motion.unlink,
+        update: async (/** @type {number} */ handle, /** @type {PwmParameters} */ parameters) => {
+            const data = motionHandle(handle, 13);
+            encodePwm(data, 4, parameters);
+            await this.request(0x0657, data);
+        },
+        read: async (/** @type {number} */ handle) => {
+            const result = await this.request(0x0658, motionHandle(handle));
+            if (result.length !== 35 || result[0] >= motionStates.length) throw new Error("Invalid DIR/PWM status reply");
+            const flags = result[1], periodTicks = flags & 2 ? result.readUInt32LE(19) : null;
+            const activeTicks = flags & 4 ? result.readUInt32LE(23) : null;
+            return { state: motionStates[result[0]], observedLevels: flags & 1 ? { pwm: Boolean(result[2] & 1),
+                direction: Boolean(result[2] & 2) } : null, captureOverruns: result.readUInt32LE(3),
+                observedTicks: result.readUInt32LE(7), pwmEdges: result.readUInt32LE(11), directionEdges: result.readUInt32LE(15),
+                periodTicks, activeTicks, duty: (flags & 8) && periodTicks && activeTicks !== null ? activeTicks / periodTicks : null,
+                directionAfterPwmTicks: flags & 16 ? result.readUInt32LE(27) : null,
+                pwmAfterDirectionTicks: flags & 32 ? result.readUInt32LE(31) : null, coincident: Boolean(flags & 64) };
+        }
     };
 
     macros = {

@@ -54,4 +54,35 @@ bool probe_motion_decode(probe_motion_session *session, uint32_t tick, uint32_t 
 bool probe_motion_generate(probe_motion_session *session, uint32_t tick, int direction);
 bool probe_motion_sample(probe_motion_session *session, uint32_t tick, uint32_t levels);
 
+enum { PROBE_LOGIC_MIN_TICKS = 2, PROBE_LOGIC_MAX_TICKS = 62500 };
+
+typedef struct {
+    uint32_t period, width;
+    bool direction;
+} probe_pwm_parameters;
+
+typedef struct {
+    uint32_t pwm, direction, active_high;
+} probe_pwm_pins;
+
+typedef struct {
+    uint32_t levels, observed_ticks, pwm_edges, direction_edges;
+    uint32_t period, width, direction_after_pwm, pwm_after_direction;
+    bool period_known, width_known, duty_known, after_known, before_known, coincident;
+} probe_pwm_result;
+
+typedef struct {
+    probe_pwm_pins pins;
+    probe_pwm_parameters next;
+    probe_pwm_result result;
+    probe_transition_queue output;
+    uint32_t first, last_pwm, last_direction, rise, cycle_width, boundary;
+    bool sampled, saw_rise, complete_width, generating;
+} probe_pwm_session;
+
+bool probe_pwm_init(probe_pwm_session *session, probe_pwm_pins pins, const probe_pwm_parameters *parameters);
+bool probe_pwm_update(probe_pwm_session *session, probe_pwm_parameters parameters);
+void probe_pwm_capture(probe_pwm_session *session, uint32_t tick, uint32_t levels);
+bool probe_pwm_schedule(probe_pwm_session *session, uint32_t tick);
+
 #endif

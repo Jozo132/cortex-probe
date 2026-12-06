@@ -4,6 +4,49 @@
 #include <stddef.h>
 #include <stdlib.h>
 
+static void check_pwm(uint32_t seed) {
+    const probe_pwm_pins pins = {1, 2, 2};
+    probe_pwm_session pulse;
+    for (unsigned vector = 0; vector < 64; ++vector) {
+        seed = seed * UINT32_C(1664525) + UINT32_C(1013904223);
+        uint32_t width = 2 + seed % 5, period = width + 2 + (seed >> 8) % 5;
+        probe_pwm_parameters initial = {period, width, false}, next = {10, 2, true};
+        assert(probe_pwm_init(&pulse, pins, &initial));
+        uint32_t levels = 1;
+        for (uint32_t tick = 1; tick <= period + 12; ++tick) {
+            if (tick == 2) assert(probe_pwm_update(&pulse, next));
+            assert(probe_pwm_schedule(&pulse, tick));
+            probe_pin_transition edge;
+            if (probe_transition_pop_due(&pulse.output, tick, &edge)) {
+                assert(edge.tick == tick);
+                levels = (levels & ~edge.mask) | edge.levels;
+            }
+            uint32_t expected = tick <= period ? (tick <= width ? 0u : 1u) :
+                (2u | (((tick - period - 1) % 10 >= 2) ? 1u : 0u));
+            assert(levels == expected);
+        }
+    }
+    assert(!probe_pwm_init(&pulse, pins, &(probe_pwm_parameters){4, 3, false}));
+    for (uint32_t level = 0; level <= 1; ++level) {
+        probe_pwm_parameters constant = {8, level ? 8 : 0, false};
+        assert(probe_pwm_init(&pulse, pins, &constant));
+        for (uint32_t tick = 1; tick <= 16; ++tick) {
+            assert(probe_pwm_schedule(&pulse, tick));
+            probe_pin_transition edge;
+            if (probe_transition_pop_due(&pulse.output, tick, &edge)) assert((edge.levels & 1) == (level ^ 1));
+            probe_pwm_capture(&pulse, tick, level ^ 1);
+        }
+        assert(pulse.result.levels == (level ^ 1) && pulse.result.observed_ticks == 15 && !pulse.result.period_known);
+    }
+    assert(probe_pwm_init(&pulse, pins, NULL));
+    const uint32_t times[] = {1, 4, 7, 8, 14, 17, 24};
+    const uint32_t levels[] = {1, 0, 2, 3, 2, 3, 0};
+    for (unsigned index = 0; index < 7; ++index) probe_pwm_capture(&pulse, times[index], levels[index]);
+    assert(pulse.result.period == 10 && pulse.result.width == 3 && pulse.result.duty_known);
+    assert(pulse.result.direction_edges == 2 && pulse.result.pwm_edges == 5 && pulse.result.coincident);
+    assert(!pulse.result.direction_after_pwm && !pulse.result.pwm_after_direction);
+}
+
 int main(int argc, char **argv) {
     const probe_motion_config config = {1, 2, 4, 8, 3, 2, 5, 2};
     probe_motion_session session;
@@ -47,6 +90,7 @@ int main(int argc, char **argv) {
     probe_quadrature_init(&decoder, false, false);
     assert(probe_motion_init(&session, &config, 0));
     uint32_t seed = argc > 1 ? (uint32_t)strtoul(argv[1], NULL, 10) : 42;
+    check_pwm(seed);
     int64_t commanded = 0;
     for (unsigned index = 0; index < 128; ++index) {
         seed = seed * UINT32_C(1664525) + UINT32_C(1013904223);

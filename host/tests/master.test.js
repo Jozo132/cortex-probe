@@ -544,6 +544,34 @@ test("capture stream reports empty reads, ordered block identifiers and overruns
     await probe.close();
 });
 
+test("DIR/PWM SDK encodes named ports and does not infer timing from static levels", async () => {
+    const channel = link();
+    const probe = await CortexProbe.connect({ transport: channel.transport });
+    const exchange = async (pending, command, payload, response) => {
+        await Promise.resolve();
+        const packet = channel.requests.shift();
+        assert.equal(packet.command, command);
+        assert.deepEqual([...packet.payload], payload);
+        channel.send({ ...packet, flags: 1, payload: response });
+        return pending;
+    };
+    const config = { bindings: { pwm: 4, direction: 5 }, pwmActiveHigh: false,
+        output: { periodTicks: 16, activeTicks: 16, direction: true } };
+    assert.deepEqual(await exchange(probe.dirPwm.create(config), 0x0656,
+        [0, 0, 0, 0, 4, 5, 2, 1, 16, 0, 0, 0, 16, 0, 0, 0, 1], Buffer.of(1, 0, 0, 0, 32, 0, 0, 0)),
+    { handle: 1, tickUs: 32 });
+    const status = Buffer.alloc(35);
+    status.set([2, 1, 2]);
+    status.writeUInt32LE(55, 7);
+    const result = await exchange(probe.dirPwm.read(1), 0x0658, [1, 0, 0, 0], status);
+    assert.deepEqual(result.observedLevels, { pwm: false, direction: true });
+    assert.equal(result.observedTicks, 55);
+    assert.equal(result.periodTicks, null);
+    assert.equal(result.duty, null);
+    await assert.rejects(probe.dirPwm.update(1, { ...config.output, activeTicks: 15 }), RangeError);
+    await probe.close();
+});
+
 test("Master STEP/DIR preset binds fixture pins and replaces a route handle", async () => {
     const channel = link();
     const probe = await CortexProbe.connect({ transport: channel.transport });

@@ -135,3 +135,80 @@ bool probe_motion_sample(probe_motion_session *session, uint32_t tick, uint32_t 
     return probe_motion_decode(session, tick, levels, &direction) &&
            (!direction || probe_motion_generate(session, tick, direction));
 }
+
+static bool valid_pwm(probe_pwm_parameters parameters) {
+    return parameters.period >= PROBE_LOGIC_MIN_TICKS && parameters.period <= PROBE_LOGIC_MAX_TICKS &&
+        parameters.width <= parameters.period && (!parameters.width || parameters.width == parameters.period ||
+        (parameters.width >= PROBE_LOGIC_MIN_TICKS && parameters.period - parameters.width >= PROBE_LOGIC_MIN_TICKS));
+}
+
+bool probe_pwm_init(probe_pwm_session *session, probe_pwm_pins pins, const probe_pwm_parameters *parameters) {
+    if (!single_pin(pins.pwm) || !single_pin(pins.direction) || pins.pwm == pins.direction ||
+        (pins.active_high & ~(pins.pwm | pins.direction)) || (parameters && !valid_pwm(*parameters))) return false;
+    *session = (probe_pwm_session){.pins = pins, .generating = parameters != 0};
+    if (parameters) session->next = *parameters;
+    return true;
+}
+
+bool probe_pwm_update(probe_pwm_session *session, probe_pwm_parameters parameters) {
+    if (!session->generating || !valid_pwm(parameters)) return false;
+    session->next = parameters;
+    return true;
+}
+
+void probe_pwm_capture(probe_pwm_session *session, uint32_t tick, uint32_t levels) {
+    probe_pwm_result *result = &session->result;
+    const probe_pwm_pins pins = session->pins;
+    levels &= pins.pwm | pins.direction;
+    uint32_t changed = result->levels ^ levels;
+    result->levels = levels;
+    if (!session->sampled) {
+        session->sampled = true;
+        session->first = tick;
+        return;
+    }
+    result->observed_ticks = tick - session->first;
+    if (changed & pins.direction) {
+        result->after_known = result->pwm_edges || (changed & pins.pwm);
+        result->direction_after_pwm = changed & pins.pwm ? 0 : tick - session->last_pwm;
+        session->last_direction = tick;
+        ++result->direction_edges;
+    }
+    if (!(changed & pins.pwm)) return;
+    result->before_known = result->direction_edges != 0;
+    result->pwm_after_direction = tick - session->last_direction;
+    if ((changed & pins.direction) != 0) result->coincident = true;
+    session->last_pwm = tick;
+    ++result->pwm_edges;
+    if ((levels & pins.pwm) == (pins.active_high & pins.pwm)) {
+        if (session->saw_rise) {
+            result->period = tick - session->rise;
+            result->period_known = true;
+            result->duty_known = session->complete_width;
+            if (session->complete_width) result->width = session->cycle_width;
+        }
+        session->rise = tick;
+        session->saw_rise = true;
+        session->complete_width = false;
+    } else if (session->saw_rise) {
+        session->cycle_width = tick - session->rise;
+        session->complete_width = true;
+        if (!result->duty_known) result->width = session->cycle_width;
+        result->width_known = true;
+    }
+}
+
+bool probe_pwm_schedule(probe_pwm_session *session, uint32_t tick) {
+    if (!session->generating || tick < session->boundary) return true;
+    const probe_pwm_parameters pulse = session->next;
+    const probe_pwm_pins pins = session->pins;
+    const uint32_t mask = pins.pwm | pins.direction;
+    const uint32_t inactive = mask ^ pins.active_high;
+    const uint32_t levels = inactive ^ (pulse.width ? pins.pwm : 0) ^ (pulse.direction ? pins.direction : 0);
+    if (tick > UINT32_MAX - pulse.period ||
+        !probe_transition_push(&session->output, (probe_pin_transition){tick, mask, levels})) return false;
+    if (pulse.width && pulse.width != pulse.period && !probe_transition_push(&session->output,
+        (probe_pin_transition){tick + pulse.width, pins.pwm, inactive & pins.pwm})) return false;
+    session->boundary = tick + pulse.period;
+    return true;
+}

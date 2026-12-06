@@ -20,7 +20,8 @@ static struct {
     uint32_t grant, event_tick, arms;
     int event_direction;
     uint8_t status;
-    bool primed;
+    bool primed, pwm;
+    probe_pwm_session pulse;
 } slots[PROBE_MOTION_ROUTES];
 static probe_pio_dma sampler;
 static uint32_t sample_tick;
@@ -35,12 +36,13 @@ void probe_motion_set_macro(uint32_t (*identity)(void), bool (*invoke)(uint32_t,
 }
 
 static uint32_t outputs(unsigned index) {
-    return routes.route[index].config.encoder_a | routes.route[index].config.encoder_b;
+    return routes.route[index].outputs;
 }
 
 static void cut(unsigned index, uint8_t reason) {
-    gpio_set_dir_in_masked(outputs(index));
+    if (outputs(index)) gpio_set_dir_in_masked(outputs(index));
     probe_motion_stop(&routes.route[index]);
+    slots[index].pulse.output.count = 0;
     slots[index].event_direction = 0;
     slots[index].status = reason;
 }
@@ -74,6 +76,17 @@ static bool poll_timer(repeating_timer_t *unused) {
             continue;
         }
         if (!waiting) continue;
+        if (slots[index].pwm) {
+            probe_pwm_session *pulse = &slots[index].pulse;
+            probe_pwm_capture(pulse, sample_tick, sample);
+            if (!probe_pwm_schedule(pulse, sample_tick)) { cut(index, MOTION_OVERRUN); continue; }
+            probe_pin_transition edge;
+            if (probe_transition_pop_due(&pulse->output, sample_tick, &edge)) {
+                mask |= edge.mask;
+                levels |= edge.levels;
+            }
+            continue;
+        }
         if (!slots[index].primed) {
             slots[index].primed = true;
             route->engine.levels = sample & (route->config.step | route->config.direction);
@@ -114,7 +127,7 @@ static bool release(unsigned index, uint8_t reason) {
     uint32_t irq = save_and_disable_interrupts();
     if (routes.route[index].armed) cut(index, reason);
     restore_interrupts(irq);
-    if (!board_data_release(outputs(index))) {
+    if (outputs(index) && !board_data_release(outputs(index))) {
         slots[index].status = MOTION_RELEASE_FAULT;
         return false;
     }
@@ -141,6 +154,7 @@ void probe_motion_service(void) {
     for (unsigned index = 0; index < PROBE_MOTION_ROUTES; ++index) {
         probe_motion_route *route = &routes.route[index];
         if (!route->armed) { release(index, MOTION_STOPPED); continue; }
+        if (slots[index].pwm) continue;
         uint32_t irq = save_and_disable_interrupts();
         uint32_t grant = slots[index].grant, handle = route->handle, arms = slots[index].arms;
         uint32_t tick = slots[index].event_tick;
@@ -182,16 +196,16 @@ static bool prepare_sampler(probe_resources *resources, uint32_t divisor) {
 
 static uint16_t arm(unsigned index, probe_session *session, uint32_t duration, uint64_t now) {
     probe_motion_route *route = &routes.route[index];
-    uint32_t out = outputs(index), inputs = route->config.step | route->config.direction;
+    uint32_t out = outputs(index), inputs = route->inputs;
     uint64_t deadline = now + duration;
     if (!duration || duration > MAX_DURATION_US || slots[index].session) return STATUS_INVALID;
     if (slots[index].arms == UINT32_MAX || (slots[index].grant && (!macro_identity || slots[index].grant != macro_identity())))
         return STATUS_CONFLICT;
     uint64_t divisor = ((uint64_t)clock_get_hz(clk_sys) * SAMPLE_US * 256u) / 1000000u;
     if (divisor < 256 || divisor > 0xffffffu || deadline > session->deadline_us ||
-        !board_data_inputs_valid(out | inputs) || !probe_swd_master_locked_digital_inputs(session, out, now))
+        !board_data_inputs_valid(out | inputs) || (out && !probe_swd_master_locked_digital_inputs(session, out, now)))
         return STATUS_DENIED;
-    probe_claim claims[4];
+    probe_claim claims[16];
     unsigned count = 0;
     for (unsigned pin = 0; pin < 16; ++pin) {
         uint32_t bit = UINT32_C(1) << pin;
@@ -208,20 +222,51 @@ static uint16_t arm(unsigned index, probe_session *session, uint32_t duration, u
     slots[index].capture_overruns = 0;
     slots[index].primed = false;
     if (!timer_active) timer_active = add_repeating_timer_us(-POLL_US, poll_timer, NULL, &timer);
-    if (timer_active && !watchdog) watchdog = probe_watchdog_begin_drive();
+    if (timer_active && out && !watchdog) watchdog = probe_watchdog_begin_drive();
     uint32_t initial = (route->initial_ab & 1 ? route->config.encoder_a : 0) |
                        (route->initial_ab & 2 ? route->config.encoder_b : 0);
-    if (!timer_active || !watchdog || time_us_64() >= deadline || !board_data_prepare(out) || !board_data_drive(out, initial)) {
+    if (slots[index].pwm) initial = out & ~slots[index].pulse.pins.active_high;
+    if (!timer_active || time_us_64() >= deadline || (out && (!watchdog || !board_data_prepare(out) || !board_data_drive(out, initial)))) {
         release(index, MOTION_STOPPED);
         return STATUS_CONFLICT;
     }
     uint32_t irq = save_and_disable_interrupts();
-    probe_motion_arm(route, gpio_get_all());
+    if (slots[index].pwm) {
+        probe_pwm_session *pulse = &slots[index].pulse;
+        probe_pwm_parameters parameters = pulse->next;
+        probe_pwm_init(pulse, pulse->pins, pulse->generating ? &parameters : NULL);
+        route->armed = true;
+    } else probe_motion_arm(route, gpio_get_all());
     ++slots[index].arms;
     slots[index].status = MOTION_RUNNING;
     if (start_sampler) pio_sm_set_enabled(sampler.pio, sampler.sms[0], true);
     restore_interrupts(irq);
     return 0;
+}
+
+static uint16_t replace_route(probe_session *session, probe_motion_route *route, unsigned index,
+                              uint32_t inputs, uint32_t out, uint64_t now) {
+    for (unsigned pin = 0; pin < 16; ++pin) if (out & (UINT32_C(1) << pin)) {
+        unsigned owner = session->resources.driver[pin];
+        if (owner && (!route || owner != OWNER_BASE + index)) return STATUS_CONFLICT;
+    }
+    if (route && slots[index].session) {
+        uint32_t new_pins = (inputs | out) & ~outputs(index);
+        if ((new_pins && !board_data_inputs_valid(new_pins)) ||
+            (out && !probe_swd_master_locked_digital_inputs(session, out, now))) return STATUS_DENIED;
+    }
+    return route && !release(index, MOTION_STOPPED) ? STATUS_CONFLICT : 0;
+}
+
+static void linked_reply(probe_motion_route *route, uint8_t *reply, uint32_t *size) {
+    unsigned index = (unsigned)(route - routes.route);
+    slots[index].status = MOTION_IDLE;
+    slots[index].capture_overruns = 0;
+    slots[index].grant = 0;
+    slots[index].arms = 0;
+    probe_put32(reply, route->handle);
+    probe_put32(reply + 4, SAMPLE_US);
+    *size = 8;
 }
 
 uint16_t probe_motion_command(probe_session *session, const probe_packet *request, uint8_t *reply,
@@ -232,7 +277,8 @@ uint16_t probe_motion_command(probe_session *session, const probe_packet *reques
     const uint8_t *data = request->payload;
     uint32_t handle = probe_get32(data);
     probe_motion_route *route = probe_motion_find(&routes, handle);
-    if ((!route && handle) || (!handle && request->command != CMD_MOTION_LINK)) return STATUS_CONFLICT;
+    if ((!route && handle) || (!handle && request->command != CMD_MOTION_LINK && request->command != CMD_MOTION_PWM_LINK))
+        return STATUS_CONFLICT;
     unsigned index = route ? (unsigned)(route - routes.route) : 0;
     switch (request->command) {
         case CMD_MOTION_LINK: {
@@ -242,34 +288,70 @@ uint16_t probe_motion_command(probe_session *session, const probe_packet *reques
                 UINT32_C(1) << data[6], UINT32_C(1) << data[7], probe_get32(data + 9), probe_get32(data + 13),
                 probe_get32(data + 17), probe_get32(data + 21)};
             if (!probe_motion_admit(&routes, route, &config, data[8])) return STATUS_CONFLICT;
-            uint32_t replacement = config.encoder_a | config.encoder_b;
-            uint32_t replacement_pins = replacement | config.step | config.direction;
-            for (unsigned pin = 0; pin < 16; ++pin) if (replacement & (UINT32_C(1) << pin)) {
-                unsigned owner = session->resources.driver[pin];
-                if (owner && (!route || owner != OWNER_BASE + index)) return STATUS_CONFLICT;
-            }
-            if (route && slots[index].session) {
-                uint32_t new_pins = replacement_pins & ~outputs(index);
-                if ((new_pins && !board_data_inputs_valid(new_pins)) ||
-                    !probe_swd_master_locked_digital_inputs(session, replacement, now)) return STATUS_DENIED;
-            }
-            if (route && !release(index, MOTION_STOPPED)) return STATUS_CONFLICT;
+            uint16_t status = replace_route(session, route, index, config.step | config.direction,
+                                            config.encoder_a | config.encoder_b, now);
+            if (status) return status;
             uint32_t linked = probe_motion_link(&routes, route, &config, data[8]);
             if (!linked) return STATUS_CONFLICT;
-            unsigned linked_index = (unsigned)(probe_motion_find(&routes, linked) - routes.route);
-            slots[linked_index].status = MOTION_IDLE;
-            slots[linked_index].capture_overruns = 0;
-            slots[linked_index].grant = 0;
-            slots[linked_index].arms = 0;
-            probe_put32(reply, linked);
-            probe_put32(reply + 4, SAMPLE_US);
-            *size = 8;
+            probe_motion_route *created = probe_motion_find(&routes, linked);
+            slots[created - routes.route].pwm = false;
+            linked_reply(created, reply, size);
+            return 0;
+        }
+        case CMD_MOTION_PWM_LINK: {
+            if ((request->size != 8 && request->size != 17) || data[4] >= 16 || data[5] >= 16 ||
+                data[6] > 3 || data[7] > 1 || (data[7] != (request->size == 17))) return STATUS_INVALID;
+            probe_pwm_pins pins = {UINT32_C(1) << data[4], UINT32_C(1) << data[5], 0};
+            pins.active_high = (data[6] & 1 ? pins.pwm : 0) | (data[6] & 2 ? pins.direction : 0);
+            probe_pwm_parameters parameters = {0};
+            if (data[7]) {
+                if (data[16] > 1) return STATUS_INVALID;
+                parameters = (probe_pwm_parameters){probe_get32(data + 8), probe_get32(data + 12), data[16] != 0};
+            }
+            probe_pwm_session pulse;
+            if (!probe_pwm_init(&pulse, pins, data[7] ? &parameters : NULL)) return STATUS_INVALID;
+            uint32_t mask = pins.pwm | pins.direction, inputs = data[7] ? 0 : mask, out = data[7] ? mask : 0;
+            if (!probe_motion_admit_pins(&routes, route, inputs, out)) return STATUS_CONFLICT;
+            uint16_t status = replace_route(session, route, index, inputs, out, now);
+            if (status) return status;
+            route = probe_motion_allocate(&routes, route, inputs, out);
+            if (!route) return STATUS_CONFLICT;
+            slots[route - routes.route].pwm = true;
+            slots[route - routes.route].pulse = pulse;
+            linked_reply(route, reply, size);
+            return 0;
+        }
+        case CMD_MOTION_PWM_UPDATE: {
+            if (request->size != 13 || !slots[index].pwm || data[12] > 1) return STATUS_INVALID;
+            uint32_t irq = save_and_disable_interrupts();
+            bool updated = probe_pwm_update(&slots[index].pulse,
+                (probe_pwm_parameters){probe_get32(data + 4), probe_get32(data + 8), data[12] != 0});
+            restore_interrupts(irq);
+            return updated ? 0 : STATUS_INVALID;
+        }
+        case CMD_MOTION_PWM_READ: {
+            if (request->size != 4 || !slots[index].pwm) return STATUS_INVALID;
+            uint32_t irq = save_and_disable_interrupts();
+            probe_pwm_result result = slots[index].pulse.result;
+            reply[0] = slots[index].status;
+            reply[1] = (slots[index].pulse.sampled ? 1 : 0) | (result.period_known ? 2 : 0) |
+                (result.width_known ? 4 : 0) | (result.duty_known ? 8 : 0) | (result.after_known ? 16 : 0) |
+                (result.before_known ? 32 : 0) | (result.coincident ? 64 : 0);
+            reply[2] = ((result.levels & slots[index].pulse.pins.pwm) ? 1 : 0) |
+                ((result.levels & slots[index].pulse.pins.direction) ? 2 : 0);
+            probe_put32(reply + 3, slots[index].capture_overruns);
+            restore_interrupts(irq);
+            const uint32_t fields[] = {result.observed_ticks, result.pwm_edges, result.direction_edges, result.period,
+                result.width, result.direction_after_pwm, result.pwm_after_direction};
+            for (unsigned field = 0; field < sizeof fields / sizeof fields[0]; ++field)
+                probe_put32(reply + 7 + 4 * field, fields[field]);
+            *size = 35;
             return 0;
         }
         case CMD_MOTION_ARM:
             return request->size == 8 ? arm(index, session, probe_get32(data + 4), now) : STATUS_INVALID;
         case CMD_MOTION_GRANT: {
-            if (request->size != 4) return STATUS_INVALID;
+            if (request->size != 4 || slots[index].pwm) return STATUS_INVALID;
             uint32_t identity = macro_identity ? macro_identity() : 0;
             if (slots[index].session || !identity || !macro_invoke) return STATUS_CONFLICT;
             slots[index].grant = identity;
@@ -281,6 +363,7 @@ uint16_t probe_motion_command(probe_session *session, const probe_packet *reques
             if (request->command == CMD_MOTION_UNLINK) route->handle = 0;
             return 0;
         case CMD_MOTION_READ: {
+            if (slots[index].pwm) return STATUS_INVALID;
             bool diagnostics = request->size == 5 && data[4] == 1;
             if (request->size != 4 && !diagnostics) return STATUS_INVALID;
             uint32_t irq = save_and_disable_interrupts();

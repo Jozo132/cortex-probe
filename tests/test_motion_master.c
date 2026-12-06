@@ -178,4 +178,34 @@ int main(void) {
     assert(!writes && !(levels & 0xc0));
     handle_request(CMD_MOTION_GRANT, granted, STATUS_CONFLICT);
     handle_request(CMD_MOTION_UNLINK, swapped, 0);
+
+    uint8_t pulse[17] = {0, 0, 0, 0, 6, 7, 3, 1, 8, 0, 0, 0, 3};
+    request(CMD_MOTION_PWM_LINK, pulse, sizeof pulse, 0);
+    uint32_t pwm = probe_get32(reply.packet.payload);
+    handle_request(CMD_MOTION_ARM, pwm, 0);
+    sample(0);
+    assert((levels & 0xc0) == 0x40);
+    uint8_t update[13] = {0};
+    probe_put32(update, pwm);
+    update[4] = 6;
+    update[8] = 2;
+    update[12] = 1;
+    request(CMD_MOTION_PWM_UPDATE, update, sizeof update, 0);
+    for (unsigned tick = 2; tick <= 9; ++tick) {
+        sample(levels);
+        uint32_t expected = tick <= 3 ? 0x40 : tick < 9 ? 0 : 0xc0;
+        assert((levels & 0xc0) == expected);
+    }
+    probe_put32(pulse, pwm);
+    pulse[7] = 0;
+    request(CMD_MOTION_PWM_LINK, pulse, 8, 0);
+    assert(!driven && !timer && !state.session.resources.driver[6]);
+    uint32_t input = probe_get32(reply.packet.payload);
+    handle_request(CMD_MOTION_ARM, pwm, STATUS_CONFLICT);
+    handle_request(CMD_MOTION_ARM, input, 0);
+    for (unsigned tick = 1; tick <= 7; ++tick) sample(tick >= 2 && tick <= 3 ? 0x40 : tick == 7 ? 0xc0 : 0);
+    handle_request(CMD_MOTION_PWM_READ, input, 0);
+    assert(reply.packet.size == 35 && (reply.data[1] & 0x4f) == 0x4f && probe_get32(reply.data + 19) == 5 &&
+           probe_get32(reply.data + 23) == 2);
+    handle_request(CMD_MOTION_UNLINK, input, 0);
 }
