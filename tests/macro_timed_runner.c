@@ -108,20 +108,33 @@ static uint16_t swd_command(probe_session *session, const probe_packet *packet, 
 static probe_state state = {.gpio_io = &gpio, .swd_command = swd_command, .quiesce = probe_macro_cancel,
                             .macro_command = probe_macro_command, .macro_active = probe_macro_active};
 
-static uint32_t host(uint32_t operation, uintptr_t argument) {
-    register uint32_t result __asm("r0") = operation;
-    register uintptr_t value __asm("r1") = argument;
-    __asm volatile("bkpt 0xab" : "+r"(result) : "r"(value) : "memory");
-    return result;
-}
+static volatile struct {
+    uint32_t request_size, response_size;
+    uint8_t bytes[PROBE_MAX_FRAME];
+} mailbox __attribute__((section(".mailbox"), used));
+
+extern uint8_t data_start[], data_end[], data_load[], bss_start[], bss_end[];
+extern const uintptr_t vector[];
 
 void reset(void) {
     static probe_rx rx;
     static probe_reply reply;
     static uint8_t frame[PROBE_MAX_FRAME];
+    memcpy(data_start, data_load, (uintptr_t)data_end - (uintptr_t)data_start);
+    memset(bss_start, 0, (uintptr_t)bss_end - (uintptr_t)bss_start);
+    *(volatile uint32_t *)0xe000ed08u = (uintptr_t)vector;
+    __asm volatile("dsb\n isb" ::: "memory");
     for (;;) {
         probe_packet packet;
-        if (probe_receive(&rx, (uint8_t)host(7, 0), &packet) != PROBE_RX_PACKET) continue;
+        size_t count = mailbox.request_size;
+        if (!count) continue;
+        bool received = false;
+        if (count <= sizeof mailbox.bytes) {
+            for (size_t index = 0; index < count; ++index)
+                if (probe_receive(&rx, mailbox.bytes[index], &packet) == PROBE_RX_PACKET) received = true;
+        }
+        mailbox.request_size = 0;
+        if (!received) continue;
         if (packet.command == 0x06ff && packet.size == 9) {
             now = probe_get32(packet.payload);
             edge = probe_get32(packet.payload + 4);
@@ -146,7 +159,8 @@ void reset(void) {
             probe_dispatch(&state, &packet, &reply, now);
         }
         size_t length = probe_encode(&reply.packet, frame);
-        for (size_t index = 0; index < length; ++index) host(3, (uintptr_t)&frame[index]);
+        for (size_t index = 0; index < length; ++index) mailbox.bytes[index] = frame[index];
+        mailbox.response_size = length;
     }
 }
 

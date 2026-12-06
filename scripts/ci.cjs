@@ -18,13 +18,13 @@ const jobs = {
         run('cmake', '--build', 'build-tests', '--config', 'Debug');
         run('ctest', '--test-dir', 'build-tests', '--build-config', 'Debug', '--output-on-failure');
         npm('run', 'test:emu');
+        run(process.execPath, '--test', 'tests/macro_timed_sdk.test.mjs');
         run(process.execPath, '--test', 'tests/git-checks.test.cjs');
     },
     host() {
         run(process.execPath, 'tools/cortex-emu/scripts/build.js');
         npm('ci');
         npm('test');
-        run(process.execPath, '--test', 'tests/macro_timed_sdk.test.mjs');
     },
     firmware() {
         const sdk = process.env.PICO_SDK_PATH;

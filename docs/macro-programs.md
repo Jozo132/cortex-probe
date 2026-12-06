@@ -116,7 +116,11 @@ The two PIO state machines start in phase at 1 MHz. Input sampling occurs every 
 
 During an `EDGE` or `MESSAGE` callback a module may set `pulse_at_us`, `pulse_width_us`, and `pulse_level` and return `MACRO_PULSE`. The runtime stages the request until return and checks run identity, the lease, and deadline before publishing. The pulse engine has one outstanding slot. Assertion times are `8 + 4n` microseconds and widths are `3 + 4n` microseconds; the configured admission lead is 32 us, not a measured shortest reliable response delay. The next `MACRO_OUTPUT` gives queued, invalid, late, busy, or denied. Late requests are not replayed or shifted. Master sees missed, rejected, and completed pulse counters; `MACRO_OUTPUT_DONE` reports return to high impedance. `startTimed` supports `output.openDrain`: the pad output value is forced low and a high request is invalid. A timer IRQ forces output-enable off and stops the pulse state machine at the run deadline or 250 us after callback entry, whichever comes first, plus IRQ latency. This assumes trusted native code leaves interrupts and the timer enabled. A hardware watchdog still resets the probe if foreground execution does not recover. The IRQ target is not a guarantee of passive electrical behavior during reset and boot.
 
-`node --test tests/macro_timed_sdk.test.mjs` uses Arm GNU and QEMU to execute the actual separately linked Cortex-M33 module through the production Master dispatcher. The runner injects deterministic backend events; it is not a model of RP2350 PIO or electrical behavior.
+Build Cortex-emu WASM with `node tools/cortex-emu/scripts/build.js`, then run
+`node --test tests/macro_timed_sdk.test.mjs` with Arm GNU on `PATH`. Cortex-emu
+boots the freestanding Cortex-M33 runner and executes the separately linked
+module through the production Master dispatcher. The runner injects deterministic
+backend events; it is not a model of RP2350 PIO or electrical behavior.
 
 For qualification, use the existing Profile A descriptor to select a physically independent input and locked output receiver. Measure both signals on one independent timebase and use a known bias on the receiver to distinguish driven-low from high impedance. Record idle and loaded latency distributions, missed deadlines, and release on completion, stop, expiry, disconnect, and foreground stall. Do not expose drive to a native module until those checks pass. A stalled callback and native code deliberately reprogramming the PIO or clock are different failure modes; trusted native code is not isolated from those registers.
 
@@ -186,6 +190,6 @@ tests. `probe_stream_archive_import`, `probe_pinout_observer`, and
 `PROBE_PINOUT_OBSERVER_IMAGE`, and `PROBE_CPU_BASIC_IMAGE`). With those inputs
 and `probe_macro_store`, the cached native configuration registers 21 tests;
 the clean gate registers 18. The checkpoint 2 standalone timed Master test
-lives outside host package discovery and now runs explicitly in the shared
-host job with Arm GNU and QEMU. These offline checks do not change the timed
+lives outside host package discovery and runs on Ubuntu and Windows in the
+shared native/WASM job with Arm GNU and Cortex-emu. These offline checks do not change the timed
 drive verdict or qualify flash writes on silicon.

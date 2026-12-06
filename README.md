@@ -33,7 +33,8 @@ To run **firmware** in the emulator, follow the [baseline-versus-candidate walkt
 ## Local Git checks
 
 Install Node 22, CMake, Ninja, a native C compiler, Clang/LLD, Arm GNU with
-newlib, QEMU (`qemu-system-arm`), and Pico SDK 2.2.0 with TinyUSB initialized. From a fresh clone,
+newlib, and Pico SDK 2.2.0 with TinyUSB initialized. Put `arm-none-eabi-gcc`
+and `arm-none-eabi-objdump` on the Git client's `PATH`. From a fresh clone,
 initialize `tools/cortex-emu`, set `PICO_SDK_PATH` to your local SDK checkout,
 and run `node scripts/git-checks.cjs install` at the repository root. For an
 offline firmware build, set `PICOTOOL_FETCH_FROM_GIT_PATH` to the directory

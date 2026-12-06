@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,10 +11,54 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const flags = ['-mcpu=cortex-m33', '-mthumb', '-mfloat-abi=soft', '-Os', '-ffreestanding',
     '-ffunction-sections', '-fdata-sections', '-nostdlib', '-Ifirmware'];
 const run = (executable, args) => execFileSync(executable, args, { cwd: root, encoding: 'utf8' });
+const mailbox = 0x20008000;
+const responseSize = mailbox + 4;
+const mailboxBytes = mailbox + 8;
+
+async function openRunner(image) {
+    const wrapper = readFileSync(join(root, 'tools/cortex-emu/wasm/cortex_emu.js'));
+    const { default: CortexEmu } = await import(`data:text/javascript;base64,${wrapper.toString('base64')}`);
+    const wasm = join(root, 'tools/cortex-emu/wasm/dist/cortex_emu.wasm');
+    const emu = await new CortexEmu(wasm).initialize();
+    const handle = emu.create();
+    assert.ok(handle);
+    try {
+        assert.equal(emu.configureMemory(handle, CortexEmu.CORE_M33, 0x10000000, 1 << 20, 0x20000000, 64 << 10, 0), 0,
+            'Configure Generic Cortex-M33 memory');
+        assert.equal(emu.loadElfFlash(handle, readFileSync(image)), 0, 'Load the runner ELF into flash');
+        emu.reset(handle);
+        let receive;
+        return await CortexProbe.connect({ transport: {
+            onData: callback => { receive = callback; },
+            onDisconnect: () => {},
+            write: async data => {
+                assert.ok(data.length && data.length <= 4096 - 8);
+                assert.equal(emu.read32(handle, mailbox), 0, 'Runner mailbox must be idle');
+                assert.equal(emu.read32(handle, responseSize), 0, 'Prior response must be consumed');
+                for (const [index, byte] of data.entries()) emu.write8(handle, mailboxBytes + index, byte);
+                emu.write32(handle, mailbox, data.length);
+                let size = 0;
+                for (let slice = 0; slice < 100 && !size; ++slice) {
+                    if (!emu.run(handle, 10000)) break;
+                    size = emu.read32(handle, responseSize);
+                }
+                assert.ok(size && size <= 4096 - 8, `Runner did not reply at PC 0x${emu.getReg(handle, 15).toString(16)} ` +
+                    `(fault count ${emu.getFaultCount(handle)}, code 0x${emu.getFaultCode(handle).toString(16)})`);
+                const reply = Buffer.alloc(size);
+                for (let index = 0; index < size; ++index) reply[index] = emu.read8(handle, mailboxBytes + index);
+                emu.write32(handle, responseSize, 0);
+                receive(reply);
+            },
+            close: async () => { emu.destroy(handle); }
+        } });
+    } catch (error) {
+        emu.destroy(handle);
+        throw error;
+    }
+}
 
 test('Master loads and executes a separately linked timed Thumb macro', { timeout: 15000 }, async () => {
     const directory = mkdtempSync(join(tmpdir(), 'cortex-probe-macro-test-'));
-    let child;
     try {
         const runner = join(directory, 'runner.elf'), module = join(directory, 'module.elf'), pkg = join(directory, 'module.bin');
         run('arm-none-eabi-gcc', [...flags, '-fno-builtin', '-DPROBE_PROFILE_CONNECTED=1',
@@ -23,15 +66,7 @@ test('Master loads and executes a separately linked timed Thumb macro', { timeou
             'tests/macro_timed_runner.c', 'firmware/macro/runtime.c', 'firmware/macro/module.c',
             'firmware/protocol/wire.c', 'firmware/protocol/dispatch.c', 'firmware/board/gpio_lease.c',
             'firmware/resource/manager.c', 'firmware/safety/session.c', 'firmware/scheduler/timing.c', '-lgcc']);
-        child = spawn('qemu-system-arm', ['-M', 'mps2-an505', '-kernel', runner, '-display', 'none', '-serial', 'none',
-            '-monitor', 'none', '-chardev', 'stdio,id=host,signal=off', '-semihosting-config', 'enable=on,target=native,chardev=host']);
-        child.stderr.on('data', data => process.stderr.write(data));
-        const probe = await CortexProbe.connect({ transport: {
-            onData: callback => child.stdout.on('data', callback),
-            onDisconnect: callback => { child.on('error', callback); child.stdin.on('error', callback); },
-            write: data => new Promise((resolve, reject) => child.stdin.write(data, error => error ? reject(error) : resolve())),
-            close: async () => { child.kill(); await once(child, 'close'); }
-        } });
+        const probe = await openRunner(runner);
         try {
             const lease = Buffer.alloc(4);
             lease.writeUInt32LE(250);
@@ -137,7 +172,6 @@ test('Master loads and executes a separately linked timed Thumb macro', { timeou
             await probe.close();
         }
     } finally {
-        child?.kill();
         rmSync(directory, { recursive: true, force: true });
     }
 });

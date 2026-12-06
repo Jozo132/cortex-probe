@@ -15,9 +15,21 @@ jobs:
         with:
           node-version: '22'
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld gcc-arm-none-eabi libnewlib-arm-none-eabi
       - if: runner.os == 'Windows'
-        run: Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\LLVM\bin'
+        run: |
+          Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\LLVM\bin'
+          $name = 'arm-gnu-toolchain-13.2.rel1-mingw-w64-i686-arm-none-eabi.zip'
+          $archive = Join-Path $env:RUNNER_TEMP $name
+          $destination = Join-Path $env:RUNNER_TEMP 'arm-gnu'
+          Invoke-WebRequest -Uri "https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/$name" -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne '51d933f00578aa28016c5e3c84f94403274ea7915539f8e56c13e2196437d18f') {
+            throw 'Arm GNU archive checksum mismatch'
+          }
+          Expand-Archive -Path $archive -DestinationPath $destination
+          $compiler = Get-ChildItem -Path $destination -Recurse -Filter arm-none-eabi-gcc.exe | Select-Object -First 1
+          if (-not $compiler) { throw 'Arm GNU compiler missing from archive' }
+          Add-Content -Path $env:GITHUB_PATH -Value $compiler.DirectoryName
       - run: node scripts/ci.cjs native
   host:
     runs-on: ubuntu-latest
@@ -30,7 +42,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: host/package-lock.json
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld gcc-arm-none-eabi libnewlib-arm-none-eabi
       - run: node scripts/ci.cjs host
       - uses: actions/upload-artifact@v4
         with:
