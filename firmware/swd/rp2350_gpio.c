@@ -8,36 +8,36 @@
 enum { SWDIO_PIN = 16, SWCLK_PIN = 17, NRST_PIN = 22 };
 enum { TMS_PIN = 16, TCK_PIN = 17, TDI_PIN = 18, TDO_PIN = 19 };
 
-uint8_t probe_swd_rp2350_pin_levels(void) {
-    return (uint8_t)((gpio_get(SWCLK_PIN) ? 1u : 0u) | (gpio_get(SWDIO_PIN) ? 2u : 0u) |
+uint8_t probe_swd_rp2350_pin_levels(uint8_t dio, uint8_t clock) {
+    return (uint8_t)((gpio_get(clock) ? 1u : 0u) | (gpio_get(dio) ? 2u : 0u) |
                      (gpio_get(NRST_PIN) ? 0x80u : 0u));
 }
 
 static bool clock_bit(void *context, bool high) {
-    (void)context;
-    gpio_put(SWCLK_PIN, high);
-    gpio_set_dir(SWCLK_PIN, GPIO_OUT);
-    gpio_set_oeover(SWCLK_PIN, GPIO_OVERRIDE_NORMAL);
+    probe_swd_rp2350_gpio *state = context;
+    gpio_put(state->clock, high);
+    gpio_set_dir(state->clock, GPIO_OUT);
+    gpio_set_oeover(state->clock, GPIO_OVERRIDE_NORMAL);
     return true;
 }
 
 static bool data_bit(void *context, bool high) {
-    (void)context;
-    gpio_put(SWDIO_PIN, high);
+    probe_swd_rp2350_gpio *state = context;
+    gpio_put(state->dio, high);
     return true;
 }
 
 static bool direction(void *context, bool output) {
-    (void)context;
-    if (output) gpio_set_dir(SWDIO_PIN, GPIO_OUT);
-    gpio_set_oeover(SWDIO_PIN, output ? GPIO_OVERRIDE_NORMAL : GPIO_OVERRIDE_LOW);
+    probe_swd_rp2350_gpio *state = context;
+    if (output) gpio_set_dir(state->dio, GPIO_OUT);
+    gpio_set_oeover(state->dio, output ? GPIO_OVERRIDE_NORMAL : GPIO_OVERRIDE_LOW);
     return true;
 }
 
 static bool sample(void *context, bool *high) {
-    (void)context;
+    probe_swd_rp2350_gpio *state = context;
     if (!high) return false;
-    *high = gpio_get(SWDIO_PIN);
+    *high = gpio_get(state->dio);
     return true;
 }
 
@@ -47,31 +47,33 @@ static void delay(void *context) {
 }
 
 static void release(void *context) {
-    (void)context;
-    gpio_put(SWCLK_PIN, false);
-    gpio_set_oeover(SWDIO_PIN, GPIO_OVERRIDE_LOW);
-    gpio_set_oeover(SWCLK_PIN, GPIO_OVERRIDE_LOW);
-    gpio_disable_pulls(SWDIO_PIN);
-    gpio_disable_pulls(SWCLK_PIN);
-    gpio_init(SWDIO_PIN);
-    gpio_init(SWCLK_PIN);
-    gpio_set_oeover(SWDIO_PIN, GPIO_OVERRIDE_LOW);
-    gpio_set_oeover(SWCLK_PIN, GPIO_OVERRIDE_LOW);
+    probe_swd_rp2350_gpio *state = context;
+    gpio_put(state->clock, false);
+    gpio_set_oeover(state->dio, GPIO_OVERRIDE_LOW);
+    gpio_set_oeover(state->clock, GPIO_OVERRIDE_LOW);
+    gpio_disable_pulls(state->dio);
+    gpio_disable_pulls(state->clock);
+    gpio_init(state->dio);
+    gpio_init(state->clock);
+    gpio_set_oeover(state->dio, GPIO_OVERRIDE_LOW);
+    gpio_set_oeover(state->clock, GPIO_OVERRIDE_LOW);
 }
 
 bool probe_swd_rp2350_gpio_init(probe_swd_rp2350_gpio *state, uint32_t half_period_us, probe_swd_bitbang_io *io) {
     if (!state || !io || !half_period_us || half_period_us > 1000) return false;
     state->half_period_us = half_period_us;
+    state->dio = SWDIO_PIN;
+    state->clock = SWCLK_PIN;
     *io = (probe_swd_bitbang_io){state, clock_bit, data_bit, direction, sample, delay, release};
     return true;
 }
 
 void probe_swd_rp2350_gpio_prepare(probe_swd_rp2350_gpio *state) {
     release(state);
-    gpio_put(SWDIO_PIN, false);
-    gpio_put(SWCLK_PIN, false);
-    gpio_set_dir(SWDIO_PIN, GPIO_OUT);
-    gpio_set_dir(SWCLK_PIN, GPIO_OUT);
+    gpio_put(state->dio, false);
+    gpio_put(state->clock, false);
+    gpio_set_dir(state->dio, GPIO_OUT);
+    gpio_set_dir(state->clock, GPIO_OUT);
 }
 
 void probe_jtag_rp2350_release(void *context) {

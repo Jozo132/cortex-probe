@@ -31,14 +31,19 @@ set(PROBE_BUILD_ID local CACHE STRING "Build identity returned by Master INFO")
 option(PROBE_SYSTEM_WATCHDOG "Enable experimental progress watchdog and passive recovery" OFF)
 set(PROBE_MACRO_STORE_SERIAL "" CACHE STRING "Physical board serial for an experimental macro store build; empty disables it")
 set(PROBE_PROFILE blackpill-standalone CACHE STRING "Hardware safety profile")
-set_property(CACHE PROBE_PROFILE PROPERTY STRINGS blackpill-standalone blackpill-bluepill-profile-a)
-if(NOT PROBE_PROFILE STREQUAL "blackpill-standalone" AND NOT PROBE_PROFILE STREQUAL "blackpill-bluepill-profile-a")
+set_property(CACHE PROBE_PROFILE PROPERTY STRINGS blackpill-standalone blackpill-bluepill-profile-a blackpill-connected)
+if(NOT PROBE_PROFILE MATCHES "^(blackpill-standalone|blackpill-bluepill-profile-a|blackpill-connected)$")
     message(FATAL_ERROR "Unsupported PROBE_PROFILE")
 endif()
-if(PROBE_PROFILE STREQUAL "blackpill-bluepill-profile-a")
+if(NOT PROBE_PROFILE STREQUAL "blackpill-standalone")
     set(PROBE_PROFILE_CONNECTED 1)
 else()
     set(PROBE_PROFILE_CONNECTED 0)
+endif()
+if(PROBE_PROFILE STREQUAL "blackpill-connected")
+    set(PROBE_RUNTIME_PINOUT 1)
+else()
+    set(PROBE_RUNTIME_PINOUT 0)
 endif()
 set(PROBE_CAPTURE_WORDS 4096 CACHE STRING "Finite capture buffer size in 32-bit words")
 if(NOT PROBE_CAPTURE_WORDS MATCHES "^[1-9][0-9]*$" OR PROBE_CAPTURE_WORDS LESS 4096 OR PROBE_CAPTURE_WORDS GREATER 32768)
@@ -71,6 +76,7 @@ target_compile_definitions(cortex_probe PRIVATE PROBE_USB_VID=${PROBE_USB_VID}
     PROBE_USB_PID=${PROBE_USB_PID} PROBE_BLACKPILL=1 PROBE_BUTTON_ACTIVE=${PROBE_BUTTON_ACTIVE}
     PROBE_LED1_ACTIVE=${PROBE_LED1_ACTIVE} PROBE_LED2_ACTIVE=${PROBE_LED2_ACTIVE}
     PROBE_CAPTURE_WORDS=${PROBE_CAPTURE_WORDS} PROBE_PROFILE_CONNECTED=${PROBE_PROFILE_CONNECTED}
+    PROBE_RUNTIME_PINOUT=${PROBE_RUNTIME_PINOUT}
     PROBE_PROFILE_NAME="${PROBE_PROFILE}" PROBE_SYSTEM_WATCHDOG=$<BOOL:${PROBE_SYSTEM_WATCHDOG}>)
 target_link_libraries(cortex_probe PRIVATE pico_stdlib pico_bootrom pico_unique_id tinyusb_device
     pico_multicore hardware_dma hardware_pio hardware_pwm hardware_spi hardware_i2c)

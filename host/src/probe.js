@@ -185,6 +185,36 @@ export class CortexProbe extends EventEmitter {
     system = {
         info: async () => JSON.parse((await this.request(1)).toString("utf8")),
         capabilities: async () => JSON.parse((await this.request(2)).toString("utf8")),
+        /** @param {{ name: string, pads: number[] }} pinout */
+        setPinout: async ({ name, pads }) => {
+            if (!/^[a-z0-9-]{1,31}$/.test(name) || !Array.isArray(pads) || pads.length !== 16 ||
+                Array.from(pads).some(pad => !Number.isInteger(pad) || pad < 0 || pad > 65535)) {
+                throw new RangeError("Invalid runtime pinout name or package pin IDs");
+            }
+            const data = Buffer.alloc(64);
+            data.write(name, "ascii");
+            pads.forEach((pad, pin) => data.writeUInt16LE(pad, 32 + 2 * pin));
+            await this.request(0x0120, data);
+        },
+        getPinout: async () => {
+            const data = await this.request(0x0121);
+            if (!data.length) return null;
+            if (data.length !== 64) throw new Error("Invalid runtime pinout reply");
+            return { name: data.subarray(0, 32).toString("ascii").replace(/\0+$/, ""),
+                pads: Array.from({ length: 16 }, (_, pin) => data.readUInt16LE(32 + 2 * pin)) };
+        },
+        /** @param {{ swdio: number, swclk: number, outputs?: number }} routes */
+        setPinoutRoutes: async ({ swdio, swclk, outputs = 0 }) => {
+            if (![swdio, swclk].every(pin => Number.isInteger(pin) && pin >= 0 && pin <= 17) || swdio === swclk ||
+                !Number.isInteger(outputs) || outputs < 0 || outputs > 65535) throw new RangeError("Invalid runtime pin routes");
+            const data = Buffer.from([swdio, swclk, outputs & 255, outputs >> 8]);
+            await this.request(0x0122, data);
+        },
+        getPinoutRoutes: async () => {
+            const data = await this.request(0x0123);
+            if (data.length !== 4) throw new Error("Invalid runtime pin route reply");
+            return { swdio: data[0], swclk: data[1], outputs: data.readUInt16LE(2) };
+        },
         /** @param {{ confirm: true }} options */
         enterBootsel: async options => {
             if (options?.confirm !== true) throw new Error("Explicit BOOTSEL confirmation is required");
@@ -218,10 +248,10 @@ export class CortexProbe extends EventEmitter {
         },
         selfTest: async () => {
             const identity = await this.system.info();
-            if (!["blackpill-standalone", "blackpill-bluepill-profile-a"].includes(identity.profile)) {
+            if (!["blackpill-standalone", "blackpill-bluepill-profile-a", "blackpill-connected"].includes(identity.profile)) {
                 throw new Error("Unknown probe profile; internal diagnostics are disabled");
             }
-            const connected = identity.profile === "blackpill-bluepill-profile-a";
+            const connected = identity.profile !== "blackpill-standalone";
             const tests = ["GPIO register state", "SRAM patterns", "PIO execution", "DMA chain and raw IRQ flags",
                 "Hardware alarm IRQ", "PWM controller", "UART internal loopback", "SPI internal loopback", "I2C configuration",
                 ...Array.from({ length: 12 }, (_, instance) => `PIO${Math.floor(instance / 4)} SM${instance % 4}`),

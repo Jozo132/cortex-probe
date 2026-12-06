@@ -36,17 +36,60 @@ static const char info[] = "{\"product\":\"cortex-probe\",\"firmware\":\"0.1.0\"
 #else
 #define SWD_CONFIGURED "false"
 #endif
+#if PROBE_RUNTIME_PINOUT
+#define DRIVE_CONFIGURED "false"
+#define PINOUT_CONFIGURED "true"
+#define ROUTED_DRIVE_CONFIGURED "true"
+#else
+#define DRIVE_CONFIGURED SWD_CONFIGURED
+#define PINOUT_CONFIGURED "false"
+#define ROUTED_DRIVE_CONFIGURED "false"
+#endif
 static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"onboardSelfTest\":true,"
     "\"buttonConfigured\":" BUTTON_CONFIGURED ",\"led1Configured\":" LED1_CONFIGURED
     ",\"led2Configured\":" LED2_CONFIGURED ","
-    "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":" SWD_CONFIGURED ","
-    "\"gpioReceiveLease\":" SWD_CONFIGURED ",\"gpioDriveBatch\":" SWD_CONFIGURED ","
-    "\"asyncStimulus\":" SWD_CONFIGURED ",\"stepDirQuadrature\":" SWD_CONFIGURED ","
-    "\"stepDirQuadratureDiagnostics\":" SWD_CONFIGURED ","
-    "\"stepDirQuadratureMacroGrant\":" SWD_CONFIGURED ",\"dirPwm\":" SWD_CONFIGURED ",\"halfBridge\":" SWD_CONFIGURED ","
+    "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":" DRIVE_CONFIGURED ","
+    "\"gpioReceiveLease\":" SWD_CONFIGURED ",\"gpioDriveBatch\":" DRIVE_CONFIGURED ","
+    "\"asyncStimulus\":" DRIVE_CONFIGURED ",\"stepDirQuadrature\":" DRIVE_CONFIGURED ","
+    "\"stepDirQuadratureDiagnostics\":" DRIVE_CONFIGURED ","
+    "\"stepDirQuadratureMacroGrant\":" DRIVE_CONFIGURED ",\"dirPwm\":" DRIVE_CONFIGURED ",\"halfBridge\":" DRIVE_CONFIGURED ","
     "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"jtag\":" SWD_CONFIGURED ",\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
-    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true}";
+    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true,"
+    "\"runtimePinout\":" PINOUT_CONFIGURED ",\"routedStimulus\":" ROUTED_DRIVE_CONFIGURED "}";
+
+static uint16_t pinout_mask(const uint8_t *data) {
+    bool ended = false;
+    if (!data[0]) return 0;
+    for (size_t index = 0; index < PINOUT_NAME_BYTES; ++index) {
+        uint8_t character = data[index];
+        if (!character) ended = true;
+        else if (ended || !((character >= 'a' && character <= 'z') ||
+                           (character >= '0' && character <= '9') || character == '-')) return 0;
+    }
+    if (!ended) return 0;
+    const uint8_t *pins = data + PINOUT_NAME_BYTES;
+    uint16_t mask = 0;
+    for (size_t index = 0; index < PINOUT_CHANNELS; ++index) {
+        uint16_t target = probe_get16(pins + 2 * index);
+        if (!target) continue;
+        for (size_t earlier = 0; earlier < index; ++earlier) {
+            if (target == probe_get16(pins + 2 * earlier)) return 0;
+        }
+        mask |= (uint16_t)(1u << index);
+    }
+    return mask;
+}
+
+static bool capture_outside_pinout(const probe_packet *request, uint16_t mask) {
+    if (request->command == CMD_STREAM_START && request->size == 7) {
+        return (probe_get16(request->payload + 4) & ~mask) != 0;
+    }
+    if (request->command != CMD_CAPTURE_START || (request->size != 10 && request->size != 11)) return false;
+    uint8_t mode = request->payload[8], trigger = request->payload[9];
+    return (probe_get16(request->payload + 6) & ~mask) != 0 ||
+           ((mode == 1 || mode == 2) && trigger < PINOUT_CHANNELS && !(mask & (1u << trigger)));
+}
 
 static void put_time(uint8_t *data, uint64_t time) {
     probe_put32(data, (uint32_t)time);
@@ -156,6 +199,59 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     probe_put32(reply->data + 4, state->reset_progress);
                     reply->data[8] = state->recovery_only;
                     reply->packet.size = 9;
+                }
+                break;
+            case CMD_PINOUT_SET:
+            case CMD_PINOUT_GET:
+            case CMD_PINOUT_ROUTES_SET:
+            case CMD_PINOUT_ROUTES_GET:
+                if (!state->runtime_pinout) {
+                    status = STATUS_UNSUPPORTED;
+                } else if (request->command == CMD_PINOUT_GET || request->command == CMD_PINOUT_ROUTES_GET) {
+                    if (request->size) status = STATUS_INVALID;
+                    else if (request->command == CMD_PINOUT_ROUTES_GET) {
+                        reply->data[0] = state->pinout_swdio;
+                        reply->data[1] = state->pinout_swclk;
+                        probe_put16(reply->data + 2, state->pinout_outputs);
+                        reply->packet.size = 4;
+                    }
+                    else if (state->pinout_mask) {
+                        memcpy(reply->data, state->pinout, PINOUT_BYTES);
+                        reply->packet.size = PINOUT_BYTES;
+                    }
+                } else if (session->mode != PROBE_REPLAY || session->stopped || session->dap_owned) {
+                    status = STATUS_CONFLICT;
+                } else if (!state->pinout_routes) {
+                    status = STATUS_UNSUPPORTED;
+                } else if (request->command == CMD_PINOUT_ROUTES_SET) {
+                    if (request->size != 4 || request->payload[0] > 17 || request->payload[1] > 17 ||
+                        request->payload[0] == request->payload[1]) {
+                        status = STATUS_INVALID;
+                    } else {
+                        uint8_t dio = request->payload[0], clock = request->payload[1];
+                        uint16_t outputs = probe_get16(request->payload + 2);
+                        if ((((1u << dio) | (1u << clock)) & state->pinout_mask) || (outputs & ~state->pinout_mask) ||
+                            !state->pinout_routes(dio, clock, outputs, state->pinout + PINOUT_NAME_BYTES)) {
+                            status = STATUS_INVALID;
+                        } else {
+                            state->pinout_swdio = dio;
+                            state->pinout_swclk = clock;
+                            state->pinout_outputs = outputs;
+                        }
+                    }
+                } else if (request->size != PINOUT_BYTES) {
+                    status = STATUS_INVALID;
+                } else {
+                    uint16_t mask = pinout_mask(request->payload);
+                    if (!mask || (((1u << state->pinout_swdio) | (1u << state->pinout_swclk)) & mask) ||
+                        !state->pinout_routes(state->pinout_swdio, state->pinout_swclk, 0, request->payload + PINOUT_NAME_BYTES)) {
+                        status = STATUS_INVALID;
+                    }
+                    else {
+                        memcpy(state->pinout, request->payload, PINOUT_BYTES);
+                        state->pinout_mask = mask;
+                        state->pinout_outputs = 0;
+                    }
                 }
                 break;
             case CMD_BOOTSEL:
@@ -289,6 +385,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 uint32_t mask = acquire && request->size == 2 ? probe_get16(request->payload) : 0;
                 if ((acquire && !mask) || (!acquire && request->size)) {
                     status = STATUS_INVALID;
+                } else if (acquire && state->runtime_pinout && (mask & ~state->pinout_mask)) {
+                    status = STATUS_DENIED;
                 } else if (!state->gpio_io) {
                     status = STATUS_UNSUPPORTED;
                 } else if (session->mode != PROBE_COOPERATIVE || session->stopped || session->dap_owned ||
@@ -370,6 +468,9 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_LOOPBACK:
                 if (request->size != 1 || request->payload[0] > (request->command == CMD_LOOPBACK ? 1 : 15)) {
                     status = STATUS_INVALID;
+                } else if (request->command == CMD_GPIO_INPUT && state->runtime_pinout &&
+                           !(state->pinout_mask & (1u << request->payload[0]))) {
+                    status = STATUS_DENIED;
                 } else if (session->mode != PROBE_OBSERVE) {
                     status = STATUS_DENIED;
                 } else if (request->command == CMD_LOOPBACK) {
@@ -429,7 +530,9 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     status = STATUS_UNSUPPORTED;
                 } else if (session->mode != PROBE_OBSERVE && !probe_gpio_service(&state->gpio_lease, now)) {
                     status = STATUS_DENIED;
-                } else {
+                                } else if (state->runtime_pinout && capture_outside_pinout(request, state->pinout_mask)) {
+                                        status = STATUS_DENIED;
+                                } else {
                     status = state->capture_command(&session->resources, request, reply->data,
                                                     sizeof reply->data, &reply->packet.size);
                 }

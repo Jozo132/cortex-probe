@@ -482,7 +482,7 @@ async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessio
 
 /**
  * @param {{serial: string, image: Buffer, expectedAgentSha256: string, observerImage: Buffer, observerSha256: string,
- * expectedUid: string, expectedDeviceId?: number, expectedClockHz?: number, addresses: {loadAddress: number, entryAddress: number,
+ * expectedUid: string, expectedProbeProfile?: string, expectedDeviceId?: number, expectedClockHz?: number, addresses: {loadAddress: number, entryAddress: number,
  * vectorAddress: number, returnTrapAddress: number, bssStart: number, bssLength: number, stackBottom: number,
  * stackPointer: number, resultAddress: number, resultLength: number,
  * completionAddress: number, completionValue: number}, memory?: import('./swd.js').SwdMemory,
@@ -560,8 +560,8 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         await memory.open({ halfPeriodUs: expectedHalfPeriodUs });
         const probeInfo = await memory.probe.system.info();
         const capabilities = await memory.probe.system.capabilities();
-        if (probeInfo.profile !== "blackpill-bluepill-profile-a" || capabilities.swd !== true) {
-            throw new Error("Connected Profile A SWD probe is required");
+        if (probeInfo.profile !== (options.expectedProbeProfile ?? "blackpill-bluepill-profile-a") || capabilities.swd !== true) {
+            throw new Error("Expected connected SWD probe profile");
         }
         clockSnapshot = await verifyTarget(memory, options.observerImage, options.observerSha256, options.expectedUid,
             expectedDeviceId, expectedClockHz);

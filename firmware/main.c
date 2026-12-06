@@ -46,12 +46,23 @@ static size_t cpu_activity(uint8_t *data);
 static probe_state state = {.gpio_status = board_gpio_status,
     .internal_test = probe_internal_test, .platform_report = probe_platform_report,
     .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce,
+#if PROBE_RUNTIME_PINOUT
+    .runtime_pinout = true, .pinout_routes = probe_swd_master_routes, .pinout_swdio = 16, .pinout_swclk = 17
+#else
     .macro_command = probe_macro_command, .macro_active = probe_macro_active
+#endif
 #if PROBE_PROFILE_CONNECTED
-    , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver, .gpio_drive_batch = probe_stimulus_batch
+    , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver
+#if PROBE_RUNTIME_PINOUT
+    , .gpio_drive_batch = probe_stimulus_batch
+    , .stimulus_command = probe_stimulus_command, .stimulus_active = probe_stimulus_active, .stimulus_cancel = probe_stimulus_cancel
+#endif
+#if !PROBE_RUNTIME_PINOUT
+    , .gpio_drive_batch = probe_stimulus_batch
     , .stimulus_command = probe_stimulus_command, .stimulus_active = probe_stimulus_active, .stimulus_cancel = probe_stimulus_cancel
     , .cnc_command = probe_cnc_command, .cnc_active = probe_cnc_active, .cnc_cancel = probe_cnc_cancel
     , .motion_command = probe_motion_command, .motion_active = probe_motion_running
+#endif
 #endif
 };
 static probe_rx rx;

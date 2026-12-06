@@ -26,7 +26,7 @@ const { values } = parseArgs({ options: {
 } });
 assert.equal(process.platform, "linux", "Installer requires Linux USB discovery");
 assert.match(values.serial ?? "", /^[0-9a-f]{16}$/i, "--serial must identify one probe");
-assert.ok(["blackpill-standalone", "blackpill-bluepill-profile-a"].includes(values.profile ?? ""), "Select an explicit --profile");
+assert.ok(["blackpill-standalone", "blackpill-bluepill-profile-a", "blackpill-connected"].includes(values.profile ?? ""), "Select an explicit --profile");
 assert.ok(values["confirm-write"], "Pass --confirm-write to authorize probe flash overwrite");
 if (values.profile === "blackpill-standalone") assert.ok(values["confirm-no-target"], "Standalone requires --confirm-no-target");
 assert.match(values["flash-bytes"] ?? "", /^[0-9]+$/, "Provide the independently verified physical flash size with --flash-bytes");
@@ -121,7 +121,7 @@ async function checkDap() {
             const out = dap.endpoint(0x05), input = dap.endpoint(0x85);
             assert.ok(out instanceof OutEndpoint && input instanceof InEndpoint);
             out.timeout = input.timeout = 2000;
-            const swd = profile === "blackpill-bluepill-profile-a" ? 1 : 0;
+            const swd = profile === "blackpill-standalone" ? 0 : 1;
             for (const [command, expected] of [[[0, 255], [0, 2, 64, 0]], [[0, 240], [0, 1, swd]], [[2, 1], [2, swd]], [[3], [3, 0]]]) {
                 await new Promise((resolve, reject) => out.transfer(Buffer.from(command), error => error ? reject(error) : resolve(undefined)));
                 const response = await new Promise((resolve, reject) => input.transfer(64, (error, data) => error ? reject(error) : resolve(data)));

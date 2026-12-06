@@ -16,7 +16,32 @@ static uint32_t transfer_counts[8];
 static probe_dap_config dap_config = {.wait_retries = 2};
 static uint32_t dap_half_period_us = 2;
 static bool jtag_active;
+static uint8_t swdio_pin = 16, swclk_pin = 17;
+static uint16_t routed_outputs;
+static uint8_t receiver_gpio[PINOUT_CHANNELS];
 static const probe_swd_backend jtag_backend = {.release = probe_jtag_rp2350_release};
+
+bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint16_t outputs, const uint8_t *pads) {
+    static const uint8_t package_pins[] = {
+        10, 11, 12, 13, 14, 15, 16, 17, 29, 30, 31, 32, 33, 0, 0, 0,
+        18, 19, 20, 0, 40, 41, 42, 43, 45, 46, 21, 22, 25, 26, 27, 28,
+    };
+    if (lease.controller || dio > 17 || clock > 17 || dio == clock || ((1u << dio | 1u << clock) & outputs)) return false;
+    uint8_t resolved[PINOUT_CHANNELS] = {0};
+    for (unsigned channel = 0; channel < PINOUT_CHANNELS; ++channel) {
+        if (!(outputs & (1u << channel))) continue;
+        uint16_t pad = probe_get16(pads + 2 * channel);
+        unsigned gpio_index = 0;
+        while (gpio_index < sizeof(package_pins) && package_pins[gpio_index] != pad) ++gpio_index;
+        if (!pad || gpio_index == sizeof(package_pins)) return false;
+        resolved[channel] = (uint8_t)gpio_index;
+    }
+    for (unsigned channel = 0; channel < PINOUT_CHANNELS; ++channel) receiver_gpio[channel] = resolved[channel];
+    swdio_pin = dio;
+    swclk_pin = clock;
+    routed_outputs = outputs;
+    return true;
+}
 
 static bool begin(probe_session *session, probe_swd_owner owner, uint64_t now, uint32_t half_period_us, bool jtag) {
     if (lease.controller || !probe_swd_rp2350_gpio_init(&gpio, half_period_us, &io) ||
@@ -26,7 +51,9 @@ static bool begin(probe_session *session, probe_swd_owner owner, uint64_t now, u
         if (!probe_jtag_lease_acquire(&lease, &controller, session, owner, now)) return false;
         probe_jtag_rp2350_prepare();
     } else {
-        if (!probe_swd_lease_acquire(&lease, &controller, session, owner, now)) return false;
+        gpio.dio = swdio_pin;
+        gpio.clock = swclk_pin;
+        if (!probe_swd_lease_acquire_pins(&lease, &controller, session, owner, now, gpio.dio, gpio.clock)) return false;
         probe_swd_rp2350_gpio_prepare(&gpio);
     }
     jtag_active = jtag;
@@ -105,7 +132,7 @@ static probe_swd_result dap_transfer(void *opaque, bool ap, bool read, uint8_t a
 
 static uint8_t dap_pins(void *opaque) {
     (void)opaque;
-    return probe_swd_rp2350_pin_levels();
+    return probe_swd_rp2350_pin_levels(jtag_active ? 16 : swdio_pin, jtag_active ? 17 : swclk_pin);
 }
 
 size_t probe_swd_dap_command(probe_session *session, uint8_t packet[PROBE_DAP_SIZE], size_t size,
@@ -148,6 +175,24 @@ static bool memory_prepare(void) {
     return transfer((uint8_t[]){0, 0, 8}, &select) == PROBE_SWD_OK &&
            transfer((uint8_t[]){1, 0, 0}, &csw) == PROBE_SWD_OK &&
            transfer((uint8_t[]){0, 1, 12}, &value) == PROBE_SWD_OK;
+}
+
+bool probe_swd_master_routed_inputs(probe_session *session, uint32_t mask, uint64_t now) {
+    uint32_t chip, flash, locks[2], modes[4];
+    if (!mask || (mask & ~routed_outputs) || !probe_swd_master_encoder_lease(session, now) || !memory_prepare() ||
+        !memory_read32(0xe0042000u, &chip) || (chip & 0xfffu) != 0x410u ||
+        !memory_read32(0x40022010u, &flash) || !(flash & 0x80u) ||
+        !memory_read32(0x40010818u, &locks[0]) || !memory_read32(0x40010c18u, &locks[1]) ||
+        !memory_read32(0x40010800u, &modes[0]) || !memory_read32(0x40010804u, &modes[1]) ||
+        !memory_read32(0x40010c00u, &modes[2]) || !memory_read32(0x40010c04u, &modes[3])) return false;
+    for (unsigned channel = 0; channel < PINOUT_CHANNELS; ++channel) {
+        if (!(mask & (1u << channel))) continue;
+        unsigned gpio_index = receiver_gpio[channel], port = gpio_index / 16u, pin = gpio_index % 16u;
+        uint32_t lock = 0x10000u | (1u << pin);
+        uint32_t mode = (modes[2u * port + pin / 8u] >> (4u * (pin % 8u))) & 15u;
+        if ((locks[port] & lock) != lock || (mode != 4u && mode != 8u)) return false;
+    }
+    return true;
 }
 
 bool probe_swd_master_encoder_inputs(probe_session *session, uint32_t mask, uint64_t now) {

@@ -98,7 +98,12 @@ static uint16_t start(probe_gpio_lease *lease, uint32_t mask, uint32_t count, ui
     channel_config_set_dreq(&dma, pio_get_dreq(pio, sm, true));
     dma_channel_configure(channel, &dma, &pio->txf[sm], job.patterns, count, true);
 
-    if (board_data_inputs_valid(mask) && probe_swd_master_locked_inputs(lease->session, mask, time_us_64()) &&
+        if (board_data_inputs_valid(mask) &&
+    #if PROBE_RUNTIME_PINOUT
+        probe_swd_master_routed_inputs(lease->session, mask, time_us_64()) &&
+    #else
+        probe_swd_master_locked_inputs(lease->session, mask, time_us_64()) &&
+    #endif
         probe_gpio_service(lease, time_us_64()) && probe_watchdog_begin_drive()) {
         for (unsigned pin = 0; pin < 16; ++pin) {
             if (!(mask & (UINT32_C(1) << pin))) continue;

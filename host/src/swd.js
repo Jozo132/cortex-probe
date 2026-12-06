@@ -19,7 +19,9 @@ export class SwdMemory {
     async open({ halfPeriodUs } = {}) {
         const info = await this.probe.system.info();
         const capabilities = await this.probe.system.capabilities();
-        if (info.profile !== "blackpill-bluepill-profile-a" || !capabilities.swd) throw new Error("Connected Profile A SWD is required");
+        if (!["blackpill-bluepill-profile-a", "blackpill-connected"].includes(info.profile) || capabilities.swd !== true) {
+            throw new Error("A connected SWD probe is required");
+        }
         this.batchEnabled = capabilities.swdBatch === true;
         if (halfPeriodUs !== undefined && (!Number.isInteger(halfPeriodUs) || halfPeriodUs < 1 || halfPeriodUs > 50)) {
             throw new RangeError("SWD half-period must be 1-50 microseconds");
