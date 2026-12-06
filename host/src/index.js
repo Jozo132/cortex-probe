@@ -4,7 +4,7 @@ export { JtagTransport } from "./jtag.js";
 import { CortexProbe as Probe } from "./probe.js";
 import { listProbes, openSerial } from "./serial.js";
 
-export { ProbeError } from "./probe.js";
+export { ProbeError, stepDirQuadrature } from "./probe.js";
 export { listProbes } from "./serial.js";
 
 export class CortexProbe extends Probe {

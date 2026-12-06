@@ -544,6 +544,45 @@ test("capture stream reports empty reads, ordered block identifiers and overruns
     await probe.close();
 });
 
+test("Master STEP/DIR preset binds fixture pins and replaces a route handle", async () => {
+    const channel = link();
+    const probe = await CortexProbe.connect({ transport: channel.transport });
+    const exchange = async (command, payload, flags = 1) => {
+        await new Promise(resolve => setImmediate(resolve));
+        const packet = channel.requests.shift();
+        assert.equal(packet.command, command);
+        channel.send({ ...packet, flags, payload });
+        return packet.payload;
+    };
+    const config = { bindings: { step: 1, direction: 2, a: 3, b: 4 }, initialAB: 2,
+        setupTicks: 3, holdTicks: 2, responseTicks: 5, spacingTicks: 2 };
+    const creating = probe.motion.create(config);
+    const created = await exchange(0x0650, Buffer.of(1, 0, 0, 0, 32, 0, 0, 0));
+    assert.deepEqual([...created], [0, 0, 0, 0, 1, 2, 3, 4, 2, 3, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 2, 0, 0, 0]);
+    assert.deepEqual(await creating, { handle: 1, tickUs: 32 });
+    const arming = probe.motion.arm(1, 1000);
+    assert.deepEqual(await exchange(0x0651, Buffer.alloc(0)), Buffer.of(1, 0, 0, 0, 232, 3, 0, 0));
+    await arming;
+    const status = Buffer.alloc(29);
+    status[0] = 1;
+    status.writeUInt32LE(5, 1);
+    status.writeInt32LE(-3, 5);
+    const reading = probe.motion.read(1);
+    assert.deepEqual(await exchange(0x0652, status), Buffer.of(1, 0, 0, 0));
+    assert.equal((await reading).position, -3);
+    const stopping = probe.motion.stop(1);
+    assert.deepEqual(await exchange(0x0653, Buffer.alloc(0)), Buffer.of(1, 0, 0, 0));
+    await stopping;
+    const rebinding = probe.motion.rebind(1, { ...config, bindings: { ...config.bindings, a: 5, b: 6 } });
+    assert.deepEqual((await exchange(0x0650, Buffer.of(2, 0, 0, 0, 32, 0, 0, 0))).subarray(0, 9),
+        Buffer.of(1, 0, 0, 0, 1, 2, 5, 6, 2));
+    assert.equal((await rebinding).handle, 2);
+    const unlinking = probe.motion.unlink(2);
+    assert.deepEqual(await exchange(0x0654, Buffer.alloc(0)), Buffer.of(2, 0, 0, 0));
+    await unlinking;
+    await probe.close();
+});
+
 test("Master macros stage chunks, bind named inputs and address a specific run", async () => {
     const channel = link();
     const probe = await CortexProbe.connect({ transport: channel.transport });

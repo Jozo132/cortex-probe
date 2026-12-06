@@ -39,6 +39,23 @@ function macroWord(value) {
     return value;
 }
 
+export const stepDirQuadrature = Object.freeze({
+    ports: Object.freeze({ step: "digital-in", direction: "digital-in", a: "digital-out", b: "digital-out" }),
+    connection: Object.freeze({ from: "decoder.steps", to: "generator.steps", type: "signed-step" })
+});
+
+/** @typedef {{step: number, direction: number, a: number, b: number}} MotionPins */
+/** @typedef {{bindings: MotionPins, initialAB: number, setupTicks: number, holdTicks: number,
+ * responseTicks: number, spacingTicks: number}} MotionConfig */
+
+/** @param {number} handle @param {number} [size] */
+function motionHandle(handle, size = 4) {
+    if (!Number.isInteger(handle) || handle < 1 || handle > 0xffffffff) throw new RangeError("Invalid motion handle");
+    const data = Buffer.alloc(size);
+    data.writeUInt32LE(handle);
+    return data;
+}
+
 export class ProbeError extends Error {
     /** @param {number} status @param {number} command */
     constructor(status, command) {
@@ -425,6 +442,47 @@ export class CortexProbe extends EventEmitter {
             } : null
         };
     }
+
+    /** @param {MotionConfig} config @param {number} [previous] */
+    async #linkMotion(config, previous) {
+        const { step, direction, a, b } = config.bindings;
+        const pins = [step, direction, a, b];
+        const { initialAB, setupTicks, holdTicks, responseTicks, spacingTicks } = config;
+        const ticks = [setupTicks, holdTicks, responseTicks, spacingTicks];
+        if (new Set(pins).size !== 4 || pins.some(pin => !Number.isInteger(pin) || pin < 0 || pin > 15) ||
+            !Number.isInteger(initialAB) || initialAB < 0 || initialAB > 3 ||
+            ticks.some(tick => !Number.isInteger(tick) || tick < 0 || tick > 0xffffffff) || !responseTicks || !spacingTicks) {
+            throw new RangeError("Invalid STEP/DIR quadrature bindings or timing");
+        }
+        const data = previous === undefined ? Buffer.alloc(25) : motionHandle(previous, 25);
+        data.set([...pins, initialAB], 4);
+        ticks.forEach((tick, index) => data.writeUInt32LE(tick, 9 + 4 * index));
+        const result = await this.request(0x0650, data);
+        if (result.length !== 8 || !result.readUInt32LE(0) || !result.readUInt32LE(4)) throw new Error("Invalid motion link reply");
+        return { handle: result.readUInt32LE(0), tickUs: result.readUInt32LE(4) };
+    }
+
+    motion = {
+        create: (/** @type {MotionConfig} */ config) => this.#linkMotion(config),
+        rebind: (/** @type {number} */ handle, /** @type {MotionConfig} */ config) => this.#linkMotion(config, handle),
+        arm: async (/** @type {number} */ handle, /** @type {number} */ durationUs) => {
+            if (!Number.isInteger(durationUs) || durationUs < 1 || durationUs > 2000000) throw new RangeError("Invalid motion duration");
+            const data = motionHandle(handle, 8);
+            data.writeUInt32LE(durationUs, 4);
+            await this.request(0x0651, data);
+        },
+        read: async (/** @type {number} */ handle) => {
+            const result = await this.request(0x0652, motionHandle(handle));
+            const states = ["idle", "running", "stopped", "expired", "overrun", "release-fault"];
+            if (result.length !== 29 || result[0] >= states.length) throw new Error("Invalid motion status reply");
+            return { state: states[result[0]], steps: result.readUInt32LE(1), position: result.readInt32LE(5),
+                setupViolations: result.readUInt32LE(9), holdViolations: result.readUInt32LE(13),
+                overruns: result.readUInt32LE(17), lastHighTicks: result.readUInt32LE(21),
+                lastPeriodTicks: result.readUInt32LE(25) };
+        },
+        stop: async (/** @type {number} */ handle) => { await this.request(0x0653, motionHandle(handle)); },
+        unlink: async (/** @type {number} */ handle) => { await this.request(0x0654, motionHandle(handle)); }
+    };
 
     macros = {
         inspect: () => this.#inspectMacro(0x0640),

@@ -1,6 +1,6 @@
 import { CortexProbe as Probe } from "./probe.js";
 
-export { ProbeError } from "./probe.js";
+export { ProbeError, stepDirQuadrature } from "./probe.js";
 export { ReplayBackend } from "./replay.js";
 export * from "./targets.js";
 

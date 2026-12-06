@@ -13,6 +13,7 @@
 #if PROBE_PROFILE_CONNECTED
 #include "analyzer/cnc_run.h"
 #include "analyzer/stimulus.h"
+#include "scheduler/motion_rp2350.h"
 #include "swd/master.h"
 
 static bool gpio_prepare_receiver(void *context, uint32_t mask) {
@@ -50,6 +51,7 @@ static probe_state state = {.gpio_status = board_gpio_status,
     , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver, .gpio_drive_batch = probe_stimulus_batch
     , .stimulus_command = probe_stimulus_command, .stimulus_active = probe_stimulus_active, .stimulus_cancel = probe_stimulus_cancel
     , .cnc_command = probe_cnc_command, .cnc_active = probe_cnc_active, .cnc_cancel = probe_cnc_cancel
+    , .motion_command = probe_motion_command, .motion_active = probe_motion_running
 #endif
 };
 static probe_rx rx;
@@ -84,6 +86,7 @@ static void discard_tunnel(void) {
 static void quiesce(probe_resources *resources) {
     probe_macro_cancel(resources);
 #if PROBE_PROFILE_CONNECTED
+    probe_motion_cancel();
     probe_swd_master_reset();
 #endif
     board_release_external();
@@ -214,7 +217,7 @@ static void tunnel_service(void) {
 
 static void dap_service(void) {
 #if PROBE_PROFILE_CONNECTED
-    if (probe_stimulus_active() || probe_cnc_active()) return;
+    if (probe_stimulus_active() || probe_cnc_active() || probe_motion_running()) return;
 #endif
     if (tud_vendor_write_available() >= PROBE_DAP_SIZE && tud_vendor_available()) {
         uint8_t packet[PROBE_DAP_SIZE];
@@ -370,6 +373,7 @@ int main(void) {
         probe_capture_service(&state.session.resources);
         probe_macro_service(&state.session.resources, time_us_64());
     #if PROBE_PROFILE_CONNECTED
+        probe_motion_service();
         probe_cnc_service(time_us_64());
         probe_stimulus_service(time_us_64());
         if (probe_stimulus_take_completion(&stimulus_event_id, &stimulus_event_result) && connected)

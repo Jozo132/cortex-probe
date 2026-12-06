@@ -41,7 +41,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     ",\"led2Configured\":" LED2_CONFIGURED ","
     "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":" SWD_CONFIGURED ","
     "\"gpioReceiveLease\":" SWD_CONFIGURED ",\"gpioDriveBatch\":" SWD_CONFIGURED ","
-    "\"asyncStimulus\":" SWD_CONFIGURED ","
+    "\"asyncStimulus\":" SWD_CONFIGURED ",\"stepDirQuadrature\":" SWD_CONFIGURED ","
     "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"jtag\":" SWD_CONFIGURED ",\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true}";
@@ -131,6 +131,12 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
     } else if (state->stimulus_active && state->stimulus_active() && !allowed_during_stimulus(request->command)) {
         status = STATUS_CONFLICT;
     } else if (state->cnc_active && state->cnc_active() && !allowed_during_cnc(request->command)) {
+        status = STATUS_CONFLICT;
+    } else if (state->motion_active && state->motion_active() &&
+               (request->command < CMD_MOTION_LINK || request->command > CMD_MOTION_UNLINK) &&
+               request->command != CMD_STOP && request->command != CMD_RELEASE && request->command != CMD_KEEPALIVE &&
+               (request->command < CMD_CAPTURE_START || request->command > CMD_CAPTURE_RLE_READ) &&
+               (request->command < CMD_STREAM_START || request->command > CMD_STREAM_CANCEL)) {
         status = STATUS_CONFLICT;
     } else if (state->macro_active && state->macro_active() &&
                (request->command < CMD_MACRO_INFO || request->command > CMD_MACRO_UNLOAD) &&
@@ -389,6 +395,11 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 }
                 break;
             }
+            case CMD_MOTION_LINK: case CMD_MOTION_ARM: case CMD_MOTION_READ: case CMD_MOTION_STOP: case CMD_MOTION_UNLINK:
+                if (!state->motion_command) status = STATUS_UNSUPPORTED;
+                else if (state->gpio_lease.session) status = STATUS_CONFLICT;
+                else status = state->motion_command(session, request, reply->data, &reply->packet.size, now);
+                break;
             case CMD_MACRO_INFO: case CMD_MACRO_UPLOAD: case CMD_MACRO_COMMIT: case CMD_MACRO_START:
             case CMD_MACRO_POLL: case CMD_MACRO_SEND: case CMD_MACRO_STOP: case CMD_MACRO_UNLOAD:
             case CMD_MACRO_SAVE: case CMD_MACRO_LIST_SAVED: case CMD_MACRO_RESTORE_INACTIVE: case CMD_MACRO_REMOVE_SAVED:

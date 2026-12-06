@@ -1,0 +1,4 @@
+.program probe_motion_sample_pins
+.wrap_target
+    in pins, 16
+.wrap

@@ -21,6 +21,7 @@ enum {
     CMD_MACRO_INFO = 0x0640, CMD_MACRO_UPLOAD, CMD_MACRO_COMMIT, CMD_MACRO_START,
     CMD_MACRO_POLL, CMD_MACRO_SEND, CMD_MACRO_STOP, CMD_MACRO_UNLOAD,
     CMD_MACRO_SAVE, CMD_MACRO_LIST_SAVED, CMD_MACRO_RESTORE_INACTIVE, CMD_MACRO_REMOVE_SAVED,
+    CMD_MOTION_LINK = 0x0650, CMD_MOTION_ARM, CMD_MOTION_READ, CMD_MOTION_STOP, CMD_MOTION_UNLINK,
     CMD_LOOPBACK = 0x0700, CMD_AUTHORIZE = 0x0800,
     CMD_KEEPALIVE, CMD_RELEASE, CMD_STOP, CMD_RECOVER, CMD_BOOTSEL = 0x0a00, CMD_EVENT = 0x00f0
 };
@@ -40,6 +41,8 @@ typedef struct {
     uint16_t (*cnc_command)(probe_gpio_lease *, const probe_packet *, uint8_t *, uint32_t *);
     bool (*cnc_active)(void);
     bool (*macro_active)(void);
+    bool (*motion_active)(void);
+    uint16_t (*motion_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     uint16_t (*macro_command)(probe_session *, const probe_gpio_io *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     void (*cnc_cancel)(void);
     uint32_t bad_frames, requests, stops, expiries, button_presses;
