@@ -544,6 +544,36 @@ test("capture stream reports empty reads, ordered block identifiers and overruns
     await probe.close();
 });
 
+test("half-bridge SDK preserves directional dead time and unresolved handoffs", async () => {
+    const channel = link();
+    const probe = await CortexProbe.connect({ transport: channel.transport });
+    const legs = [{ high: 0, low: 1, highActiveHigh: false }];
+    const output = { periodTicks: 24, legs: [{ phaseTicks: 3, highTicks: 8, lowToHighTicks: 2, highToLowTicks: 4 }] };
+    const creating = probe.halfBridge.create({ legs, output });
+    await Promise.resolve();
+    const linkRequest = channel.requests.shift();
+    assert.equal(linkRequest.command, 0x0659);
+    assert.deepEqual([...linkRequest.payload], [0, 0, 0, 0, 1, 1, 24, 0, 0, 0, 0, 1, 2, 3, 0, 8, 0, 2, 0, 4, 0]);
+    channel.send({ ...linkRequest, flags: 1, payload: Buffer.of(7, 0, 0, 0, 32, 0, 0, 0) });
+    assert.deepEqual(await creating, { handle: 7, tickUs: 32 });
+    const reading = probe.halfBridge.read(7);
+    await Promise.resolve();
+    const readRequest = channel.requests.shift();
+    assert.equal(readRequest.command, 0x065a);
+    const response = Buffer.alloc(39);
+    response.set([2, 1, 1]);
+    response.writeUInt32LE(55, 11);
+    response.writeUInt16LE(3, 15);
+    response.set([1, 1, 2, 0, 0, 0, 3], 17);
+    response.writeUInt32LE(4, 35);
+    channel.send({ ...readRequest, flags: 1, payload: response });
+    assert.deepEqual(await reading, { state: "stopped", captureOverruns: 0, observedTicks: 0, lastChangeTick: 55, lastChangeMask: 3,
+        legs: [{ observedLevels: { high: true, low: false }, overlaps: 2, lowToHighTicks: 3, highToLowTicks: null,
+            unresolvedLowToHigh: 0, unresolvedHighToLow: 4 }] });
+    await assert.rejects(probe.halfBridge.create({ legs, output: { ...output, periodTicks: 15 } }), RangeError);
+    await probe.close();
+});
+
 test("DIR/PWM SDK encodes named ports and does not infer timing from static levels", async () => {
     const channel = link();
     const probe = await CortexProbe.connect({ transport: channel.transport });

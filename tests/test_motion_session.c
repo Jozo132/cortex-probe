@@ -47,6 +47,72 @@ static void check_pwm(uint32_t seed) {
     assert(!pulse.result.direction_after_pwm && !pulse.result.pwm_after_direction);
 }
 
+static void check_bridge(uint32_t seed) {
+    enum { PERIOD = 40 };
+    for (unsigned count = 1; count <= PROBE_BRIDGE_LEGS; count += 2) {
+        probe_bridge_leg legs[PROBE_BRIDGE_LEGS];
+        for (unsigned index = 0; index < count; ++index) {
+            seed = seed * UINT32_C(1664525) + UINT32_C(1013904223);
+            uint32_t high = 1u << (2 * index), low = high << 1;
+            legs[index] = (probe_bridge_leg){high, low, index % 2 ? high : low, index > 1 ? seed % 33 : 0,
+                3 + (seed >> 16) % 12, 2 + (seed >> 26) % 4, 6 + seed % 4};
+        }
+        if (count == 5) {
+            legs[3] = (probe_bridge_leg){.high = 64, .low = 128, .active_high = 128};
+            legs[4] = (probe_bridge_leg){.high = 256, .low = 512, .active_high = 256, .width = PERIOD};
+        }
+        probe_bridge_session bridge, capture;
+        assert(probe_bridge_init(&bridge, legs, count, PERIOD));
+        assert(probe_bridge_init(&capture, legs, count, 0));
+        uint32_t levels = bridge.inactive;
+        probe_bridge_capture(&capture, 0, levels);
+        for (uint32_t tick = 1; tick <= 4 * PERIOD; ++tick) {
+            uint32_t expected = 0;
+            for (unsigned index = 0; index < count; ++index) {
+                const probe_bridge_leg *leg = &legs[index];
+                uint32_t drive = 0, age = tick - 1;
+                if (!leg->width) drive = leg->low;
+                else if (leg->width == PERIOD) drive = leg->high;
+                else if (age >= leg->phase) {
+                    uint32_t within = (age - leg->phase) % PERIOD;
+                    if (within >= leg->low_to_high && within - leg->low_to_high < leg->width) drive = leg->high;
+                    else if (within >= leg->low_to_high + leg->width + leg->high_to_low) drive = leg->low;
+                }
+                expected |= ((leg->high | leg->low) ^ leg->active_high) ^ drive;
+            }
+            probe_pin_transition edge;
+            assert(probe_bridge_schedule(&bridge, tick, &edge));
+            uint32_t changed = expected ^ levels;
+            assert(edge.tick == tick && (edge.mask & changed) == changed);
+            levels = (levels & ~edge.mask) | edge.levels;
+            assert(levels == expected);
+            probe_bridge_capture(&capture, tick, levels);
+            if (changed) assert(capture.changes == changed && capture.change_tick == tick);
+        }
+        for (unsigned index = 0; index < count; ++index) {
+            const probe_bridge_result *result = &capture.result[index];
+            assert(!result->overlap && !result->unresolved[0] && !result->unresolved[1]);
+            if (legs[index].width && legs[index].width != PERIOD) {
+                assert(result->known[0] && result->dead[0] == legs[index].low_to_high);
+                assert(result->known[1] && result->dead[1] == legs[index].high_to_low);
+            } else assert(!result->known[0] && !result->known[1]);
+        }
+    }
+    probe_bridge_session capture;
+    probe_bridge_leg leg = {.high = 1, .low = 2, .active_high = 3};
+    assert(!probe_bridge_init(&capture, &leg, 6, 0));
+    assert(probe_bridge_init(&capture, &leg, 1, 0));
+    const uint32_t overlap[] = {2, 3, 3, 1, 2, 1};
+    for (unsigned tick = 0; tick < 6; ++tick) probe_bridge_capture(&capture, tick, overlap[tick]);
+    assert(capture.result[0].overlap == 1 && capture.result[0].unresolved[0] == 1 &&
+           capture.result[0].unresolved[1] == 1 && !capture.result[0].known[0] && !capture.result[0].known[1]);
+    assert(capture.changes == 3 && capture.change_tick == 5);
+    leg.width = 4;
+    leg.low_to_high = 1;
+    leg.high_to_low = 3;
+    assert(!probe_bridge_init(&capture, &leg, 1, 16));
+}
+
 int main(int argc, char **argv) {
     const probe_motion_config config = {1, 2, 4, 8, 3, 2, 5, 2};
     probe_motion_session session;
@@ -91,6 +157,7 @@ int main(int argc, char **argv) {
     assert(probe_motion_init(&session, &config, 0));
     uint32_t seed = argc > 1 ? (uint32_t)strtoul(argv[1], NULL, 10) : 42;
     check_pwm(seed);
+    check_bridge(seed);
     int64_t commanded = 0;
     for (unsigned index = 0; index < 128; ++index) {
         seed = seed * UINT32_C(1664525) + UINT32_C(1013904223);

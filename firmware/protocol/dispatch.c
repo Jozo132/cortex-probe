@@ -43,7 +43,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"gpioReceiveLease\":" SWD_CONFIGURED ",\"gpioDriveBatch\":" SWD_CONFIGURED ","
     "\"asyncStimulus\":" SWD_CONFIGURED ",\"stepDirQuadrature\":" SWD_CONFIGURED ","
     "\"stepDirQuadratureDiagnostics\":" SWD_CONFIGURED ","
-    "\"stepDirQuadratureMacroGrant\":" SWD_CONFIGURED ",\"dirPwm\":" SWD_CONFIGURED ","
+    "\"stepDirQuadratureMacroGrant\":" SWD_CONFIGURED ",\"dirPwm\":" SWD_CONFIGURED ",\"halfBridge\":" SWD_CONFIGURED ","
     "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"jtag\":" SWD_CONFIGURED ",\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true}";
@@ -135,7 +135,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
     } else if (state->cnc_active && state->cnc_active() && !allowed_during_cnc(request->command)) {
         status = STATUS_CONFLICT;
     } else if (state->motion_active && state->motion_active() &&
-               (request->command < CMD_MOTION_LINK || request->command > CMD_MOTION_PWM_READ) &&
+               (request->command < CMD_MOTION_LINK || request->command > CMD_MOTION_BRIDGE_READ) &&
                request->command != CMD_STOP && request->command != CMD_RELEASE && request->command != CMD_KEEPALIVE &&
                (request->command < CMD_CAPTURE_START || request->command > CMD_CAPTURE_RLE_READ) &&
                (request->command < CMD_STREAM_START || request->command > CMD_STREAM_CANCEL)) {
@@ -399,6 +399,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             }
             case CMD_MOTION_LINK: case CMD_MOTION_ARM: case CMD_MOTION_READ: case CMD_MOTION_STOP: case CMD_MOTION_UNLINK:
             case CMD_MOTION_GRANT: case CMD_MOTION_PWM_LINK: case CMD_MOTION_PWM_UPDATE: case CMD_MOTION_PWM_READ:
+            case CMD_MOTION_BRIDGE_LINK: case CMD_MOTION_BRIDGE_READ:
                 if (!state->motion_command) status = STATUS_UNSUPPORTED;
                 else if (state->gpio_lease.session) status = STATUS_CONFLICT;
                 else status = state->motion_command(session, request, reply->data, &reply->packet.size, now);

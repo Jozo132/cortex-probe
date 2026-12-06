@@ -85,4 +85,30 @@ bool probe_pwm_update(probe_pwm_session *session, probe_pwm_parameters parameter
 void probe_pwm_capture(probe_pwm_session *session, uint32_t tick, uint32_t levels);
 bool probe_pwm_schedule(probe_pwm_session *session, uint32_t tick);
 
+enum { PROBE_BRIDGE_LEGS = 5 };
+
+typedef struct {
+    uint32_t high, low, active_high;
+    uint32_t phase, width, low_to_high, high_to_low;
+} probe_bridge_leg;
+
+typedef struct {
+    uint32_t overlap, dead[2], unresolved[2], off[2], levels;
+    bool known[2], saw_off[2];
+} probe_bridge_result;
+
+typedef struct {
+    probe_bridge_leg legs[PROBE_BRIDGE_LEGS];
+    probe_bridge_result result[PROBE_BRIDGE_LEGS];
+    uint32_t due[PROBE_BRIDGE_LEGS], period, pins, inactive;
+    uint32_t first, observed_ticks, change_tick, changes;
+    uint8_t next[PROBE_BRIDGE_LEGS];
+    unsigned count;
+    bool sampled, scheduled;
+} probe_bridge_session;
+
+bool probe_bridge_init(probe_bridge_session *session, const probe_bridge_leg *legs, unsigned count, uint32_t period);
+void probe_bridge_capture(probe_bridge_session *session, uint32_t tick, uint32_t levels);
+bool probe_bridge_schedule(probe_bridge_session *session, uint32_t tick, probe_pin_transition *edge);
+
 #endif

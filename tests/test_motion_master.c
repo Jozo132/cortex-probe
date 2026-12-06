@@ -208,4 +208,60 @@ int main(void) {
     assert(reply.packet.size == 35 && (reply.data[1] & 0x4f) == 0x4f && probe_get32(reply.data + 19) == 5 &&
            probe_get32(reply.data + 23) == 2);
     handle_request(CMD_MOTION_UNLINK, input, 0);
+
+    uint8_t bridge[65] = {0, 0, 0, 0, 5, 1, 32};
+    for (unsigned index = 0; index < 5; ++index) {
+        uint8_t *leg = bridge + 10 + index * 11;
+        leg[0] = 2 * index;
+        leg[1] = 2 * index + 1;
+        leg[2] = 3;
+        leg[5] = 8;
+        leg[7] = 2;
+        leg[9] = 4;
+    }
+    bridge[4] = 6;
+    request(CMD_MOTION_BRIDGE_LINK, bridge, sizeof bridge, STATUS_INVALID);
+    bridge[4] = 5;
+    request(CMD_MOTION_BRIDGE_LINK, bridge, sizeof bridge, 0);
+    uint32_t array = probe_get32(reply.packet.payload);
+    const probe_claim occupied = {RES_GPIO, 9, true};
+    assert(probe_claim_resources(&state.session.resources, 1, &occupied, 1));
+    handle_request(CMD_MOTION_ARM, array, STATUS_CONFLICT);
+    assert(!driven && !timer);
+    probe_release_resources(&state.session.resources, 1);
+    handle_request(CMD_MOTION_ARM, array, 0);
+    assert(driven == 0x3ff && !(levels & driven));
+    sample(0);
+    sample(0);
+    sample(0);
+    assert((levels & driven) == 0x155);
+    handle_request(CMD_MOTION_STOP, array, 0);
+    assert(!driven && !timer);
+    handle_request(CMD_MOTION_ARM, array, 0);
+    sample(0);
+    sample(0);
+    sample(0);
+    uint8_t captured[25] = {0, 0, 0, 0, 5};
+    probe_put32(captured, array);
+    for (unsigned index = 0; index < 5; ++index) {
+        captured[10 + index * 3] = 2 * index;
+        captured[11 + index * 3] = 2 * index + 1;
+        captured[12 + index * 3] = 3;
+    }
+    request(CMD_MOTION_BRIDGE_LINK, captured, sizeof captured, 0);
+    assert(!driven && !timer);
+    uint32_t observe = probe_get32(reply.packet.payload);
+    handle_request(CMD_MOTION_ARM, array, STATUS_CONFLICT);
+    handle_request(CMD_MOTION_ARM, observe, 0);
+    sample(0x2aa);
+    sample(0x3ff);
+    sample(0x155);
+    sample(0x2aa);
+    handle_request(CMD_MOTION_BRIDGE_READ, observe, 0);
+    assert(reply.packet.size == 127 && probe_get16(reply.data + 15) == 0x3ff);
+    for (unsigned index = 0; index < 5; ++index) {
+        const uint8_t *leg = reply.data + 17 + index * 22;
+        assert(probe_get32(leg + 2) == 1 && probe_get32(leg + 18) == 1);
+    }
+    handle_request(CMD_MOTION_UNLINK, observe, 0);
 }

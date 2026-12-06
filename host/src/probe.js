@@ -50,6 +50,9 @@ export const stepDirQuadrature = Object.freeze({
 /** @typedef {{periodTicks: number, activeTicks: number, direction: boolean}} PwmParameters */
 /** @typedef {{bindings: {pwm: number, direction: number}, pwmActiveHigh?: boolean, directionActiveHigh?: boolean,
  * output?: PwmParameters}} PwmConfig */
+/** @typedef {{high: number, low: number, highActiveHigh?: boolean, lowActiveHigh?: boolean}} BridgeBinding */
+/** @typedef {{phaseTicks: number, highTicks: number, lowToHighTicks: number, highToLowTicks: number}} BridgeParameters */
+/** @typedef {{legs: BridgeBinding[], output?: {periodTicks: number, legs: BridgeParameters[]}}} BridgeConfig */
 
 const motionStates = ["idle", "running", "stopped", "expired", "overrun", "release-fault", "macro-fault"];
 
@@ -542,6 +545,67 @@ export class CortexProbe extends EventEmitter {
                 periodTicks, activeTicks, duty: (flags & 8) && periodTicks && activeTicks !== null ? activeTicks / periodTicks : null,
                 directionAfterPwmTicks: flags & 16 ? result.readUInt32LE(27) : null,
                 pwmAfterDirectionTicks: flags & 32 ? result.readUInt32LE(31) : null, coincident: Boolean(flags & 64) };
+        }
+    };
+
+    /** @param {BridgeConfig} config @param {number} [previous] */
+    async #linkBridge({ legs, output }, previous) {
+        if (!Array.isArray(legs) || legs.length < 1 || legs.length > 5) throw new RangeError("Expected one to five half-bridge legs");
+        const pins = legs.flatMap(leg => [leg.high, leg.low]);
+        if (new Set(pins).size !== pins.length || pins.some(pin => !Number.isInteger(pin) || pin < 0 || pin > 15)) {
+            throw new RangeError("Half-bridge legs require distinct HIL pins");
+        }
+        const period = output?.periodTicks ?? 0;
+        if (output && (!Number.isInteger(period) || period < 2 || period > 62500 || output.legs?.length !== legs.length)) {
+            throw new RangeError("Invalid half-bridge period or output leg count");
+        }
+        const stride = output ? 11 : 3;
+        const size = 10 + legs.length * stride;
+        const data = previous === undefined ? Buffer.alloc(size) : motionHandle(previous, size);
+        data.set([legs.length, Number(Boolean(output))], 4);
+        data.writeUInt32LE(period, 6);
+        legs.forEach(({ high, low, highActiveHigh = true, lowActiveHigh = true }, index) => {
+            if (typeof highActiveHigh !== "boolean" || typeof lowActiveHigh !== "boolean") throw new TypeError("Invalid half-bridge polarity");
+            const offset = 10 + stride * index;
+            data.set([high, low, Number(highActiveHigh) + 2 * Number(lowActiveHigh)], offset);
+            if (!output) return;
+            const { phaseTicks, highTicks, lowToHighTicks, highToLowTicks } = output.legs[index];
+            const ticks = [phaseTicks, highTicks, lowToHighTicks, highToLowTicks];
+            const constant = highTicks === 0 || highTicks === period;
+            if (ticks.some(value => !Number.isInteger(value) || value < 0 || value > period) || phaseTicks >= period ||
+                (constant ? phaseTicks || lowToHighTicks || highToLowTicks : highTicks < 2 || lowToHighTicks < 2 ||
+                    highToLowTicks < 2 || highTicks + lowToHighTicks + highToLowTicks + 2 > period)) {
+                throw new RangeError("Invalid half-bridge timing");
+            }
+            ticks.forEach((value, field) => data.writeUInt16LE(value, offset + 3 + 2 * field));
+        });
+        const result = await this.request(0x0659, data);
+        if (result.length !== 8 || !result.readUInt32LE(0) || !result.readUInt32LE(4)) throw new Error("Invalid half-bridge link reply");
+        return { handle: result.readUInt32LE(0), tickUs: result.readUInt32LE(4) };
+    }
+
+    halfBridge = {
+        create: (/** @type {BridgeConfig} */ config) => this.#linkBridge(config),
+        rebind: (/** @type {number} */ handle, /** @type {BridgeConfig} */ config) => this.#linkBridge(config, handle),
+        arm: this.motion.arm,
+        stop: this.motion.stop,
+        unlink: this.motion.unlink,
+        read: async (/** @type {number} */ handle) => {
+            const result = await this.request(0x065a, motionHandle(handle));
+            const count = result[1];
+            if (count < 1 || count > 5 || result.length !== 17 + count * 22 || result[0] >= motionStates.length) {
+                throw new Error("Invalid half-bridge status reply");
+            }
+            const lastChangeMask = result.readUInt16LE(15);
+            return { state: motionStates[result[0]], captureOverruns: result.readUInt32LE(3), observedTicks: result.readUInt32LE(7),
+                lastChangeTick: lastChangeMask ? result.readUInt32LE(11) : null, lastChangeMask,
+                legs: Array.from({ length: count }, (_, index) => {
+                    const offset = 17 + index * 22, levels = result[offset], flags = result[offset + 1];
+                    return { observedLevels: result[2] ? { high: Boolean(levels & 1), low: Boolean(levels & 2) } : null,
+                        overlaps: result.readUInt32LE(offset + 2), lowToHighTicks: flags & 1 ? result.readUInt32LE(offset + 6) : null,
+                        highToLowTicks: flags & 2 ? result.readUInt32LE(offset + 10) : null,
+                        unresolvedLowToHigh: result.readUInt32LE(offset + 14), unresolvedHighToLow: result.readUInt32LE(offset + 18) };
+                }) };
         }
     };
 

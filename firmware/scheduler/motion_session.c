@@ -212,3 +212,93 @@ bool probe_pwm_schedule(probe_pwm_session *session, uint32_t tick) {
     session->boundary = tick + pulse.period;
     return true;
 }
+
+bool probe_bridge_init(probe_bridge_session *session, const probe_bridge_leg *legs, unsigned count, uint32_t period) {
+    if (!count || count > PROBE_BRIDGE_LEGS || period > PROBE_LOGIC_MAX_TICKS || (period && period < PROBE_LOGIC_MIN_TICKS))
+        return false;
+    uint32_t pins = 0, inactive = 0;
+    for (unsigned index = 0; index < count; ++index) {
+        const probe_bridge_leg *leg = &legs[index];
+        uint32_t mask = leg->high | leg->low;
+        if (!single_pin(leg->high) || !single_pin(leg->low) || leg->high == leg->low || (pins & mask) ||
+            (leg->active_high & ~mask)) return false;
+        if (period && (leg->phase >= period || leg->width > period ||
+            ((leg->width == 0 || leg->width == period) && (leg->phase || leg->low_to_high || leg->high_to_low)) ||
+            (leg->width && leg->width != period && (leg->width < PROBE_LOGIC_MIN_TICKS ||
+             leg->low_to_high < PROBE_LOGIC_MIN_TICKS || leg->high_to_low < PROBE_LOGIC_MIN_TICKS ||
+             (uint64_t)leg->width + leg->low_to_high + leg->high_to_low + PROBE_LOGIC_MIN_TICKS > period)))) return false;
+        pins |= mask;
+        inactive |= mask ^ leg->active_high;
+    }
+    *session = (probe_bridge_session){.period = period, .pins = pins, .inactive = inactive, .count = count};
+    for (unsigned index = 0; index < count; ++index) session->legs[index] = legs[index];
+    return true;
+}
+
+void probe_bridge_capture(probe_bridge_session *session, uint32_t tick, uint32_t levels) {
+    if (!session->sampled) session->first = tick;
+    session->observed_ticks = tick - session->first;
+    uint32_t changes = 0;
+    for (unsigned index = 0; index < session->count; ++index) {
+        const probe_bridge_leg *leg = &session->legs[index];
+        probe_bridge_result *result = &session->result[index];
+        uint32_t mask = leg->high | leg->low, inactive = session->inactive & mask;
+        uint32_t active = (levels & mask) ^ inactive, previous = result->levels ^ inactive;
+        result->levels = levels & mask;
+        if (active == mask && (!session->sampled || previous != mask)) ++result->overlap;
+        if (!session->sampled) continue;
+        uint32_t changed = active ^ previous;
+        changes |= changed;
+        const uint32_t side[] = {leg->high, leg->low};
+        for (unsigned index = 0; index < 2; ++index) if (changed & side[index]) {
+            result->off[index] = tick;
+            result->saw_off[index] = !(active & side[index]);
+        }
+        for (unsigned incoming = 0; incoming < 2; ++incoming) {
+            unsigned outgoing = incoming ^ 1u;
+            if (!(changed & active & side[incoming])) continue;
+            result->known[incoming] = false;
+            if (!(active & side[outgoing]) && (changed & side[outgoing])) {
+                ++result->unresolved[incoming];
+            } else if (result->saw_off[outgoing]) {
+                result->dead[incoming] = tick - result->off[outgoing];
+                result->known[incoming] = true;
+            }
+            result->saw_off[outgoing] = false;
+        }
+    }
+    if (changes) {
+        session->change_tick = session->observed_ticks;
+        session->changes = changes;
+    }
+    session->sampled = true;
+}
+
+bool probe_bridge_schedule(probe_bridge_session *session, uint32_t tick, probe_pin_transition *edge) {
+    *edge = (probe_pin_transition){.tick = tick};
+    if (!session->period) return true;
+    if (tick > UINT32_MAX - session->period) return false;
+    for (unsigned index = 0; index < session->count; ++index) {
+        const probe_bridge_leg *leg = &session->legs[index];
+        if (!session->scheduled) session->due[index] = tick + leg->phase;
+        if (tick < session->due[index]) continue;
+        if (tick != session->due[index]) return false;
+        uint32_t mask = leg->high | leg->low, active = 0;
+        if (leg->width == 0 || leg->width == session->period) {
+            active = leg->width ? leg->high : leg->low;
+            session->due[index] = UINT32_MAX;
+        } else {
+            const uint32_t delay[] = {leg->low_to_high, leg->width, leg->high_to_low,
+                session->period - leg->low_to_high - leg->width - leg->high_to_low};
+            unsigned phase = session->next[index];
+            if (phase == 1) active = leg->high;
+            if (phase == 3) active = leg->low;
+            session->due[index] = tick + delay[phase];
+            session->next[index] = (phase + 1) & 3u;
+        }
+        edge->mask |= mask;
+        edge->levels |= (session->inactive & mask) ^ active;
+    }
+    session->scheduled = true;
+    return true;
+}
