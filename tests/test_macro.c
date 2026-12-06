@@ -8,8 +8,8 @@
 static uint32_t calls, starts, releases, reply_size;
 static uint8_t reply[72], run_id[8];
 static bool complete, acquired;
-static probe_session session = {.mode = PROBE_OBSERVE};
-#define resources (session.resources)
+static probe_state state = {.session = {.mode = PROBE_OBSERVE}};
+#define resources (state.session.resources)
 
 enum { SLOT_BYTES = 8192 };
 static uint8_t flash[2 * SLOT_BYTES];
@@ -89,7 +89,7 @@ uint32_t probe_macro_test_call(const uint8_t *entry, macro_context *context, con
 static uint16_t command(uint16_t code, const uint8_t *data, uint32_t length) {
     const probe_packet packet = {.command = code, .payload = data, .size = length};
     reply_size = 0;
-    return probe_macro_command(&session, NULL, &packet, reply, &reply_size, 0);
+    return probe_macro_command(&state.session, NULL, &packet, reply, &reply_size, 0);
 }
 
 static uint16_t install(uint32_t revision, bool corrupt) {
@@ -198,4 +198,28 @@ int main(void) {
     assert(!command(CMD_MACRO_INFO, NULL, 0) && probe_get32(reply + 20) == 2);
     assert(!command(CMD_MACRO_UNLOAD, NULL, 0));
     assert(!command(CMD_MACRO_INFO, NULL, 0) && !reply[8]);
+
+    assert(!install(1, false));
+    state.runtime_pinout = true;
+    state.macro_command = probe_macro_command;
+    state.macro_active = probe_macro_active;
+    uint8_t settings[27] = {0};
+    probe_put32(settings, 10000);
+    probe_put16(settings + 4, 4);
+    settings[10] = 2;
+    memcpy(settings + 11, "input", 5);
+    const probe_packet request = {PROBE_VERSION, 0, CMD_MACRO_START, 1, sizeof settings, settings};
+    probe_reply dispatched;
+    probe_dispatch(&state, &request, &dispatched, 0);
+    assert((dispatched.packet.flags & PROBE_ERROR) && probe_get16(dispatched.data) == STATUS_DENIED);
+    assert(!acquired && starts == 4);
+    state.pinout_mask = 1u << 2;
+    probe_dispatch(&state, &request, &dispatched, 0);
+    assert(!(dispatched.packet.flags & PROBE_ERROR) && dispatched.packet.size == 4 && acquired);
+    memcpy(run_id, dispatched.data, 4);
+    const probe_packet reconfigure = {PROBE_VERSION, 0, CMD_PINOUT_SET, 2, 0, NULL};
+    probe_dispatch(&state, &reconfigure, &dispatched, 0);
+    assert((dispatched.packet.flags & PROBE_ERROR) && probe_get16(dispatched.data) == STATUS_CONFLICT);
+    check_result(2);
+    assert(starts == 5 && releases == 5);
 }
