@@ -8,6 +8,8 @@ static uint64_t now, expires, cutoff;
 static uint32_t edge, requested, width, arms;
 static uint8_t cutoff_observation;
 static bool queued, pending_edge, revoked, open_drain;
+static uint16_t capture_mask, capture_count;
+static bool capture_active;
 
 void *memcpy(void *destination, const void *source, size_t count) {
     uint8_t *out = destination;
@@ -93,11 +95,37 @@ void probe_timed_io_stop(void) {
 
 uint16_t probe_capture_command(probe_resources *resources, const probe_packet *request, uint8_t *output,
                                size_t capacity, uint32_t *size) {
-    (void)resources; (void)request; (void)output; (void)capacity; (void)size;
-    return STATUS_UNSUPPORTED;
+    if (request->command == CMD_CAPTURE_START) {
+        if (request->size != 10 || capture_active) return STATUS_CONFLICT;
+        const probe_claim claim = {RES_BUFFER, 0, true};
+        if (!probe_claim_resources(resources, 13, &claim, 1)) return STATUS_CONFLICT;
+        capture_mask = probe_get16(request->payload + 6);
+        capture_count = probe_get16(request->payload + 4);
+        capture_active = true;
+        return 0;
+    }
+    if (!capture_active) return STATUS_CONFLICT;
+    if (request->command == CMD_CAPTURE_STATUS && capacity >= 19) {
+        memset(output, 0, 19);
+        output[0] = 2;
+        *size = 19;
+        return 0;
+    }
+    if (request->command == CMD_CAPTURE_READ && request->size == 4) {
+        uint16_t first = probe_get16(request->payload), count = probe_get16(request->payload + 2);
+        if (first + count > capture_count || capacity < 2u * count) return STATUS_INVALID;
+        for (uint16_t index = 0; index < count; ++index)
+            probe_put16(output + 2 * index, ((first + index) % 4 == 1 || (first + index) % 4 == 2) ? capture_mask : 0);
+        *size = 2u * count;
+        return 0;
+    }
+    return STATUS_INVALID;
 }
 
-void probe_capture_cancel_finite(probe_resources *resources) { (void)resources; }
+void probe_capture_cancel_finite(probe_resources *resources) {
+    if (capture_active) probe_release_resources(resources, 13);
+    capture_active = false;
+}
 
 static uint16_t swd_command(probe_session *session, const probe_packet *packet, uint8_t *reply,
                             uint32_t *size, uint64_t timestamp) {
@@ -171,5 +199,5 @@ void reset(void) {
 }
 
 const uintptr_t vector[] __attribute__((section(".vectors"), used)) = {
-    [0] = 0x20007ff8, [1] = (uintptr_t)reset, [11] = (uintptr_t)simulate_callback_interrupt
+    [0] = 0x2003fff8, [1] = (uintptr_t)reset, [11] = (uintptr_t)simulate_callback_interrupt
 };

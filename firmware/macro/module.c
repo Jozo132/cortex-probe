@@ -14,7 +14,43 @@ static bool valid_name(const uint8_t *name) {
     return true;
 }
 
+static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address) {
+    if (size < MACRO_V3_FIXED_HEADER + 2 || probe_get16(package + 4) != MACRO_V3_ABI ||
+        probe_get16(package + 6) != MACRO_V3_CAPTURE || probe_get32(package + 8) != load_address ||
+        !probe_get32(package + 12) || !valid_name(package + 16) || package[55]) return false;
+    uint32_t code = probe_get32(package + 32), entry = probe_get32(package + 36);
+    uint32_t initial = probe_get32(package + 40), data = probe_get32(package + 44);
+    uint32_t endpoints = package[52], parameters = package[53], results = package[54];
+    uint32_t samples = probe_get32(package + 56), header = probe_get32(package + 60);
+    if (!endpoints || endpoints > MACRO_V3_ENDPOINT_LIMIT || parameters > MACRO_V3_FIELD_LIMIT ||
+        results > MACRO_V3_FIELD_LIMIT || header != MACRO_V3_FIXED_HEADER + endpoints * MACRO_V3_ENDPOINT_BYTES +
+        (parameters + results) * MACRO_V3_FIELD_BYTES || header > size || code < 2 || code > MACRO_V3_IMAGE_LIMIT ||
+        (entry & 1u) || entry > code - 2 || initial > data || data > MACRO_V3_DATA_LIMIT ||
+        code + initial != size - header || !samples || samples > 4096 ||
+        probe_get32(package + 48) != probe_crc32(package + header, code + initial)) return false;
+    size_t offset = MACRO_V3_FIXED_HEADER;
+    for (uint32_t index = 0; index < endpoints; ++index, offset += MACRO_V3_ENDPOINT_BYTES) {
+        if (!valid_name(package + offset) || probe_get32(package + offset + 16) != MACRO_V3_CAPTURE) return false;
+        for (uint32_t previous = 0; previous < index; ++previous)
+            if (!memcmp(package + offset, package + MACRO_V3_FIXED_HEADER + previous * MACRO_V3_ENDPOINT_BYTES, 16)) return false;
+    }
+    for (uint32_t group = 0; group < 2; ++group) {
+        uint32_t count = group ? results : parameters;
+        size_t first = offset;
+        for (uint32_t index = 0; index < count; ++index, offset += MACRO_V3_FIELD_BYTES) {
+            uint32_t type = probe_get32(package + offset + 16), low = probe_get32(package + offset + 20);
+            uint32_t high = probe_get32(package + offset + 24);
+            if (!valid_name(package + offset) || (type != MACRO_V3_U32 && type != MACRO_V3_I32) ||
+                (type == MACRO_V3_U32 ? low > high : (int32_t)low > (int32_t)high)) return false;
+            for (uint32_t previous = 0; previous < index; ++previous)
+                if (!memcmp(package + offset, package + first + previous * MACRO_V3_FIELD_BYTES, 16)) return false;
+        }
+    }
+    return true;
+}
+
 bool probe_macro_validate(const uint8_t *package, size_t size, uint32_t load_address) {
+    if (size >= 4 && !memcmp(package, "MAC3", 4)) return valid_v3(package, size, load_address);
     if (size < MACRO_HEADER_SIZE + 2 || size > MACRO_TIMED_HEADER_SIZE + MACRO_IMAGE_LIMIT ||
         memcmp(package, "MAC1", 4) || probe_get32(package + 8) != load_address ||
         !probe_get32(package + 12) || !valid_name(package + 16) || !valid_name(package + 32)) return false;

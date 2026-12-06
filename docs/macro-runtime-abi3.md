@@ -1,6 +1,33 @@
 # Macro Runtime ABI 3: Audit and Design
 
-This is a design and offline audit, not an implemented ABI 3 or a claim of physical qualification. The existing [Macro ABI 1 and 2](macro-programs.md) and their safety limitations remain in force.
+ABI 3 has an offline-tested passive-capture runtime. Persistent library and bench configuration, timed capture and active output services remain unimplemented. This is not a claim of physical qualification. The existing [Macro ABI 1 and 2](macro-programs.md) and their safety limitations remain in force.
+
+## ABI 3 Runtime
+
+One trusted native Thumb module is loaded at a time. The executable limit is 65,536 bytes and writable data limit is 16,384 bytes. Upload staging is separate; a malformed or incomplete replacement leaves the installed module intact. The module is not started on load or boot. Native code is privileged, is not sandboxed and cannot be forcibly preempted by a service deadline.
+
+The initial service capability is passive sampled digital capture. A manifest declares up to eight named input endpoints and up to eight named parameters and eight named results, with `u32` or `i32` types and inclusive bounds. At start, every endpoint must be bound to a distinct channel; the runtime-pinout profile checks each channel against the active map. All parameter values are checked before capture resources are acquired. The start includes the described manifest's CRC to reject a stale description after replacement; CRC is not authentication.
+
+The size-tagged service table in [module.h](../firmware/macro/module.h) provides parameter lookup, bounded result writes and endpoint level lookup. Endpoint handles are one-based in manifest order. `MACRO_SAMPLE` is delivered for each endpoint of each captured sample; the sample index is shared across endpoints. Level lookup returns that stored sample, not a live GPIO read. `MACRO_BEGIN`, `MACRO_MESSAGE` and `MACRO_END` have endpoint zero. A run resets initialized and zeroed globals, private data and result values; results initially contain each field's minimum. Poll reports samples processed, while `resultsV3` returns named typed results. The legacy 32-bit mailbox `send` remains available. Capture is finite and uses the existing capture engine; this is not timestamped edge capture.
+
+The SDK provides `probe.macros.capabilitiesV3()`, `describeV3()`, `load()`/`replace()`, `startV3({bindings, parameters, hz, samples})`, `poll()`, `resultsV3(id)` and `stop(id)`. Obtain an Observe lease before use. `capabilitiesV3()` returns the executable and data addresses for the current firmware. Build an ABI 3 module using `firmware/macro/module-v3.ld` and `--defsym,MACRO_BASE=<loadAddress>`, then package it with `node host/tools/pack-macro-v3.mjs ELF OUTPUT LOAD_ADDRESS MANIFEST.json`. The linker places globals at `loadAddress + 81920`; a package linked for another firmware address is rejected. Constructors, dynamic relocation, imports and arbitrary allocated ELF sections are rejected. The separate [fixture](../tests/macro_v3_fixture.c) and [SDK emulator test](../tests/macro_timed_sdk.test.mjs) demonstrate the complete offline workflow.
+
+The manifest JSON has this shape:
+
+```json
+{
+  "name": "counter",
+  "version": 1,
+  "maxSamples": 4096,
+  "endpoints": ["first", "second"],
+  "parameters": [{"name": "weight", "type": "u32", "min": 0, "max": 10}],
+  "results": [{"name": "total", "type": "u32", "min": 0, "max": 100}]
+}
+```
+
+The little-endian `MAC3` package has a 64-byte fixed header, 20 bytes per endpoint and 28 bytes per parameter or result, followed by code and initialized data. The fixed header contains ABI and service mask at offsets 4 and 6; load address and version at 8 and 12; name at 16; code length, entry offset, initialized length and total writable length at 32, 36, 40 and 44; payload CRC at 48; endpoint, parameter and result counts at 52 through 54; sample limit and header length at 56 and 60. Each endpoint descriptor contains a 16-byte name and service type 1. Each field descriptor contains a 16-byte name, type (1 unsigned, 2 signed), minimum and maximum. Names are 1 to 15 ASCII letters, digits, underscores or hyphens, NUL-padded. Firmware independently validates the complete package before replacement.
+
+The routed Release build with the above runtime has 69,212 bytes `.text`, 2,392 `.rodata`, 5,904 `.data`, 265,372 `.bss` and 272 RAM vector bytes. Its BSS ends at `0x2004269c`; after the 2,048-byte minimum heap reservation, 250,212 bytes remain to the end of main SRAM. Heap and stack high-water usage are not measured. These are build-specific linked values, not physical timing or a guarantee of application headroom.
 
 ## Measured Firmware
 
@@ -18,7 +45,7 @@ Candidate flash occupies `0x10000000` through `0x10012164` exclusive, including 
 
 The candidate map attributes 34,720 bytes to the legacy CNC runner, 16,552 bytes to finite capture including 16,384 sample bytes, 16,384 bytes to internal diagnostic scratch, 4,176 bytes to Macro upload staging, and 4,096 bytes to the executable image. These coexist in the linked image even where runtime-profile commands are disabled. They are inventory, not validated savings: remove or share them only after migration parity and ownership are tested. The sample stream also reserves 1,024 bytes. Profile A and persistence-enabled builds have different footprints.
 
-As a sizing exercise, two 64 KiB image buffers plus 16 KiB private data occupy 147,456 bytes. Replacing the present 8,272 image and staging bytes would add at least 139,184 bytes before package metadata, service state, alignment, stack growth and other costs. No such allocation is implemented or qualified. Atomic replacement needs the old executable intact until validation and commit; a single overwrite buffer does not satisfy this requirement.
+The ABI 3 implementation reserves a 65,536-byte executable plus 16,384 bytes for the active initialized-data image, a separate 16,384-byte writable region, and a staging buffer for a maximum-sized header, executable and initialized data. The old executable is retained until validation and commit. These buffers are static; stack and dynamic heap usage remain unmeasured.
 
 ## Flash Ownership
 
@@ -38,9 +65,9 @@ The sector at `0x103ff000` contains unexplained data and must not be erased, pro
 
 PIO, DMA, program words and GPIO claims can fail due to concurrent owners; budgets cannot be inferred just from the chip's nominal peripheral counts. The timed cutoff alarm is claimed separately from the resource manager, so a future unified budget must account for it explicitly. Release and interrupt/reset behavior require independent physical qualification. Existing evidence includes anomalous delayed low intervals in stalled timed trials; simulation cannot resolve their cause.
 
-## Proposed ABI Boundary
+## Remaining ABI Boundary
 
-The following are design requirements, not available capabilities:
+The following requirements include both implemented passive behavior and work that remains:
 
 1. A versioned package describes identity, executable and initialized-data lengths, zeroed private-data length, entry point, requested services, named logical endpoints, typed parameter schema and explicit resource limits. Validate all lengths, arithmetic, offsets, endpoint uniqueness and feature versions before committing. Integrity checks detect corruption; they do not authenticate or sandbox code.
 2. One inactive executable is atomically replaced after complete upload and validation. Start is explicit. Bind logical endpoint names and validate structured parameter types, ranges and required fields before resource acquisition. Per-run writable data is initialized from its image and zeroed storage; stop, failure and a subsequent run do not inherit mutable state unless a future explicit service defines it.

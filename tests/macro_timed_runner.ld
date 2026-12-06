@@ -2,8 +2,8 @@ ENTRY(reset)
 
 MEMORY {
     FLASH (rx) : ORIGIN = 0x10000000, LENGTH = 1M
-    SRAM (rwx) : ORIGIN = 0x20000000, LENGTH = 32K
-    MAILBOX (rw) : ORIGIN = 0x20008000, LENGTH = 4K
+    SRAM (rwx) : ORIGIN = 0x20000000, LENGTH = 256K
+    MAILBOX (rw) : ORIGIN = 0x20040000, LENGTH = 4K
 }
 
 SECTIONS {
@@ -15,4 +15,4 @@ SECTIONS {
     .mailbox (NOLOAD) : { KEEP(*(.mailbox)) } > MAILBOX
     /DISCARD/ : { *(.ARM.exidx* .ARM.extab*) }
 }
-ASSERT(bss_end <= 0x20007000, "Runner SRAM overlaps its stack")
+ASSERT(bss_end <= 0x2003f000, "Runner SRAM overlaps its stack")

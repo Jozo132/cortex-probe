@@ -6,6 +6,7 @@
 #include <string.h>
 
 static uint32_t calls, starts, releases, reply_size;
+static uint16_t captured_mask;
 static uint8_t reply[72], run_id[8];
 static bool complete, acquired;
 static probe_state state = {.session = {.mode = PROBE_OBSERVE}};
@@ -47,7 +48,8 @@ uint16_t probe_capture_command(probe_resources *grants, const probe_packet *requ
     assert(grants == &resources);
     switch (request->command) {
         case CMD_CAPTURE_START:
-            assert(!acquired && request->size == 10 && probe_get16(request->payload + 6) == 4);
+            assert(!acquired && request->size == 10 && probe_get16(request->payload + 6));
+            captured_mask = probe_get16(request->payload + 6);
             acquired = true;
             ++starts;
             return 0;
@@ -59,8 +61,8 @@ uint16_t probe_capture_command(probe_resources *grants, const probe_packet *requ
         case CMD_CAPTURE_READ:
             assert(complete && capacity >= 8 && !probe_get16(request->payload) && probe_get16(request->payload + 2) == 4);
             probe_put16(output, 0);
-            probe_put16(output + 2, 4);
-            probe_put16(output + 4, 4);
+            probe_put16(output + 2, captured_mask);
+            probe_put16(output + 4, captured_mask);
             probe_put16(output + 6, 0);
             *size = 8;
             return 0;
@@ -82,6 +84,25 @@ uint32_t probe_macro_test_call(const uint8_t *entry, macro_context *context, con
         context->state[0] = event->value;
     } else if (event->kind == MACRO_MESSAGE) {
         context->result += event->value;
+    }
+    return MACRO_CONTINUE;
+}
+
+uint32_t probe_macro_v3_test_call(const uint8_t *entry, macro_v3_context *context, const macro_event *event) {
+    (void)entry;
+    uint8_t *data = context->data;
+    uint32_t parameter;
+    assert(context->services->version == 1 && context->services->capabilities == MACRO_V3_CAPTURE);
+    assert(context->services->parameter(context, 0, &parameter) && parameter == 3);
+    if (event->kind == MACRO_BEGIN) {
+        assert(context->data_size == 8 && data[0] == 11 && !data[4]);
+    } else if (event->kind == MACRO_SAMPLE) {
+        bool level;
+        assert(context->services->level(context, event->endpoint, &level) && level == (event->value != 0));
+        if (level) ++data[4];
+    } else if (event->kind == MACRO_END) {
+        assert(!context->services->result(context, 0, 101));
+        assert(context->services->result(context, 0, data[4]));
     }
     return MACRO_CONTINUE;
 }
@@ -222,4 +243,96 @@ int main(void) {
     assert((dispatched.packet.flags & PROBE_ERROR) && probe_get16(dispatched.data) == STATUS_CONFLICT);
     check_result(2);
     assert(starts == 5 && releases == 5);
+
+    uint8_t package[MACRO_V3_FIXED_HEADER + 2 * MACRO_V3_ENDPOINT_BYTES + 2 * MACRO_V3_FIELD_BYTES + 6] = {0};
+    memcpy(package, "MAC3", 4);
+    probe_put16(package + 4, MACRO_V3_ABI);
+    probe_put16(package + 6, MACRO_V3_CAPTURE);
+    assert(!command(CMD_MACRO_INFO, NULL, 0));
+    uint32_t base = probe_get32(reply);
+    probe_put32(package + 8, base);
+    probe_put32(package + 12, 1);
+    memcpy(package + 16, "multi", 5);
+    probe_put32(package + 32, 2);
+    probe_put32(package + 40, 4);
+    probe_put32(package + 44, 8);
+    package[52] = 2; package[53] = 1; package[54] = 1;
+    probe_put32(package + 56, 4);
+    probe_put32(package + 60, sizeof package - 6);
+    memcpy(package + 64, "first", 5);
+    probe_put32(package + 80, MACRO_V3_CAPTURE);
+    memcpy(package + 84, "second", 6);
+    probe_put32(package + 100, MACRO_V3_CAPTURE);
+    memcpy(package + 104, "threshold", 9);
+    probe_put32(package + 120, MACRO_V3_U32);
+    probe_put32(package + 128, 10);
+    memcpy(package + 132, "count", 5);
+    probe_put32(package + 148, MACRO_V3_U32);
+    probe_put32(package + 156, 100);
+    package[sizeof package - 4] = 11;
+    probe_put32(package + 48, probe_crc32(package + sizeof package - 6, 6));
+    assert(probe_macro_validate(package, sizeof package, base));
+    uint8_t upload[sizeof package + 4] = {0};
+    memcpy(upload + 4, package, sizeof package);
+    assert(!command(CMD_MACRO_UPLOAD, upload, sizeof upload));
+    probe_put32(upload, sizeof package);
+    assert(!command(CMD_MACRO_COMMIT, upload, 4));
+    assert(!command(CMD_MACRO_INFO, NULL, 0) && probe_get32(reply + 20) == 1);
+    assert(command(CMD_MACRO_START, settings, sizeof settings) == STATUS_UNSUPPORTED && !acquired);
+    assert(!probe_macro_validate(package, sizeof package, base + 32));
+    memcpy(package + 84, package + 64, 16);
+    assert(!probe_macro_validate(package, sizeof package, base));
+    memcpy(package + 84, "second", 7);
+    package[sizeof package - 1] ^= 1;
+    assert(!probe_macro_validate(package, sizeof package, base));
+
+    uint8_t settings_v3[18] = {0};
+    probe_put32(settings_v3, 10000);
+    probe_put16(settings_v3 + 4, 4);
+    settings_v3[6] = 2; settings_v3[7] = 1;
+    probe_put32(settings_v3 + 8, probe_crc32(package, sizeof package - 6));
+    settings_v3[12] = 1; settings_v3[13] = 2;
+    probe_put32(settings_v3 + 14, 3);
+    const probe_packet start_v3 = {PROBE_VERSION, 0, CMD_MACRO_V3_START, 3, sizeof settings_v3, settings_v3};
+    probe_dispatch(&state, &start_v3, &dispatched, 0);
+    assert((dispatched.packet.flags & PROBE_ERROR) && probe_get16(dispatched.data) == STATUS_DENIED && !acquired);
+    state.pinout_mask |= 1u << 1;
+    settings_v3[8] ^= 1;
+    probe_dispatch(&state, &start_v3, &dispatched, 0);
+    assert((dispatched.packet.flags & PROBE_ERROR) && probe_get16(dispatched.data) == STATUS_CONFLICT && !acquired);
+    settings_v3[8] ^= 1;
+    probe_put32(settings_v3 + 14, 11);
+    probe_dispatch(&state, &start_v3, &dispatched, 0);
+    assert((dispatched.packet.flags & PROBE_ERROR) && probe_get16(dispatched.data) == STATUS_INVALID && !acquired);
+    probe_put32(settings_v3 + 14, 3);
+    for (unsigned iteration = 0; iteration < 2; ++iteration) {
+        probe_dispatch(&state, &start_v3, &dispatched, 0);
+        assert(!(dispatched.packet.flags & PROBE_ERROR) && acquired && captured_mask == 6);
+        memcpy(run_id, dispatched.data, 4);
+        complete = true;
+        probe_macro_service(&resources, 1);
+        probe_macro_service(&resources, 2);
+        assert(!acquired && !command(CMD_MACRO_V3_RESULTS, run_id, 4));
+        assert(reply_size == 5 && reply[0] == 1 && probe_get32(reply + 1) == 4);
+    }
+
+    uint8_t large_chunk[904] = {0};
+    const uint32_t large_size = MACRO_TIMED_HEADER_SIZE + MACRO_V3_IMAGE_LIMIT + MACRO_V3_DATA_LIMIT;
+    for (uint32_t offset = 0; offset < large_size;) {
+        uint32_t length = large_size - offset;
+        if (length > sizeof large_chunk - 4) length = sizeof large_chunk - 4;
+        probe_put32(large_chunk, offset);
+        assert(!command(CMD_MACRO_UPLOAD, large_chunk, length + 4));
+        offset += length;
+    }
+    probe_put32(large_chunk, large_size);
+    assert(command(CMD_MACRO_COMMIT, large_chunk, 4) == STATUS_INVALID);
+    assert(!command(CMD_MACRO_INFO, NULL, 0) && probe_get32(reply + 20) == 1);
+    probe_dispatch(&state, &start_v3, &dispatched, 0);
+    assert(!(dispatched.packet.flags & PROBE_ERROR) && acquired);
+    memcpy(run_id, dispatched.data, 4);
+    complete = true;
+    probe_macro_service(&resources, 1);
+    probe_macro_service(&resources, 2);
+    assert(!command(CMD_MACRO_V3_RESULTS, run_id, 4) && probe_get32(reply + 1) == 4);
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const flags = ['-mcpu=cortex-m33', '-mthumb', '-mfloat-abi=soft', '-Os', '-ffreestanding',
     '-ffunction-sections', '-fdata-sections', '-nostdlib', '-Ifirmware'];
 const run = (executable, args) => execFileSync(executable, args, { cwd: root, encoding: 'utf8' });
-const mailbox = 0x20008000;
+const mailbox = 0x20040000;
 const responseSize = mailbox + 4;
 const mailboxBytes = mailbox + 8;
 
@@ -23,7 +23,7 @@ async function openRunner(image) {
     const handle = emu.create();
     assert.ok(handle);
     try {
-        assert.equal(emu.configureMemory(handle, CortexEmu.CORE_M33, 0x10000000, 1 << 20, 0x20000000, 64 << 10, 0), 0,
+        assert.equal(emu.configureMemory(handle, CortexEmu.CORE_M33, 0x10000000, 1 << 20, 0x20000000, 512 << 10, 0), 0,
             'Configure Generic Cortex-M33 memory');
         assert.equal(emu.loadElfFlash(handle, readFileSync(image)), 0, 'Load the runner ELF into flash');
         emu.reset(handle);
@@ -38,8 +38,11 @@ async function openRunner(image) {
                 for (const [index, byte] of data.entries()) emu.write8(handle, mailboxBytes + index, byte);
                 emu.write32(handle, mailbox, data.length);
                 let size = 0;
-                for (let slice = 0; slice < 100 && !size; ++slice) {
-                    if (!emu.run(handle, 10000)) break;
+                for (let slice = 0; slice < 50000 && !size; ++slice) {
+                    const priorPc = emu.getReg(handle, 15);
+                    if (!emu.run(handle, 100)) break;
+                    if (emu.getFaultCount(handle)) throw new Error(`Runner fault after PC 0x${priorPc.toString(16)}, ` +
+                        `code 0x${emu.getFaultCode(handle).toString(16)}`);
                     size = emu.read32(handle, responseSize);
                 }
                 assert.ok(size && size <= 4096 - 8, `Runner did not reply at PC 0x${emu.getReg(handle, 15).toString(16)} ` +
@@ -185,4 +188,57 @@ test('Master loads and executes a separately linked timed Thumb macro', { timeou
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }
+});
+
+test('Master executes ABI 3 Thumb code with named inputs and reset globals', { timeout: 15000 }, async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'cortex-probe-macro-v3-'));
+    try {
+        const runner = join(directory, 'runner.elf'), module = join(directory, 'module.elf');
+        const pkg = join(directory, 'module.bin'), manifest = join(directory, 'manifest.json');
+        run('arm-none-eabi-gcc', [...flags, '-fno-builtin', '-DPROBE_PROFILE_CONNECTED=1',
+            '-Wl,-T,tests/macro_timed_runner.ld', '-o', runner, 'tests/macro_timed_runner.c',
+            'firmware/macro/runtime.c', 'firmware/macro/module.c', 'firmware/protocol/wire.c',
+            'firmware/protocol/dispatch.c', 'firmware/board/gpio_lease.c', 'firmware/resource/manager.c',
+            'firmware/safety/session.c', 'firmware/scheduler/timing.c', '-lgcc']);
+        const probe = await openRunner(runner);
+        let stage = 'observe';
+        try {
+            await probe.safety.observe(15000);
+            stage = 'capabilities';
+            const capabilities = await probe.macros.capabilitiesV3();
+            assert.equal(capabilities.codeBytes, 65536);
+            assert.equal(capabilities.dataBytes, 16384);
+            assert.equal(capabilities.dataAddress, capabilities.loadAddress + 81920);
+            const base = `0x${capabilities.loadAddress.toString(16)}`;
+            run('arm-none-eabi-gcc', [...flags, `-Wl,-T,firmware/macro/module-v3.ld,--defsym,MACRO_BASE=${base}`,
+                '-o', module, 'tests/macro_v3_fixture.c']);
+            writeFileSync(manifest, JSON.stringify({ name: 'counter', version: 1, maxSamples: 4,
+                endpoints: ['first', 'second'], parameters: [{ name: 'weight', type: 'u32', min: 0, max: 10 }],
+                results: [{ name: 'total', type: 'u32', min: 0, max: 100 }, { name: 'observed', type: 'u32', min: 0, max: 100 }] }));
+            run(process.execPath, ['host/tools/pack-macro-v3.mjs', module, pkg, base, manifest]);
+            const bytes = readFileSync(pkg);
+            stage = 'load';
+            await probe.macros.load(bytes);
+            stage = 'describe';
+            const description = await probe.macros.describeV3();
+            assert.deepEqual(description.endpoints, ['first', 'second']);
+            assert.ok(description.initialBytes > 0 && description.dataBytes > description.initialBytes);
+            const settings = { bindings: { first: 1, second: 2 }, parameters: { weight: 3 }, hz: 10000, samples: 4 };
+            await assert.rejects(probe.macros.startV3({ ...settings, parameters: { weight: 11 } }), RangeError);
+            const corrupt = Buffer.from(bytes);
+            corrupt[corrupt.length - 1] ^= 1;
+            await assert.rejects(probe.macros.replace(corrupt), /payload/);
+            for (let iteration = 0; iteration < 2; ++iteration) {
+                stage = `start ${iteration}`;
+                const id = await probe.macros.startV3(settings);
+                const step = Buffer.alloc(9);
+                stage = `service ${iteration}`;
+                await probe.request(0x06ff, step);
+                stage = `poll ${iteration}`;
+                assert.equal((await probe.macros.poll(id)).state, 'done');
+                assert.deepEqual(await probe.macros.resultsV3(id), { total: 19, observed: 4 });
+            }
+        } catch (error) { throw new Error(`ABI 3 test failed during ${stage}`, { cause: error }); }
+        finally { await probe.close(); }
+    } finally { rmSync(directory, { recursive: true, force: true }); }
 });

@@ -9,8 +9,13 @@
 
 enum { RUN_NONE, RUN_ACTIVE, RUN_DONE, RUN_STOPPED, RUN_FAILED, RUN_OVERFLOW, RUN_TIMEOUT, RUN_MISSED };
 
-static _Alignas(32) uint8_t image[MACRO_IMAGE_LIMIT];
-static uint8_t staging[MACRO_TIMED_HEADER_SIZE + MACRO_IMAGE_LIMIT], manifest[MACRO_TIMED_HEADER_SIZE];
+typedef struct {
+    uint8_t image[MACRO_V3_IMAGE_LIMIT + MACRO_V3_DATA_LIMIT];
+    uint8_t data[MACRO_V3_DATA_LIMIT];
+} macro_v3_memory;
+_Static_assert(offsetof(macro_v3_memory, data) == MACRO_V3_DATA_OFFSET, "ABI 3 data address changed");
+static _Alignas(32) macro_v3_memory memory;
+static uint8_t staging[MACRO_V3_HEADER_LIMIT + MACRO_V3_IMAGE_LIMIT + MACRO_V3_DATA_LIMIT], manifest[MACRO_V3_HEADER_LIMIT];
 static size_t received;
 static uint32_t motion_identity;
 static struct {
@@ -18,13 +23,51 @@ static struct {
     uint64_t deadline;
     uint32_t id, parameter, message, offset, count, mask;
     uint32_t late, rejected, pulses;
+    macro_v3_context v3_context;
+    uint32_t parameters[MACRO_V3_FIELD_LIMIT], results[MACRO_V3_FIELD_LIMIT];
+    uint8_t pins[MACRO_V3_ENDPOINT_LIMIT];
+    uint16_t levels;
     uint8_t state, pulse_reply;
-    bool began, pending, timed, reply_pending;
+    bool began, pending, timed, reply_pending, v3;
 } run;
 
 #ifdef PROBE_MACRO_NATIVE_TEST
 uint32_t probe_macro_test_call(const uint8_t *entry, macro_context *context, const macro_event *event);
+uint32_t probe_macro_v3_test_call(const uint8_t *entry, macro_v3_context *context, const macro_event *event);
 #endif
+
+static const uint8_t *v3_field(bool result, uint32_t index) {
+    return manifest + MACRO_V3_FIXED_HEADER + manifest[52] * MACRO_V3_ENDPOINT_BYTES +
+           ((result ? manifest[53] : 0) + index) * MACRO_V3_FIELD_BYTES;
+}
+
+static bool v3_in_range(const uint8_t *field, uint32_t value) {
+    uint32_t low = probe_get32(field + 20), high = probe_get32(field + 24);
+    return probe_get32(field + 16) == MACRO_V3_U32 ? value >= low && value <= high :
+           (int32_t)value >= (int32_t)low && (int32_t)value <= (int32_t)high;
+}
+
+static bool v3_parameter(macro_v3_context *context, uint32_t index, uint32_t *value) {
+    if (context != &run.v3_context || !run.v3 || !probe_macro_active() || !value || index >= manifest[53]) return false;
+    *value = run.parameters[index];
+    return true;
+}
+
+static bool v3_result(macro_v3_context *context, uint32_t index, uint32_t value) {
+    if (context != &run.v3_context || !run.v3 || !probe_macro_active() || index >= manifest[54] ||
+        !v3_in_range(v3_field(true, index), value)) return false;
+    run.results[index] = value;
+    return true;
+}
+
+static bool v3_level(macro_v3_context *context, uint32_t endpoint, bool *value) {
+    if (context != &run.v3_context || !run.v3 || !probe_macro_active() || !value || !endpoint || endpoint > manifest[52]) return false;
+    *value = (run.levels & (1u << run.pins[endpoint - 1])) != 0;
+    return true;
+}
+
+static const macro_v3_services v3_services = {1, sizeof(macro_v3_services), MACRO_V3_CAPTURE,
+                                              v3_parameter, v3_result, v3_level};
 
 static uint16_t capture(probe_resources *resources, uint16_t command, const uint8_t *payload, uint32_t size,
                         uint8_t *reply, size_t capacity) {
@@ -52,7 +95,7 @@ bool probe_macro_motion_invoke(uint32_t identity, int direction, uint32_t tick, 
     if (!identity || identity != probe_macro_motion_identity() || (direction != -1 && direction != 1)) return false;
     macro_context context = {0};
     const macro_event event = {.kind = MACRO_SIGNED_STEP, .endpoint = 1, .sample_index = tick, .value = (uint32_t)direction};
-    const uint8_t *entry = image + probe_get32(manifest + 52);
+    const uint8_t *entry = memory.image + probe_get32(manifest + 52);
 #ifdef PROBE_MACRO_NATIVE_TEST
     uint32_t action = probe_macro_test_call(entry, &context, &event);
 #else
@@ -79,7 +122,23 @@ void probe_macro_cancel(probe_resources *resources) {
     if (probe_macro_active()) finish(resources, RUN_STOPPED);
 }
 
+static bool invoke_v3(probe_resources *resources, uint32_t kind, uint32_t endpoint, uint32_t value) {
+    macro_event event = {kind, endpoint, run.offset, value, 0, 0};
+    const uint8_t *entry = memory.image + probe_get32(manifest + 36);
+#ifdef PROBE_MACRO_NATIVE_TEST
+    uint32_t action = probe_macro_v3_test_call(entry, &run.v3_context, &event);
+#else
+    uint32_t action = ((macro_v3_entry)((uintptr_t)entry | 1u))(&run.v3_context, &event);
+#endif
+    if (action != MACRO_CONTINUE || kind == MACRO_END) {
+        finish(resources, action <= MACRO_FINISH ? RUN_DONE : RUN_FAILED);
+        return false;
+    }
+    return true;
+}
+
 static bool invoke(probe_resources *resources, uint32_t kind, uint32_t value, uint32_t timestamp) {
+    if (run.v3) return invoke_v3(resources, kind, 0, value);
 #if PROBE_PROFILE_CONNECTED
     const bool timed = run.timed;
     const uint32_t run_id = run.id;
@@ -93,7 +152,7 @@ static bool invoke(probe_resources *resources, uint32_t kind, uint32_t value, ui
                         kind == MACRO_OUTPUT || kind == MACRO_OUTPUT_DONE ? 2u : 0u;
     macro_event event = {kind, endpoint, run.offset, value, run.parameter, timestamp};
     if (kind == MACRO_SAMPLE || kind == MACRO_EDGE) ++run.offset;
-    const uint8_t *entry = image + probe_get32(manifest + 52);
+    const uint8_t *entry = memory.image + probe_get32(manifest + 52);
 #ifdef PROBE_MACRO_NATIVE_TEST
     uint32_t action = probe_macro_test_call(entry, &run.context, &event);
 #else
@@ -190,8 +249,15 @@ void probe_macro_service(probe_resources *resources, uint64_t now) {
         finish(resources, RUN_FAILED);
         return;
     }
-    for (uint16_t sample = 0; sample < count; ++sample)
-        if (!invoke(resources, MACRO_SAMPLE, (probe_get16(samples + 2 * sample) & run.mask) != 0, 0)) return;
+    for (uint16_t sample = 0; sample < count; ++sample) {
+        uint16_t levels = probe_get16(samples + 2 * sample);
+        if (run.v3) {
+            run.levels = levels;
+            for (uint32_t endpoint = 1; endpoint <= manifest[52]; ++endpoint)
+                if (!invoke_v3(resources, MACRO_SAMPLE, endpoint, (levels & (1u << run.pins[endpoint - 1])) != 0)) return;
+            ++run.offset;
+        } else if (!invoke(resources, MACRO_SAMPLE, (levels & run.mask) != 0, 0)) return;
+    }
 }
 
 static void begin_run(uint32_t count, uint32_t parameter, uint64_t deadline, bool timed, uint8_t *reply, uint32_t *size) {
@@ -202,6 +268,7 @@ static void begin_run(uint32_t count, uint32_t parameter, uint64_t deadline, boo
     run.parameter = parameter;
     run.deadline = deadline;
     run.timed = timed;
+    run.v3 = false;
     run.began = run.pending = run.reply_pending = false;
     run.state = RUN_ACTIVE;
     probe_put32(reply, run.id);
@@ -209,16 +276,17 @@ static void begin_run(uint32_t count, uint32_t parameter, uint64_t deadline, boo
 }
 
 static uint16_t package_header(const uint8_t *package, size_t size, size_t *header) {
-    if (!probe_macro_validate(package, size, (uint32_t)(uintptr_t)image)) return STATUS_INVALID;
-    *header = probe_get16(package + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
+    if (!probe_macro_validate(package, size, (uint32_t)(uintptr_t)memory.image)) return STATUS_INVALID;
+    *header = probe_get16(package + 4) == MACRO_V3_ABI ? probe_get32(package + 60) :
+              probe_get16(package + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
 #if !PROBE_PROFILE_CONNECTED
-    if (*header == MACRO_TIMED_HEADER_SIZE) return STATUS_UNSUPPORTED;
+    if (probe_get16(package + 4) == MACRO_TIMED_ABI) return STATUS_UNSUPPORTED;
 #endif
     return 0;
 }
 
 static void accept_package(const uint8_t *package, size_t size, size_t header) {
-    memcpy(image, package + header, size - header);
+    memcpy(memory.image, package + header, size - header);
 #ifndef PROBE_MACRO_NATIVE_TEST
     __asm volatile("dsb\n isb" ::: "memory");
 #endif
@@ -228,7 +296,7 @@ static void accept_package(const uint8_t *package, size_t size, size_t header) {
 }
 
 static void reply_slot(uint8_t *reply, uint32_t *size, const uint8_t *header, size_t length) {
-    probe_put32(reply, (uint32_t)(uintptr_t)image);
+    probe_put32(reply, (uint32_t)(uintptr_t)memory.image);
     probe_put16(reply + 4, MACRO_ABI);
     probe_put16(reply + 6, MACRO_IMAGE_LIMIT);
     if (header) memcpy(reply + 8, header, length);
@@ -248,10 +316,11 @@ static uint16_t persist(probe_session *session, uint16_t command, uint8_t *reply
     size_t bytes, header;
     if (command == CMD_MACRO_SAVE) {
         if (!manifest[0]) return STATUS_CONFLICT;
+        if (probe_get16(manifest + 4) == MACRO_V3_ABI) return STATUS_UNSUPPORTED;
         header = probe_get16(manifest + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
         bytes = header + probe_get32(manifest + 48);
         memcpy(staging, manifest, header);
-        memcpy(staging + header, image, bytes - header);
+        memcpy(staging + header, memory.image, bytes - header);
         uint16_t status = package_header(staging, bytes, &header);
         if (status) return status;
         return macro_store_replace(store, staging, bytes, scratch) == MACRO_STORE_OK ? 0 : STATUS_CONFLICT;
@@ -278,6 +347,34 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
     probe_resources *resources = &session->resources;
     (void)gpio;
     const uint8_t *data = request->payload;
+    if (request->command == CMD_MACRO_V3_CAPS) {
+        if (request->size) return STATUS_INVALID;
+        probe_put32(reply, MACRO_V3_ABI);
+        probe_put32(reply + 4, MACRO_V3_IMAGE_LIMIT);
+        probe_put32(reply + 8, MACRO_V3_DATA_LIMIT);
+        probe_put32(reply + 12, MACRO_V3_ENDPOINT_LIMIT);
+        probe_put32(reply + 16, MACRO_V3_FIELD_LIMIT);
+        probe_put32(reply + 20, MACRO_V3_CAPTURE);
+        probe_put32(reply + 24, (uint32_t)(uintptr_t)memory.image);
+        probe_put32(reply + 28, (uint32_t)(uintptr_t)memory.data);
+        *size = 32;
+        return 0;
+    }
+    if (request->command == CMD_MACRO_V3_DESCRIBE) {
+        if (request->size) return STATUS_INVALID;
+        if (!manifest[0] || probe_get16(manifest + 4) != MACRO_V3_ABI) return STATUS_CONFLICT;
+        *size = probe_get32(manifest + 60);
+        memcpy(reply, manifest, *size);
+        return 0;
+    }
+    if (request->command == CMD_MACRO_V3_RESULTS) {
+        if (request->size != 4) return STATUS_INVALID;
+        if (!run.v3 || run.state == RUN_NONE || probe_get32(data) != run.id) return STATUS_CONFLICT;
+        reply[0] = manifest[54];
+        for (uint32_t index = 0; index < manifest[54]; ++index) probe_put32(reply + 1 + 4 * index, run.results[index]);
+        *size = 1 + 4 * manifest[54];
+        return 0;
+    }
     if (request->command == CMD_MACRO_INFO) {
         if (request->size) return STATUS_INVALID;
         uint32_t header = probe_get16(manifest + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
@@ -309,6 +406,42 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
     }
     if (probe_macro_active()) return STATUS_CONFLICT;
     switch (request->command) {
+        case CMD_MACRO_V3_START: {
+            if (!manifest[0] || probe_get16(manifest + 4) != MACRO_V3_ABI) return STATUS_CONFLICT;
+            if (session->mode != PROBE_OBSERVE) return STATUS_DENIED;
+            if (request->size < 12 || data[6] != manifest[52] || data[7] != manifest[53] ||
+                request->size != 12u + data[6] + 4u * data[7] || !probe_get16(data + 4) ||
+                probe_get16(data + 4) > probe_get32(manifest + 56)) return STATUS_INVALID;
+            if (probe_get32(data + 8) != probe_crc32(manifest, probe_get32(manifest + 60))) return STATUS_CONFLICT;
+            uint32_t mask = 0, parameters[MACRO_V3_FIELD_LIMIT];
+            for (uint32_t index = 0; index < data[6]; ++index) {
+                uint8_t pin = data[12 + index];
+                if (pin >= 16 || (mask & (1u << pin))) return STATUS_INVALID;
+                mask |= 1u << pin;
+            }
+            for (uint32_t index = 0; index < data[7]; ++index) {
+                parameters[index] = probe_get32(data + 12 + data[6] + 4 * index);
+                if (!v3_in_range(v3_field(false, index), parameters[index])) return STATUS_INVALID;
+            }
+            uint8_t settings[10] = {0};
+            memcpy(settings, data, 6);
+            probe_put16(settings + 6, (uint16_t)mask);
+            uint16_t status = capture(resources, CMD_CAPTURE_START, settings, sizeof settings, NULL, 0);
+            if (status) return status;
+            begin_run(probe_get16(data + 4), 0, now + 2000000u, false, reply, size);
+            run.v3 = true;
+            run.mask = mask;
+            run.levels = 0;
+            memcpy(run.pins, data + 12, data[6]);
+            memcpy(run.parameters, parameters, data[7] * sizeof parameters[0]);
+            for (uint32_t index = 0; index < manifest[54]; ++index)
+                run.results[index] = probe_get32(v3_field(true, index) + 20);
+            uint32_t initial = probe_get32(manifest + 40), total = probe_get32(manifest + 44);
+            memset(memory.data, 0, total);
+            memcpy(memory.data, memory.image + probe_get32(manifest + 32), initial);
+            run.v3_context = (macro_v3_context){&v3_services, memory.data, total};
+            return 0;
+        }
         case CMD_MACRO_UPLOAD: {
             if (request->size <= 4) return STATUS_INVALID;
             uint32_t offset = probe_get32(data), length = request->size - 4;
@@ -340,6 +473,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
             return 0;
         case CMD_MACRO_START: {
             if (!manifest[0]) return STATUS_CONFLICT;
+            if (probe_get16(manifest + 4) == MACRO_V3_ABI) return STATUS_UNSUPPORTED;
 #if PROBE_PROFILE_CONNECTED
             if (probe_get16(manifest + 4) == MACRO_TIMED_ABI) {
                 if (session->mode != PROBE_COOPERATIVE) return STATUS_DENIED;

@@ -4,6 +4,7 @@
 import { EventEmitter } from "events";
 import { Buffer } from "buffer";
 import { Decoder, encode, MAX_PAYLOAD } from "./wire.js";
+import { parseMacroV3 } from "./macro-v3.js";
 import { centerSequence } from "./center-sequence.js";
 
 /** @typedef {{write(data: Uint8Array): Promise<void>, onData(fn: (data: Uint8Array) => void): void,
@@ -495,10 +496,16 @@ export class CortexProbe extends EventEmitter {
     /** @param {Uint8Array} modulePackage */
     async #installMacro(modulePackage) {
         if (this.#loadingMacro) throw new Error("A macro upload is already in progress");
-        if (!(modulePackage instanceof Uint8Array) || modulePackage.length < 66 || modulePackage.length > 4176) {
+        if (!(modulePackage instanceof Uint8Array) || modulePackage.length < 66 || modulePackage.length > 82592) {
             throw new RangeError("Invalid macro package size");
         }
         const image = Buffer.from(modulePackage);
+        if (image.toString("ascii", 0, 4) === "MAC3") {
+            const schema = parseMacroV3(image);
+            if (image.length !== image.readUInt32LE(60) + schema.codeBytes + schema.initialBytes)
+                throw new Error("Incomplete ABI 3 package");
+        }
+        else if (image.length > 4176) throw new RangeError("Invalid legacy macro package size");
         this.#loadingMacro = true;
         try {
             for (let offset = 0; offset < image.length; offset += 1020) {
@@ -680,6 +687,50 @@ export class CortexProbe extends EventEmitter {
     };
 
     macros = {
+        capabilitiesV3: async () => {
+            const data = await this.request(0x0660);
+            if (data.length !== 32 || data.readUInt32LE(0) !== 3) throw new Error("Invalid ABI 3 capabilities");
+            return { abi: 3, codeBytes: data.readUInt32LE(4), dataBytes: data.readUInt32LE(8),
+                endpoints: data.readUInt32LE(12), fields: data.readUInt32LE(16), services: data.readUInt32LE(20),
+                loadAddress: data.readUInt32LE(24), dataAddress: data.readUInt32LE(28) };
+        },
+        describeV3: async () => parseMacroV3(await this.request(0x0661)),
+        startV3: async (/** @type {{bindings: Record<string, number>, parameters: Record<string, number>, hz: number, samples: number}} */ options) => {
+            const schema = await this.macros.describeV3();
+            const { bindings, parameters, hz, samples } = options;
+            if (!bindings || !parameters || Object.keys(bindings).length !== schema.endpoints.length ||
+                Object.keys(parameters).length !== schema.parameters.length || !Number.isInteger(hz) || hz < 10000 || hz > 20000000 ||
+                !Number.isInteger(samples) || samples < 1 || samples > schema.maxSamples) throw new RangeError("Invalid ABI 3 start");
+            const pins = schema.endpoints.map(name => {
+                if (!Object.hasOwn(bindings, name) || !Number.isInteger(bindings[name]) || bindings[name] < 0 || bindings[name] > 15)
+                    throw new RangeError("Invalid ABI 3 endpoint binding");
+                return bindings[name];
+            });
+            if (new Set(pins).size !== pins.length) throw new RangeError("ABI 3 endpoints must be distinct");
+            const data = Buffer.alloc(12 + pins.length + 4 * schema.parameters.length);
+            data.writeUInt32LE(hz);
+            data.writeUInt16LE(samples, 4);
+            data[6] = pins.length; data[7] = schema.parameters.length;
+            data.writeUInt32LE(schema.manifestCrc, 8);
+            data.set(pins, 12);
+            schema.parameters.forEach((field, index) => {
+                const value = parameters[field.name];
+                if (!Object.hasOwn(parameters, field.name) || !Number.isInteger(value) || value < field.min || value > field.max)
+                    throw new RangeError("Invalid ABI 3 parameter");
+                data.writeUInt32LE(value >>> 0, 12 + pins.length + 4 * index);
+            });
+            const reply = await this.request(0x0662, data);
+            if (reply.length !== 4 || !reply.readUInt32LE(0)) throw new Error("Invalid ABI 3 run reply");
+            return reply.readUInt32LE(0);
+        },
+        resultsV3: async (/** @type {number} */ id) => {
+            const schema = await this.macros.describeV3();
+            const data = await this.request(0x0663, macroRunId(id));
+            if (!data.length || data[0] !== schema.results.length || data.length !== 1 + data[0] * 4)
+                throw new Error("Invalid ABI 3 results");
+            return Object.fromEntries(schema.results.map((field, index) => [field.name,
+                field.type === "i32" ? data.readInt32LE(1 + 4 * index) : data.readUInt32LE(1 + 4 * index)]));
+        },
         inspect: () => this.#inspectMacro(0x0640),
         list: async () => {
             const { module } = await this.macros.inspect();
