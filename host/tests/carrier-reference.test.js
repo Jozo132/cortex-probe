@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { carrierCapturePlan, carrierReference, classifyCarrier, encodeCarrier, fixtureCarrier, fixtureFrames,
+    stm32DeadTicks, synchronousEdges } from "../tools/carrier-reference.mjs";
+
+test("TIM1 fixture encodes the exact timer period and dead time for all requested rates", () => {
+    for (const [rate, top] of [[1000, 4000], [5000, 800], [10000, 400], [15000, 267], [20000, 200]]) {
+        const config = fixtureCarrier(8000000, rate, "center", 4);
+        assert.equal(config.top, top);
+        assert.equal(config.actualHz, 8000000 / (2 * top));
+        assert.equal(config.deadTicks, 4);
+        for (const seed of [42, 2917185653]) {
+            const frames = fixtureFrames(config, seed);
+            assert.equal(frames.length, 29);
+            assert.deepEqual(frames[2], [frames[0][2], frames[0][0], frames[0][1]]);
+            assert.deepEqual(frames[28], frames[4]);
+            assert.equal(frames[4][1], frames[20][0]);
+            assert.equal(frames[4][2], frames[12][0]);
+            const request = encodeCarrier(config, frames);
+            assert.equal(request.length, 512);
+            assert.equal(request.readUInt32LE(8), top);
+            assert.equal(request.readUInt16LE(40 + 2 * 6 + 4), frames[2][2]);
+        }
+    }
+    assert.deepEqual([0, 127, 128, 191, 192, 223, 224, 255].map(stm32DeadTicks), [0, 127, 128, 254, 256, 504, 512, 1008]);
+    assert.equal(fixtureCarrier(8000000, 20000, "edge", 4).top, 399);
+});
+
+test("five-line capture plan admits a fast window and rejects a sweep that exceeds the DMA buffer", async () => {
+    const fixture = JSON.parse(await readFile(new URL("../../targets/stm32f103c8/sram-agent/carrier-fixture.json", import.meta.url)));
+    const plan = carrierCapturePlan(fixture, 4096, { hz: 4000000, durationUs: 300 });
+    assert.deepEqual(plan, { hz: 4000000, count: 1202, width: 16, mask: 0x8780, mode: 1, pin: 8 });
+    assert.throws(() => carrierCapturePlan(fixture, 4096, { hz: 4000000, durationUs: 29000 }), /8192/);
+    assert.deepEqual(synchronousEdges([{ length: 3, value: 0 }, { length: 5, value: 0x300 },
+        { length: 7, value: 0x8000 }], 15, plan.mask), [
+        { index: 3, changed: 0x300, levels: 0x300 }, { index: 8, changed: 0x8300, levels: 0x8000 }
+    ]);
+    assert.throws(() => synchronousEdges([{ length: 3, value: 0 }], 4, plan.mask), /Incomplete/);
+});
+
+test("reference distinguishes odd widths, wraparound and suppression without claiming fixed-duty alignment", () => {
+    assert.deepEqual(carrierReference(20, 9, 2), { width: 8, high: [[8, 14]], low: [[16, 20], [0, 6]] });
+    assert.deepEqual(carrierReference(20, 12, 5), { width: 12, high: [[9, 16]], low: [[1, 4]] });
+    assert.deepEqual(carrierReference(20, 2, 2), { width: 2, high: [], low: [[13, 20], [0, 9]] });
+    assert.deepEqual(carrierReference(20, 0, 2), { width: 0, high: [], low: [[0, 20]] });
+    assert.deepEqual(carrierReference(20, 20, 2), { width: 20, high: [[0, 20]], low: [] });
+    assert.equal(classifyCarrier([{ rise: 6, fall: 14 }, { rise: 26, fall: 34 }], { period: 20 }), "indeterminate");
+    assert.equal(classifyCarrier([{ rise: 6, fall: 14 }, { rise: 24, fall: 36 }], { period: 20 }), "center");
+    assert.equal(classifyCarrier([{ rise: 6, fall: 14 }, { rise: 26, fall: 38 }], { period: 20 }), "edge");
+    assert.equal(classifyCarrier([{ rise: 6, fall: 14 }, { rise: 24, fall: 36 }], { period: 20, epoch: 0 }), "center");
+    assert.equal(classifyCarrier([{ rise: 0, fall: 8 }, { rise: 20, fall: 32 }], { period: 20, epoch: 0 }), "edge");
+});

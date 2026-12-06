@@ -1,0 +1,16 @@
+{
+  "profile": "blackpill-bluepill-profile-a",
+  "target": "STM32F103C8T6",
+  "timer": { "peripheral": "TIM1", "remap": "partial", "clockHz": 8000000 },
+  "lines": [
+    { "signal": "U_H", "timer": "CH1", "target": "PA8", "packagePin": 29, "probe": 8 },
+    { "signal": "U_L", "timer": "CH1N", "target": "PA7", "packagePin": 17, "probe": 7 },
+    { "signal": "V_H", "timer": "CH2", "target": "PA9", "packagePin": 30, "probe": 9 },
+    { "signal": "V_L", "timer": "CH2N", "target": "PB0", "packagePin": 18, "probe": 15 },
+    { "signal": "W_H", "timer": "CH3", "target": "PA10", "packagePin": 31, "probe": 10 },
+    { "signal": "W_L", "timer": "CH3N", "target": "PB1", "packagePin": 19, "probe": null }
+  ],
+  "ratesHz": [1000, 5000, 10000, 15000, 20000],
+  "seeds": { "fixed": 42, "heldOut": 2917185653 },
+  "restrictions": ["Logic only; disconnect all power stages", "Common ground required", "Do not enable PB1 on the existing harness"]
+}
