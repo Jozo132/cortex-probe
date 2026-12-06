@@ -273,6 +273,19 @@ test('Master executes ABI 3 scheduled-output services with bounded callbacks', {
             assert.equal((await probe.macros.poll(complete)).state, 'done');
             assert.deepEqual(await probe.macros.resultsV3(complete), { admission: 0, done: 4 });
             assert.equal((await step(102000)).readUInt32LE(4), 0);
+            run('arm-none-eabi-gcc', [...flags, `-Wl,-T,firmware/macro/module.ld,--defsym,MACRO_BASE=${base}`,
+                '-o', module, 'tests/macro_timed_fixture.c']);
+            run(process.execPath, ['host/tools/pack-macro.mjs', module, pkg, base, 'legacy', '1', 'input', '4', 'output']);
+            await probe.macros.replace(readFileSync(pkg));
+            const legacy = await probe.macros.startTimed({ input: { name: 'input', pin: 1 },
+                output: { name: 'output', pin: 2 }, durationMs: 100 });
+            const legacyTime = (await step(102010, 102008, 1)).readUInt32LE(0);
+            assert.equal(legacyTime - 102008, 76 - 26);
+            await step(102150);
+            const legacyStatus = await probe.macros.poll(legacy);
+            assert.equal(legacyStatus.result, 0);
+            assert.equal(legacyStatus.completedPulses, 1);
+            await probe.macros.stop(legacy);
         } finally {
             await probe.close();
         }

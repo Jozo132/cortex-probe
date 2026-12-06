@@ -42,7 +42,7 @@ node host/tools/pack-macro-v3.mjs counter.elf counter.bin "$base" \
   firmware/macro/examples/transition_counter_v3.json
 ```
 
-The SDK emulator test compares the ABI 1 and ABI 3 modules on the same simulated four-sample sequence and verifies both ABI 3 endpoints and per-run reset. This is functional parity for that sequence, not physical sampling or timing evidence.
+The SDK emulator test compares the ABI 1 and ABI 3 modules on the same simulated four-sample sequence and verifies both ABI 3 endpoints and per-run reset. It also compares one ABI 2 and prototype ABI 3 timed pulse's requested offset and simulated completion. These are functional checks for those cases, not physical sampling, output-release or timing evidence.
 
 The little-endian `MAC3` package has a 64-byte fixed header, 20 bytes per endpoint and 28 bytes per parameter or result, followed by code and initialized data. The fixed header contains ABI and service type at offsets 4 and 6; load address and version at 8 and 12; name at 16; code length, entry offset, initialized length and total writable length at 32, 36, 40 and 44; payload CRC at 48; endpoint, parameter and result counts at 52 through 54; event limit and header length at 56 and 60. Each endpoint descriptor contains a 16-byte name and service type: 1 sampled capture, 2 timestamped edges, or 4 timed output. For header type 4, the input descriptor is type 2 and output descriptor is type 4; otherwise each descriptor matches the header. Each field descriptor contains a 16-byte name, type (1 unsigned, 2 signed), minimum and maximum. Names are 1 to 15 ASCII letters, digits, underscores or hyphens, NUL-padded. Firmware independently validates the complete package before replacement.
 
