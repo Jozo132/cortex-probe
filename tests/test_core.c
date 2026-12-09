@@ -4,7 +4,6 @@
 #include "usb/dap.h"
 #include "swd/transfer.h"
 #include "swd/controller.h"
-#include "swd/bitbang.h"
 
 #include <assert.h>
 #include <string.h>
@@ -47,85 +46,29 @@ static bool swd_turn(void *context, bool target_drives) {
 
 static void swd_release(void *context) { ++((swd_mock *)context)->releases; }
 
-typedef struct {
-    char events[512];
-    unsigned count, sample_count, sample_index;
-    bool sample, samples[36], fail_sample;
-} bitbang_mock;
-
-static void bitbang_event(bitbang_mock *mock, char event) {
-    assert(mock->count < sizeof(mock->events));
-    mock->events[mock->count++] = event;
+static bool swd_write_bits(void *context, uint32_t bits, unsigned count) {
+    assert(count > 0 && count <= 32);
+    for (unsigned index = 0; index < count; ++index)
+        if (!swd_write(context, ((bits >> index) & 1u) != 0)) return false;
+    return true;
 }
-static bool bitbang_clock(void *context, bool high) { bitbang_event(context, high ? 'C' : 'c'); return true; }
-static bool bitbang_data(void *context, bool high) { bitbang_event(context, high ? 'D' : 'd'); return true; }
-static bool bitbang_direction(void *context, bool output) { bitbang_event(context, output ? 'O' : 'I'); return true; }
-static bool bitbang_sample(void *context, bool *high) {
-    bitbang_mock *mock = context;
-    bitbang_event(mock, 'S');
-    if (mock->fail_sample) return false;
-    if (mock->sample_count) {
-        assert(mock->sample_index < mock->sample_count && mock->sample_count <= sizeof(mock->samples) / sizeof(mock->samples[0]));
-        *high = mock->samples[mock->sample_index++];
-    } else {
-        *high = mock->sample;
+
+static bool swd_read_bits(void *context, uint32_t *bits, unsigned count) {
+    assert(count > 0 && count <= 32);
+    *bits = 0;
+    for (unsigned index = 0; index < count; ++index) {
+        bool bit;
+        if (!swd_read(context, &bit)) return false;
+        *bits |= (uint32_t)bit << index;
     }
     return true;
 }
-static void bitbang_delay(void *context) { bitbang_event(context, '.'); }
-static void bitbang_release(void *context) { bitbang_event(context, 'R'); }
 
-static void check_swd_bitbang(void) {
-    bitbang_mock mock = {0};
-    const probe_swd_bitbang_io io = {&mock, bitbang_clock, bitbang_data, bitbang_direction, bitbang_sample, bitbang_delay, bitbang_release};
-    probe_swd_bitbang state;
-    probe_swd_backend backend;
-    assert(probe_swd_bitbang_init(&state, &io, &backend) && mock.count == 0);
-    assert(backend.write_bit(backend.context, true));
-    assert(mock.count == 6 && !memcmp(mock.events, "cDO.C.", 6));
-    assert(backend.turnaround(backend.context, true));
-    assert(mock.count == 11 && !memcmp(mock.events + 6, "cI.C.", 5));
-    bool value = false;
-    mock.sample = true;
-    assert(backend.read_bit(backend.context, &value) && value);
-    assert(mock.count == 16 && !memcmp(mock.events + 11, "c.SC.", 5));
-    assert(!backend.write_bit(backend.context, false) && mock.count == 16);
-    assert(backend.turnaround(backend.context, false));
-    assert(mock.count == 20 && !memcmp(mock.events + 16, "c.C.", 4));
-    assert(backend.write_bit(backend.context, false));
-    assert(mock.count == 26 && !memcmp(mock.events + 20, "cdO.C.", 6));
-    backend.release(backend.context);
-    assert(mock.events[26] == 'R' && !state.target_drives && !state.data_output);
-    probe_swd_bitbang_io invalid = io;
-    invalid.release = NULL;
-    assert(!probe_swd_bitbang_init(&state, &invalid, &backend));
-
-    memset(&mock, 0, sizeof(mock));
-    assert(probe_swd_bitbang_init(&state, &io, &backend));
-    mock.sample_count = 36;
-    mock.samples[0] = true;
-    const uint32_t expected = UINT32_C(0xa55ac33c);
-    bool parity = false;
-    for (unsigned index = 0; index < 32; ++index) {
-        mock.samples[3 + index] = ((expected >> index) & 1u) != 0;
-        parity ^= mock.samples[3 + index];
-    }
-    mock.samples[35] = parity;
-    uint32_t result = 0;
-    assert(probe_swd_transfer(&backend, false, true, 0, &result) == PROBE_SWD_OK);
-    assert(result == expected && mock.sample_index == 36 && mock.events[mock.count - 1] == 'R');
-    assert(!state.target_drives && !state.data_output);
-
-    memset(&mock, 0, sizeof(mock));
-    mock.fail_sample = true;
-    result = expected;
-    assert(probe_swd_transfer(&backend, false, true, 0, &result) == PROBE_SWD_IO);
-    assert(result == expected && mock.events[mock.count - 1] == 'R' && !state.target_drives && !state.data_output);
-}
-
-static void check_swd(void) {
+static void check_swd(bool bulk) {
     swd_mock mock = {0};
-    const probe_swd_backend backend = {&mock, swd_write, swd_read, swd_turn, swd_release};
+    const probe_swd_backend backend = {.context = &mock, .write_bit = swd_write, .read_bit = swd_read,
+        .turnaround = swd_turn, .release = swd_release,
+        .write_bits = bulk ? swd_write_bits : NULL, .read_bits = bulk ? swd_read_bits : NULL};
     const bool request[] = {true, false, true, false, false, true, false, true};
     uint32_t value = UINT32_C(0xa55ac33c), expected = value;
     mock.input[0] = true;
@@ -161,7 +104,8 @@ static void check_swd(void) {
         mock.input_count = ack == 2 || ack == 4 ? 3 : 36;
         value = expected;
         probe_swd_result result = probe_swd_transfer(&backend, false, true, 0, &value);
-        assert(result == (ack == 2 ? PROBE_SWD_WAIT : ack == 4 ? PROBE_SWD_FAULT : PROBE_SWD_BAD_ACK));
+        assert(result == (ack == 2 ? PROBE_SWD_WAIT : ack == 4 ? PROBE_SWD_FAULT :
+                  ack == 0 || ack == 7 ? PROBE_SWD_NO_RESPONSE : PROBE_SWD_BAD_ACK));
         assert(value == expected && mock.output_count == 16 && mock.releases == 1);
         for (unsigned index = 8; index < 16; ++index) assert(!mock.output[index]);
     }
@@ -231,7 +175,7 @@ static void check_swd(void) {
 
 static void check_swd_ownership(void) {
     swd_mock mock = {0};
-    const probe_swd_backend backend = {&mock, swd_write, swd_read, swd_turn, swd_release};
+    const probe_swd_backend backend = {.context = &mock, .write_bit = swd_write, .read_bit = swd_read, .turnaround = swd_turn, .release = swd_release};
     probe_swd_controller controller = {&backend, PROBE_SWD_OWNER_NONE};
     uint32_t value = 0;
     assert(!probe_swd_claim(&controller, PROBE_SWD_OWNER_NONE));
@@ -256,7 +200,7 @@ static void check_swd_ownership(void) {
 
 static void check_swd_ap_register(void) {
     swd_mock mock = {0};
-    const probe_swd_backend backend = {&mock, swd_write, swd_read, swd_turn, swd_release};
+    const probe_swd_backend backend = {.context = &mock, .write_bit = swd_write, .read_bit = swd_read, .turnaround = swd_turn, .release = swd_release};
     probe_swd_controller controller = {&backend, PROBE_SWD_OWNER_NONE};
     uint32_t value = UINT32_C(0xa55ac33c), expected = value;
     assert(probe_swd_controller_read_ap_register(&controller, PROBE_SWD_OWNER_MASTER, 7, 0xfc, &value, 1) == PROBE_SWD_DENIED);
@@ -311,7 +255,7 @@ static void check_swd_ap_register(void) {
 
 static void check_swd_lease(void) {
     swd_mock mock = {0};
-    const probe_swd_backend backend = {&mock, swd_write, swd_read, swd_turn, swd_release};
+    const probe_swd_backend backend = {.context = &mock, .write_bit = swd_write, .read_bit = swd_read, .turnaround = swd_turn, .release = swd_release};
     probe_swd_controller controller = {&backend, PROBE_SWD_OWNER_NONE};
     probe_swd_lease lease = {0}, other = {0};
     probe_session session = {0};
@@ -390,7 +334,7 @@ static unsigned swd_calls;
 static uint16_t mock_swd(probe_session *session, const probe_packet *request, uint8_t *data, uint32_t *size, uint64_t now) {
     (void)data; (void)size; (void)now;
     assert(session->mode == PROBE_COOPERATIVE);
-    assert(request->command >= CMD_SWD_BEGIN && request->command <= CMD_SWD_BATCH);
+    assert(request->command >= CMD_SWD_BEGIN && request->command <= CMD_SWD_CLOCK);
     ++swd_calls;
     return 0;
 }
@@ -400,11 +344,24 @@ static void check_swd_dispatch(void) {
     const uint8_t timeout[] = {250, 0, 0, 0};
     const uint8_t too_fast[] = {250, 0, 0, 0, 0, 0, 0, 0};
     const uint8_t too_slow[] = {250, 0, 0, 0, 51, 0, 0, 0};
+    uint8_t pio_clock[] = {250, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     const uint8_t transfer[] = {0, 1, 0, 0, 0, 0, 0};
     swd_calls = 0;
     assert(dispatch(&state, CMD_SWD_BEGIN, too_fast, sizeof(too_fast)) == STATUS_INVALID);
     assert(dispatch(&state, CMD_SWD_BEGIN, too_slow, sizeof(too_slow)) == STATUS_INVALID);
+    assert(dispatch(&state, CMD_SWD_BEGIN, pio_clock, sizeof(pio_clock)) == STATUS_INVALID);
+    probe_put32(pio_clock + 8, 999);
+    assert(dispatch(&state, CMD_SWD_BEGIN, pio_clock, sizeof(pio_clock)) == STATUS_INVALID);
+    probe_put32(pio_clock + 8, 5000001);
+    assert(dispatch(&state, CMD_SWD_BEGIN, pio_clock, sizeof(pio_clock)) == STATUS_INVALID);
+    probe_put32(pio_clock + 8, 1000);
+    pio_clock[4] = 1;
+    assert(dispatch(&state, CMD_SWD_BEGIN, pio_clock, sizeof(pio_clock)) == STATUS_INVALID);
+    pio_clock[4] = 0;
 #if PROBE_PROFILE_CONNECTED
+    assert(!dispatch(&state, CMD_SWD_BEGIN, pio_clock, sizeof(pio_clock)) && swd_calls == 1);
+    probe_release(&state.session);
+    swd_calls = 0;
     assert(dispatch(&state, CMD_SWD_TRANSFER, transfer, sizeof(transfer)) == STATUS_DENIED);
     assert(!dispatch(&state, CMD_SWD_BEGIN, timeout, sizeof(timeout)) && swd_calls == 1);
     assert(!dispatch(&state, CMD_SWD_SELECT, NULL, 0) && swd_calls == 2);
@@ -667,8 +624,8 @@ static void check_cnc_dispatch(void) {
 }
 
 int main(void) {
-    check_swd();
-    check_swd_bitbang();
+    check_swd(false);
+    check_swd(true);
     check_swd_ownership();
     check_swd_ap_register();
     check_swd_lease();

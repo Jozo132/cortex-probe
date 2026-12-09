@@ -4,6 +4,11 @@
 const WORD_CSW = 0x23000052;
 const HALFWORD_CSW = 0x23000051;
 
+class SwdTransferError extends Error {
+    /** @param {string} message @param {number} status */
+    constructor(message, status) { super(message); this.status = status; }
+}
+
 export class SwdMemory {
     /** @param {import('./index.js').CortexProbe} probe */
     constructor(probe) {
@@ -13,10 +18,14 @@ export class SwdMemory {
         this.batchEnabled = false;
         this.recoveries = 0;
         this.readRetries = 0;
+        this.clockHz = 0;
+        this.clockReductions = 0;
+        this.adaptiveClock = false;
+        this.opened = false;
     }
 
-    /** @param {{halfPeriodUs?: number}} [options] */
-    async open({ halfPeriodUs } = {}) {
+    /** @param {{halfPeriodUs?: number, clockHz?: number}} [options] */
+    async open({ halfPeriodUs, clockHz } = {}) {
         const info = await this.probe.system.info();
         const capabilities = await this.probe.system.capabilities();
         if (!["blackpill-bluepill-profile-a", "blackpill-connected"].includes(info.profile) || capabilities.swd !== true) {
@@ -26,30 +35,52 @@ export class SwdMemory {
         if (halfPeriodUs !== undefined && (!Number.isInteger(halfPeriodUs) || halfPeriodUs < 1 || halfPeriodUs > 50)) {
             throw new RangeError("SWD half-period must be 1-50 microseconds");
         }
-        const timeout = Buffer.alloc(halfPeriodUs === undefined ? 4 : 8);
+        if (clockHz !== undefined && (!Number.isInteger(clockHz) || clockHz < 1000 || clockHz > 5000000)) {
+            throw new RangeError("PIO SWD clock must be 1000-5000000 Hz");
+        }
+        if (clockHz !== undefined && halfPeriodUs !== undefined) throw new RangeError("Select either SWD half-period or PIO clock");
+        if (clockHz !== undefined && capabilities.swdPioClock !== true) throw new Error("Probe does not support configurable PIO SWD");
+        this.adaptiveClock = capabilities.swdAdaptiveClock === true;
+        this.clockHz = clockHz ?? Math.floor(500000 / (halfPeriodUs ?? 2));
+        this.clockReductions = 0;
+        const timeout = Buffer.alloc(clockHz !== undefined ? 12 : halfPeriodUs === undefined ? 4 : 8);
         timeout.writeUInt32LE(30000);
         if (halfPeriodUs !== undefined) timeout.writeUInt32LE(halfPeriodUs, 4);
+        if (clockHz !== undefined) timeout.writeUInt32LE(clockHz, 8);
         await this.probe.request(0x0400, timeout);
-        this.lastKeepalive = performance.now();
-        const selected = await this.probe.request(0x0401);
-        if (selected.length !== 5 || selected[0]) throw new Error("SWD line selection failed");
-        for (let attempt = 0; attempt < 2; attempt++) {
-            if (await this.transfer(false, true, 0) !== 0x1ba01477) throw new Error("Unexpected or unstable SWD debug port ID");
-        }
-        await this.transfer(false, false, 0, 0x1e);
-        await this.transfer(false, false, 4, 0x50000000);
-        let powered = false;
-        for (let attempt = 0; attempt < 20; attempt++) {
-            if (((await this.transfer(false, true, 4)) & 0xa0000000) >>> 0 === 0xa0000000) {
-                powered = true;
-                break;
+        this.opened = true;
+        try {
+            this.lastKeepalive = performance.now();
+            const selected = await this.probe.request(0x0401);
+            if (selected.length !== 5 || selected[0]) throw new Error("SWD line selection failed");
+            for (let attempt = 0; attempt < 2; attempt++) {
+                let id;
+                try { id = await this.rawTransfer(false, true, 0); }
+                catch (error) {
+                    await this.recover(error);
+                    id = await this.rawTransfer(false, true, 0);
+                }
+                if (id !== 0x1ba01477) throw new Error("Unexpected or unstable SWD debug port ID");
             }
+            await this.transfer(false, false, 0, 0x1e);
+            await this.transfer(false, false, 4, 0x50000000);
+            let powered = false;
+            for (let attempt = 0; attempt < 20; attempt++) {
+                if (((await this.transfer(false, true, 4)) & 0xa0000000) >>> 0 === 0xa0000000) {
+                    powered = true;
+                    break;
+                }
+            }
+            if (!powered) throw new Error("SWD debug power-up did not complete");
+            await this.transfer(false, false, 8, 0xf0);
+            await this.transfer(true, true, 12);
+            if (await this.transfer(false, true, 12) !== 0x14770011) throw new Error("Unexpected STM32 memory access port ID");
+            await this.transfer(false, false, 8, 0);
+        } catch (error) {
+            try { await this.close(); }
+            catch (cleanup) { throw new AggregateError([error, cleanup], "SWD open and release failed"); }
+            throw error;
         }
-        if (!powered) throw new Error("SWD debug power-up did not complete");
-        await this.transfer(false, false, 8, 0xf0);
-        await this.transfer(true, true, 12);
-        if (await this.transfer(false, true, 12) !== 0x14770011) throw new Error("Unexpected STM32 memory access port ID");
-        await this.transfer(false, false, 8, 0);
     }
 
     /** @param {boolean} ap @param {boolean} read @param {number} address @param {number} [value] */
@@ -58,7 +89,8 @@ export class SwdMemory {
             return await this.rawTransfer(ap, read, address, value);
         } catch (error) {
             this.csw = 0;
-            try { await this.recover(); }
+            if (error instanceof SwdTransferError && error.status === 8) throw error;
+            try { await this.recover(error); }
             catch (recovery) { throw new AggregateError([error, recovery], "SWD transfer and resynchronization failed"); }
             throw error;
         }
@@ -74,16 +106,38 @@ export class SwdMemory {
         payload[0] = Number(ap); payload[1] = Number(read); payload[2] = address;
         payload.writeUInt32LE(value >>> 0, 3);
         const reply = await this.probe.request(0x0402, payload);
-        if (reply.length !== 5 || reply[0]) throw new Error(`SWD transfer failed: ${reply[0] ?? "invalid reply"}`);
+        if (reply.length !== 5) throw new Error("Invalid SWD transfer response");
+        if (reply[0]) throw new SwdTransferError(`SWD transfer failed: ${reply[0]}`, reply[0]);
         return reply.readUInt32LE(1);
     }
 
-    async recover() {
+    /** @param {unknown} [cause] */
+    async recover(cause) {
         this.recoveries++;
         this.csw = 0;
-        const selected = await this.probe.request(0x0401);
-        if (selected.length !== 5 || selected[0]) throw new Error("SWD resynchronization failed");
-        if (await this.rawTransfer(false, true, 0) !== 0x1ba01477) throw new Error("SWD debug port changed during recovery");
+        if (cause instanceof SwdTransferError && cause.status === 8) throw cause;
+        let retry = cause;
+        for (;;) {
+            const shouldReduce = this.adaptiveClock && retry instanceof SwdTransferError && [1, 3, 4].includes(retry.status);
+            if (shouldReduce) {
+                if (this.clockReductions >= 5 || this.clockHz <= 1000) throw retry;
+                const nextHz = Math.max(1000, Math.floor(this.clockHz * 0.8));
+                const payload = Buffer.alloc(4);
+                payload.writeUInt32LE(nextHz);
+                await this.probe.request(0x0405, payload);
+                this.clockHz = nextHz;
+                this.clockReductions++;
+            }
+            const selected = await this.probe.request(0x0401);
+            if (selected.length !== 5 || selected[0]) throw new Error("SWD resynchronization failed");
+            try {
+                if (await this.rawTransfer(false, true, 0) !== 0x1ba01477) throw new Error("SWD debug port changed during recovery");
+                break;
+            } catch (error) {
+                if (!shouldReduce || !(error instanceof SwdTransferError) || ![1, 3, 4].includes(error.status)) throw error;
+                retry = error;
+            }
+        }
         await this.rawTransfer(false, false, 0, 0x1e);
         await this.rawTransfer(false, false, 4, 0x50000000);
         await this.rawTransfer(false, false, 8, 0);
@@ -117,14 +171,15 @@ export class SwdMemory {
             const results = [];
             for (let index = 0; index < count; index++) {
                 const status = response[1 + 5 * index];
-                if (status) throw new Error(`SWD batch failed at transaction ${index}: ${status}`);
+                if (status) throw new SwdTransferError(`SWD batch failed at transaction ${index}: ${status}`, status);
                 results.push(response.readUInt32LE(2 + 5 * index));
             }
             if (count !== operations.length) throw new Error("Incomplete SWD batch response");
             return results;
         } catch (error) {
             this.csw = 0;
-            try { await this.recover(); }
+            if (error instanceof SwdTransferError && error.status === 8) throw error;
+            try { await this.recover(error); }
             catch (recovery) { throw new AggregateError([error, recovery], "SWD batch and resynchronization failed"); }
             throw error;
         }
@@ -146,7 +201,9 @@ export class SwdMemory {
         }
         const result = Buffer.alloc(length);
         for (let offset = 0; offset < length;) {
-            const count = Math.min(length - offset, 1024 - ((address + offset) & 1023), this.batchEnabled ? 56 : length);
+            const needsAddress = offset === 0 || ((address + offset) & 1023) === 0;
+            let count = Math.min(length - offset, 1024 - ((address + offset) & 1023),
+                this.batchEnabled ? (needsAddress ? 56 : 60) : length);
             const retryable = (address + offset >= 0x08000000 && address + offset + count <= 0x08020000) ||
                 (address + offset >= 0x20000000 && address + offset + count <= 0x20005000) ||
                 (address + offset === 0x4002200c && count === 4);
@@ -154,11 +211,13 @@ export class SwdMemory {
                 try {
                     await this.setCsw(WORD_CSW);
                     if (this.batchEnabled) {
-                        const operations = [{ ap: true, read: false, address: 4, value: address + offset }];
+                        const setAddress = needsAddress || attempt > 0;
+                        const operations = [];
+                        if (setAddress) operations.push({ ap: true, read: false, address: 4, value: address + offset });
                         for (let index = 0; index < count / 4; index++) operations.push({ ap: true, read: true, address: 12, value: 0 });
                         operations.push({ ap: false, read: true, address: 12, value: 0 });
                         const values = await this.batch(operations);
-                        for (let index = 0; index < count / 4; index++) result.writeUInt32LE(values[index + 2], offset + index * 4);
+                        for (let index = 0; index < count / 4; index++) result.writeUInt32LE(values[index + (setAddress ? 2 : 1)], offset + index * 4);
                     } else {
                         await this.transfer(true, false, 4, address + offset);
                         await this.transfer(true, true, 12);
@@ -169,8 +228,10 @@ export class SwdMemory {
                     }
                     break;
                 } catch (error) {
-                    if (!retryable || attempt >= 2 || error instanceof AggregateError) throw error;
+                    if (!retryable || attempt >= 2 || error instanceof AggregateError ||
+                        (error instanceof SwdTransferError && error.status === 8)) throw error;
                     this.readRetries++;
+                    if (this.batchEnabled) count = Math.min(count, 56);
                 }
             }
             offset += count;
@@ -202,10 +263,12 @@ export class SwdMemory {
         let batches = 0;
         if (this.batchEnabled) {
             for (let offset = 0; offset < data.length;) {
-                const count = Math.min((data.length - offset) / 4, 14,
+                const setAddress = offset === 0 || ((address + offset) & 1023) === 0;
+                const count = Math.min((data.length - offset) / 4, setAddress ? 14 : 15,
                     (1024 - ((address + offset) & 1023)) / 4);
                 await this.setCsw(WORD_CSW);
-                const operations = [{ ap: true, read: false, address: 4, value: address + offset }];
+                const operations = [];
+                if (setAddress) operations.push({ ap: true, read: false, address: 4, value: address + offset });
                 for (let index = 0; index < count; index++) {
                     operations.push({ ap: true, read: false, address: 12, value: data.readUInt32LE(offset + index * 4) });
                 }
@@ -235,5 +298,9 @@ export class SwdMemory {
         await this.transfer(false, true, 12);
     }
 
-    async close() { await this.probe.safety.release(); }
+    async close() {
+        if (!this.opened) return;
+        await this.probe.safety.release();
+        this.opened = false;
+    }
 }

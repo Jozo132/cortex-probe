@@ -1,25 +1,22 @@
 #include "master.h"
 
 #include "board/profile_a_input.h"
-#include "bitbang.h"
 #include "controller.h"
 #include "jtag/sequence.h"
-#include "rp2350_gpio.h"
+#include "rp2350_pio.h"
 
-static probe_swd_rp2350_gpio gpio;
-static probe_swd_bitbang_io io;
-static probe_swd_bitbang bitbang;
 static probe_swd_backend backend;
 static probe_swd_controller controller;
 static probe_swd_lease lease;
 static uint32_t transfer_counts[8];
 static probe_dap_config dap_config = {.wait_retries = 2};
-static uint32_t dap_half_period_us = 2;
+static uint32_t dap_clock_hz = 250000;
 static bool jtag_active;
 static uint8_t swdio_pin = 16, swclk_pin = 17;
 static uint16_t routed_outputs;
 static uint8_t receiver_gpio[PINOUT_CHANNELS];
-static const probe_swd_backend jtag_backend = {.release = probe_jtag_rp2350_release};
+static const probe_swd_backend jtag_backend = {.release = probe_jtag_pio_release};
+static void idle_release(void *context) { (void)context; }
 
 bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint16_t outputs, const uint8_t *pads) {
     static const uint8_t package_pins[] = {
@@ -43,18 +40,23 @@ bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint16_t outputs, const
     return true;
 }
 
-static bool begin(probe_session *session, probe_swd_owner owner, uint64_t now, uint32_t half_period_us, bool jtag) {
-    if (lease.controller || !probe_swd_rp2350_gpio_init(&gpio, half_period_us, &io) ||
-        !probe_swd_bitbang_init(&bitbang, &io, &backend)) return false;
+static bool begin(probe_session *session, probe_swd_owner owner, uint64_t now, uint32_t half_period_us, bool jtag, uint32_t pio_hz) {
+    if (lease.controller || !half_period_us || half_period_us > 1000) return false;
+    backend = (probe_swd_backend){.release = idle_release};
     controller.backend = jtag ? &jtag_backend : &backend;
     if (jtag) {
         if (!probe_jtag_lease_acquire(&lease, &controller, session, owner, now)) return false;
-        probe_jtag_rp2350_prepare();
+        if (!probe_jtag_pio_begin(session, pio_hz ? pio_hz : 500000u / half_period_us)) {
+            probe_swd_lease_reset(&lease);
+            return false;
+        }
     } else {
-        gpio.dio = swdio_pin;
-        gpio.clock = swclk_pin;
-        if (!probe_swd_lease_acquire_pins(&lease, &controller, session, owner, now, gpio.dio, gpio.clock)) return false;
-        probe_swd_rp2350_gpio_prepare(&gpio);
+        if (!probe_swd_lease_acquire_pins(&lease, &controller, session, owner, now, swdio_pin, swclk_pin)) return false;
+        if (!probe_swd_pio_begin(session, swdio_pin, swclk_pin,
+                                 pio_hz ? pio_hz : 500000u / half_period_us, &backend)) {
+            probe_swd_lease_reset(&lease);
+            return false;
+        }
     }
     jtag_active = jtag;
     return true;
@@ -78,7 +80,7 @@ static bool connect_port(void *opaque, bool jtag) {
         return true;
     }
     if (lease.controller || !probe_authorize_swd(context->session, 30000, context->now)) return false;
-    if (!begin(context->session, PROBE_SWD_OWNER_DAP, context->now, dap_half_period_us, jtag)) {
+    if (!begin(context->session, PROBE_SWD_OWNER_DAP, context->now, 2, jtag, dap_clock_hz)) {
         probe_release(context->session);
         return false;
     }
@@ -92,15 +94,19 @@ static bool dap_jtag_connect(void *opaque) { return connect_port(opaque, true); 
 
 static void dap_disconnect(void *opaque) {
     dap_context *context = opaque;
-    if (lease.session == context->session && probe_swd_lease_release(&lease, PROBE_SWD_OWNER_DAP))
+    if (lease.session == context->session && probe_swd_lease_release(&lease, PROBE_SWD_OWNER_DAP)) {
+        probe_swd_pio_end();
+        probe_jtag_pio_end();
         probe_release(context->session);
+    }
 }
 
 static bool dap_clock(void *opaque, uint32_t hz) {
     dap_context *context = opaque;
     if (hz < 1000) return false;
-    dap_half_period_us = hz >= 500000u ? 1u : (499999u / hz) + 1u;
-    if (dap_active(context)) gpio.half_period_us = dap_half_period_us;
+    uint32_t swd_hz = hz > 5000000u ? 5000000u : hz;
+    if (dap_active(context) && !(jtag_active ? probe_jtag_pio_set_clock(swd_hz) : probe_swd_pio_set_clock(swd_hz))) return false;
+    dap_clock_hz = swd_hz;
     return true;
 }
 
@@ -109,8 +115,16 @@ static bool dap_sequence(void *opaque, const uint8_t *bits, unsigned count) {
     if (!dap_active(context)) return false;
     probe_renew(context->session, context->now);
     bool ok = true;
-    for (unsigned index = 0; index < count && ok; ++index)
-        ok = jtag_active ? probe_jtag_rp2350_cycle(&gpio, ((bits[index / 8] >> (index % 8)) & 1u) != 0, false, NULL) :
+    if (!jtag_active && backend.write_bits) {
+        for (unsigned offset = 0; offset < count && ok; offset += 32) {
+            unsigned length = count - offset < 32 ? count - offset : 32;
+            uint32_t word = 0;
+            for (unsigned bit = 0; bit < length; ++bit)
+                word |= (uint32_t)((bits[(offset + bit) / 8] >> ((offset + bit) % 8)) & 1u) << bit;
+            ok = backend.write_bits(backend.context, word, length);
+        }
+    } else for (unsigned index = 0; index < count && ok; ++index)
+        ok = jtag_active ? probe_jtag_pio_cycle(NULL, ((bits[index / 8] >> (index % 8)) & 1u) != 0, false, NULL) :
             backend.write_bit(backend.context, ((bits[index / 8] >> (index % 8)) & 1u) != 0);
     if (!jtag_active) backend.release(backend.context);
     return ok;
@@ -120,7 +134,7 @@ static bool dap_jtag_sequence(void *opaque, const uint8_t *input, size_t size, u
     dap_context *context = opaque;
     if (!dap_active(context) || !jtag_active) return false;
     probe_renew(context->session, context->now);
-    return probe_jtag_sequences(input, size, true, output, written, probe_jtag_rp2350_cycle, &gpio) == PROBE_JTAG_OK;
+    return probe_jtag_sequences_batched(input, size, true, output, written, NULL, probe_jtag_pio_bits, NULL) == PROBE_JTAG_OK;
 }
 
 static probe_swd_result dap_transfer(void *opaque, bool ap, bool read, uint8_t address, uint32_t *value, unsigned attempts) {
@@ -132,7 +146,7 @@ static probe_swd_result dap_transfer(void *opaque, bool ap, bool read, uint8_t a
 
 static uint8_t dap_pins(void *opaque) {
     (void)opaque;
-    return probe_swd_rp2350_pin_levels(jtag_active ? 16 : swdio_pin, jtag_active ? 17 : swclk_pin);
+    return probe_swd_pio_pin_levels(jtag_active ? 16 : swdio_pin, jtag_active ? 17 : swclk_pin);
 }
 
 size_t probe_swd_dap_command(probe_session *session, uint8_t packet[PROBE_DAP_SIZE], size_t size,
@@ -149,13 +163,16 @@ static probe_swd_result transfer(const uint8_t *item, uint32_t *value) {
     do {
         result = probe_swd_controller_transfer(&controller, PROBE_SWD_OWNER_MASTER,
                     item[0] != 0, item[1] != 0, item[2], value, 1);
-        if ((unsigned)result < 8) ++transfer_counts[result];
+        if (result == PROBE_SWD_NO_RESPONSE) ++transfer_counts[PROBE_SWD_BAD_ACK];
+        else if ((unsigned)result < 8) ++transfer_counts[result];
     } while (result == PROBE_SWD_WAIT && --attempts);
     return result;
 }
 
 void probe_swd_master_reset(void) {
     probe_swd_lease_reset(&lease);
+    probe_swd_pio_end();
+    probe_jtag_pio_end();
 }
 
 static bool memory_read32(uint32_t address, uint32_t *value) {
@@ -228,7 +245,8 @@ uint16_t probe_swd_master_command(probe_session *session, const probe_packet *re
                                   uint8_t *data, uint32_t *size, uint64_t now) {
     if (request->command == CMD_SWD_BEGIN || request->command == CMD_JTAG_BEGIN) {
         uint32_t half_period_us = request->size == 8 ? probe_get32(request->payload + 4) : 2;
-        if (!begin(session, PROBE_SWD_OWNER_MASTER, now, half_period_us, request->command == CMD_JTAG_BEGIN)) return STATUS_CONFLICT;
+        uint32_t pio_hz = request->size == 12 ? probe_get32(request->payload + 8) : 0;
+        if (!begin(session, PROBE_SWD_OWNER_MASTER, now, half_period_us, request->command == CMD_JTAG_BEGIN, pio_hz)) return STATUS_CONFLICT;
         for (unsigned index = 0; index < 8; ++index) transfer_counts[index] = 0;
         return 0;
     }
@@ -237,13 +255,16 @@ uint16_t probe_swd_master_command(probe_session *session, const probe_packet *re
     if (request->command == CMD_JTAG_SEQUENCE) {
         if (!jtag_active) return STATUS_DENIED;
         size_t written = 62;
-        probe_jtag_result result = probe_jtag_sequences(request->payload, request->size, false,
-            data, &written, probe_jtag_rp2350_cycle, &gpio);
+        probe_jtag_result result = probe_jtag_sequences_batched(request->payload, request->size, false,
+            data, &written, NULL, probe_jtag_pio_bits, NULL);
         *size = (uint32_t)written;
         if (result == PROBE_JTAG_OK) probe_renew(session, now);
         return result == PROBE_JTAG_OK ? 0 : result == PROBE_JTAG_INVALID ? STATUS_INVALID : STATUS_DENIED;
     }
     if (jtag_active) return STATUS_DENIED;
+    if (request->command == CMD_SWD_CLOCK) {
+        return probe_swd_pio_set_clock(probe_get32(request->payload)) ? 0 : STATUS_CONFLICT;
+    }
     probe_swd_result result;
     uint32_t value = 0;
     if (request->command == CMD_SWD_STATS) {

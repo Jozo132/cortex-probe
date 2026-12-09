@@ -63,7 +63,7 @@ function contained(start, size, outerStart, outerEnd) {
     return Number.isInteger(start) && Number.isInteger(size) && size > 0 && start >= outerStart && start + size <= outerEnd;
 }
 
-/** @param {{image: Buffer, expectedSha256: string, addresses: {loadAddress: number, entryAddress: number, vectorAddress: number, returnTrapAddress: number, bssStart: number, bssLength: number, stackBottom: number, stackPointer: number, resultAddress: number, resultLength: number, completionAddress: number, completionValue: number}, timeoutMs?: number, pollIntervalMs?: number, halfPeriodUs?: number}} options */
+/** @param {{image: Buffer, expectedSha256: string, addresses: {loadAddress: number, entryAddress: number, vectorAddress: number, returnTrapAddress: number, bssStart: number, bssLength: number, stackBottom: number, stackPointer: number, resultAddress: number, resultLength: number, completionAddress: number, completionValue: number}, timeoutMs?: number, pollIntervalMs?: number, halfPeriodUs?: number, swdClockHz?: number}} options */
 function validateOptions(options) {
     const { image, expectedSha256, addresses } = options;
     if (!Buffer.isBuffer(image) || !image.length || image.length > MAX_IMAGE_BYTES) {
@@ -119,7 +119,10 @@ function validateOptions(options) {
     }
     boundedInteger(options.timeoutMs ?? 1000, "Agent timeout", 10, MAX_TIMEOUT_MS);
     boundedInteger(options.pollIntervalMs ?? 2, "Poll interval", 1, 25);
-    boundedInteger(options.halfPeriodUs ?? 2, "SWD half-period", 1, 5);
+    if (options.swdClockHz !== undefined) {
+        boundedInteger(options.swdClockHz, "PIO SWD clock", 1000, 5000000);
+        if (options.halfPeriodUs !== undefined) throw new RangeError("Select either SWD half-period or PIO clock");
+    } else boundedInteger(options.halfPeriodUs ?? 2, "SWD half-period", 1, 5);
     return { paddedLength, agentEnd };
 }
 
@@ -486,7 +489,7 @@ async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessio
  * vectorAddress: number, returnTrapAddress: number, bssStart: number, bssLength: number, stackBottom: number,
  * stackPointer: number, resultAddress: number, resultLength: number,
  * completionAddress: number, completionValue: number}, memory?: import('./swd.js').SwdMemory,
- * connect?: (options: {serial: string}) => Promise<import('./index.js').CortexProbe>, halfPeriodUs?: number,
+ * connect?: (options: {serial: string}) => Promise<import('./index.js').CortexProbe>, halfPeriodUs?: number, swdClockHz?: number,
  * timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
  * request?: Buffer, quietMs?: number, beforeObserverResume?: (memory: import('./swd.js').SwdMemory) => Promise<void>,
  * afterAgentStart?: (memory: import('./swd.js').SwdMemory) => Promise<void>, resetObserverAfterAgent?: boolean, discardSramOnReset?: boolean,
@@ -529,8 +532,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         request.readUInt32LE(options.addresses.completionAddress - options.addresses.resultAddress) !== 0)) {
         throw new Error("Agent request must fill the result window and leave its completion word clear");
     }
-    const expectedHalfPeriodUs = options.halfPeriodUs ?? 2;
-    boundedInteger(expectedHalfPeriodUs, "SWD half-period", 1, 5);
+    const swdOptions = options.swdClockHz === undefined ? { halfPeriodUs: options.halfPeriodUs ?? 2 } : { clockHz: options.swdClockHz };
 
     let probe = options.memory?.probe;
     let memory = options.memory;
@@ -560,7 +562,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
                 probe.on("response", progress.response);
             }
         }
-        await memory.open({ halfPeriodUs: expectedHalfPeriodUs });
+        await memory.open(swdOptions);
         const probeInfo = await memory.probe.system.info();
         const capabilities = await memory.probe.system.capabilities();
         if (probeInfo.profile !== (options.expectedProbeProfile ?? "blackpill-bluepill-profile-a") || capabilities.swd !== true) {
@@ -724,7 +726,9 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         agentSha256: sha256(options.image),
         observerSha256: options.observerSha256.toLowerCase(),
         target: Object.freeze({ deviceId: expectedDeviceId, uid: options.expectedUid.toLowerCase(), systemClockHz: expectedClockHz }),
-        swd: Object.freeze({ halfPeriodUs: expectedHalfPeriodUs }),
+        swd: Object.freeze({ ...swdOptions, ...(typeof memory.clockHz === "number" && typeof memory.clockReductions === "number" ? {
+            effectiveRequestedClockHz: memory.clockHz, clockReductions: memory.clockReductions
+        } : {}) }),
         clockSnapshot,
         upload,
         ...(residentResult ? { resident: residentResult } : { result: resultBytes }),
@@ -751,7 +755,7 @@ export async function runSramAgent(options) {
  * @param {{serial: string, image: Buffer, expectedAgentSha256: string, observerImage: Buffer, observerSha256: string,
  * expectedUid: string, expectedDeviceId?: number, expectedClockHz?: number, addresses: Parameters<typeof runSramAgentTransaction>[0]['addresses'],
  * memory?: import('./swd.js').SwdMemory, connect?: (options: {serial: string}) => Promise<import('./index.js').CortexProbe>,
- * halfPeriodUs?: number, timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
+ * halfPeriodUs?: number, swdClockHz?: number, timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
  * jobTimeoutMs?: number, sessionTimeoutMs?: number,
  * jobs: Array<{mode: 1|2|3|4, seed?: number, seedMode?: 0|1, cases: Array<{itemCount: number, repetitions: number}>}>}} options
  * @example

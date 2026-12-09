@@ -10,11 +10,14 @@ typedef struct {
     bool (*read_bit)(void *context, bool *bit);
     bool (*turnaround)(void *context, bool target_drives);
     void (*release)(void *context);
+    bool (*write_bits)(void *context, uint32_t bits, unsigned count);
+    bool (*read_bits)(void *context, uint32_t *bits, unsigned count);
 } probe_swd_backend;
 
 typedef enum {
     PROBE_SWD_OK, PROBE_SWD_WAIT, PROBE_SWD_FAULT, PROBE_SWD_BAD_ACK,
-    PROBE_SWD_PARITY, PROBE_SWD_IO, PROBE_SWD_INVALID, PROBE_SWD_DENIED
+    PROBE_SWD_PARITY, PROBE_SWD_IO, PROBE_SWD_INVALID, PROBE_SWD_DENIED,
+    PROBE_SWD_NO_RESPONSE
 } probe_swd_result;
 
 probe_swd_result probe_swd_transfer(const probe_swd_backend *backend, bool ap, bool read,

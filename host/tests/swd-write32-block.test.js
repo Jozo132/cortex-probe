@@ -9,19 +9,24 @@ function makeMemory({ batchEnabled = true, corruptReadback = false } = {}) {
     const storage = Buffer.alloc(0x5000);
     const batches = [];
     const fallbackWrites = [];
+    let address = 0;
     const memory = new SwdMemory({});
     memory.batchEnabled = batchEnabled;
     memory.setCsw = async () => {};
     memory.batch = async operations => {
         batches.push(operations);
-        let address = operations[0].value;
-        for (const operation of operations.slice(1, -1)) {
+        for (const operation of operations.slice(0, -1)) {
             assert.equal(operation.ap, true);
             assert.equal(operation.read, false);
+            if (operation.address === 4) {
+                address = operation.value;
+                continue;
+            }
             assert.equal(operation.address, 12);
             storage.writeUInt32LE(operation.value, address - 0x20000000);
-            address += 4;
+            address = (address & ~1023) | ((address + 4) & 1023);
         }
+        assert.deepEqual(operations.at(-1), { ap: false, read: true, address: 12, value: 0 });
         return operations.map(() => 0);
     };
     memory.write32 = async (address, value) => {
@@ -47,9 +52,35 @@ test("writes a bounded SRAM block in AP batches split at the 1 KiB auto-incremen
     assert.equal(result.bytes, data.length);
     assert.equal(result.words, 16);
     assert.equal(result.batches, 3);
-    assert.deepEqual(fixture.batches.map(batch => batch.length), [3, 16, 3]);
+    assert.deepEqual(fixture.batches.map(batch => batch.length), [3, 16, 2]);
     assert.deepEqual(fixture.storage.subarray(start - 0x20000000, start - 0x20000000 + data.length), data);
     assert.deepEqual(fixture.fallbackWrites, []);
+});
+
+test("reuses the incremented SRAM address across batches and resets it at each boundary", async () => {
+    const fixture = makeMemory();
+    const start = 0x200003c0;
+    const data = Buffer.alloc(1280);
+    for (let index = 0; index < data.length; index++) data[index] = index & 0xff;
+    await fixture.memory.write32Block(start, data);
+    const addresses = fixture.batches.flat().filter(operation => operation.ap && operation.address === 4)
+        .map(operation => operation.value);
+    assert.deepEqual(addresses, [start, 0x20000400, 0x20000800]);
+    assert.ok(fixture.batches.every(batch => batch.length <= 16));
+    assert.deepEqual(fixture.storage.subarray(start - 0x20000000, start - 0x20000000 + data.length), data);
+});
+
+test("does not replay a failed SRAM write batch", async () => {
+    const fixture = makeMemory();
+    const batch = fixture.memory.batch;
+    let calls = 0;
+    fixture.memory.batch = async operations => {
+        calls++;
+        if (calls === 2) throw new Error("uncertain write");
+        return batch(operations);
+    };
+    await assert.rejects(fixture.memory.write32Block(0x20000100, Buffer.alloc(128)), /uncertain write/);
+    assert.equal(calls, 2);
 });
 
 test("falls back to verified single-word writes when SWD batches are unavailable", async () => {

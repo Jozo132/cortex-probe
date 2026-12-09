@@ -21,11 +21,13 @@ test("Profile A matches RM0008 TAP IDs in TDO-first order", async () => {
 });
 
 function fixture() {
-    const model = { owned: false, releases: 0, clocks: [], capture: null };
+    const model = { owned: false, releases: 0, clocks: [], capture: null, options: null };
     return { model, probe: {
+        system: { async capabilities() { return { jtagPioClock: true }; } },
         async request(command, payload) {
             if (command === 0x0410) {
                 assert.equal(model.owned, false, "debug pins already owned");
+                model.options = Buffer.from(payload);
                 model.owned = true;
                 return Buffer.alloc(0);
             }
@@ -47,6 +49,19 @@ function fixture() {
         safety: { async release() { model.owned = false; model.releases++; } }
     } };
 }
+
+test("JTAG PIO clock is bounded and encoded separately from legacy timing", async () => {
+    const { model, probe } = fixture();
+    const jtag = new JtagTransport(probe);
+    await assert.rejects(jtag.open({ clockHz: 999 }), RangeError);
+    await assert.rejects(jtag.open({ clockHz: 5000001 }), RangeError);
+    await assert.rejects(jtag.open({ clockHz: 1000, halfPeriodUs: 1 }), RangeError);
+    await jtag.open({ clockHz: 1000000 });
+    assert.equal(model.options.length, 12);
+    assert.equal(model.options.readUInt32LE(4), 0);
+    assert.equal(model.options.readUInt32LE(8), 1000000);
+    await jtag.close();
+});
 
 test("TAP paths capture one bit on the exit edge in both shift registers", async () => {
     const { model, probe } = fixture();

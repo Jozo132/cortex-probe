@@ -1,0 +1,17 @@
+.program probe_swd_bits
+.side_set 1
+public write:
+    pull block side 0
+write_loop:
+    out pins, 1 side 0 [1]
+    jmp x-- write_loop side 1 [1]
+    mov isr, null side 0
+    push block side 0
+public stop:
+    jmp stop side 0
+public read:
+    nop side 0
+    in pins, 1 side 0
+    jmp x-- read side 1 [1]
+    push block side 0
+    jmp stop side 0

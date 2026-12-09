@@ -1,0 +1,12 @@
+.program probe_jtag_bits
+.side_set 1
+.wrap_target
+    pull block side 0
+loop:
+    out pins, 1 side 0 [1]
+    in pins, 1 side 1
+    jmp x-- loop side 1
+    push block side 0
+stop:
+    jmp stop side 0
+.wrap

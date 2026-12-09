@@ -54,7 +54,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"asyncStimulus\":" DRIVE_CONFIGURED ",\"stepDirQuadrature\":" DRIVE_CONFIGURED ","
     "\"stepDirQuadratureDiagnostics\":" DRIVE_CONFIGURED ","
     "\"stepDirQuadratureMacroGrant\":" DRIVE_CONFIGURED ",\"dirPwm\":" DRIVE_CONFIGURED ",\"halfBridge\":" DRIVE_CONFIGURED ","
-    "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"jtag\":" SWD_CONFIGURED ",\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
+    "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"swdPioClock\":" SWD_CONFIGURED ",\"swdAdaptiveClock\":" SWD_CONFIGURED ",\"jtag\":" SWD_CONFIGURED ",\"jtagPioClock\":" SWD_CONFIGURED ",\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true,"
     "\"runtimePinout\":" PINOUT_CONFIGURED ",\"routedStimulus\":" ROUTED_DRIVE_CONFIGURED "}";
@@ -421,8 +421,10 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 break;
             case CMD_SWD_BEGIN:
             case CMD_JTAG_BEGIN:
-                if ((request->size != 4 && request->size != 8) ||
-                    (request->size == 8 && (probe_get32(request->payload + 4) < 1 || probe_get32(request->payload + 4) > 50))) {
+                 if ((request->size != 4 && request->size != 8 && request->size != 12) ||
+                    (request->size == 8 && (probe_get32(request->payload + 4) < 1 || probe_get32(request->payload + 4) > 50)) ||
+                    (request->size == 12 && (probe_get32(request->payload + 4) != 0 ||
+                     probe_get32(request->payload + 8) < 1000 || probe_get32(request->payload + 8) > 5000000))) {
                     status = STATUS_INVALID;
                 } else if (!PROBE_PROFILE_CONNECTED || !state->swd_command) {
                     status = STATUS_UNSUPPORTED;
@@ -442,10 +444,12 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_SWD_TRANSFER:
             case CMD_SWD_STATS:
             case CMD_SWD_BATCH:
+            case CMD_SWD_CLOCK:
                 if (((request->command == CMD_SWD_SELECT || request->command == CMD_SWD_STATS) && request->size != 0) ||
                     (request->command == CMD_SWD_TRANSFER &&
                      (request->size != 7 || request->payload[0] > 1 || request->payload[1] > 1 ||
                       (request->payload[2] & (uint8_t)~12u))) ||
+                    (request->command == CMD_SWD_CLOCK && (request->size != 4 || probe_get32(request->payload) < 1000 || probe_get32(request->payload) > 5000000)) ||
                     (request->command == CMD_SWD_BATCH && (request->size < 8 || request->payload[0] < 1 || request->payload[0] > 16 ||
                      request->size != 1u + 7u * request->payload[0]))) {
                     status = STATUS_INVALID;

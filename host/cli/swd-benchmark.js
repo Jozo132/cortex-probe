@@ -11,12 +11,15 @@ import { CortexProbe } from "../src/index.js";
 import { SwdMemory } from "../src/swd.js";
 
 const { values } = parseArgs({ options: {
-    serial: { type: "string" }, output: { type: "string" }, repeats: { type: "string", default: "20" }, "per-sample-stats": { type: "boolean" }
+    serial: { type: "string" }, output: { type: "string" }, repeats: { type: "string", default: "20" },
+    "per-sample-stats": { type: "boolean" }, "clock-hz": { type: "string", multiple: true }
 } });
 assert.match(values.serial ?? "", /^[0-9a-f]{16}$/i, "Select an explicit probe --serial");
 assert.ok(values.output, "Supply a new --output JSON path");
 const repeats = Number(values.repeats);
 assert.ok(Number.isInteger(repeats) && repeats >= 1 && repeats <= 1000, "--repeats must be 1-1000");
+const pioClocks = (values["clock-hz"] ?? []).map(Number);
+assert.ok(pioClocks.every(hz => Number.isInteger(hz) && hz >= 1000 && hz <= 5000000), "--clock-hz must be 1000-5000000");
 const root = new URL("../../targets/stm32f103c8/pinout-observer/", import.meta.url);
 const image = await readFile(new URL(".wicro/build/firmware.bin", root));
 const digest = (/** @type {Uint8Array} */ data) => createHash("sha256").update(data).digest("hex");
@@ -30,14 +33,15 @@ const report = {
 };
 let baselineSram;
 try {
-    for (const halfPeriodUs of [1, 2, 5, 10, 20]) {
+    const settings = (pioClocks.length ? pioClocks : [250000, 500000, 1000000, 2000000, 5000000]).map(clockHz => ({ clockHz }));
+    for (const options of settings) {
         const memory = new SwdMemory(probe);
-        const setting = { halfPeriodUs, nominalMaxClockHz: 500000 / halfPeriodUs, samples: /** @type {any[]} */ ([]),
+        const setting = { ...options, nominalMaxClockHz: options.clockHz, effectiveRequestedClockHz: 0, clockReductions: 0, samples: /** @type {any[]} */ ([]),
             elapsedMs: 0, success: 0, failures: 0, mismatches: 0, recoveries: 0, readRetries: 0, counters: /** @type {any} */ (null), error: /** @type {string|null} */ (null) };
         report.settings.push(setting);
         const start = performance.now();
         try {
-            await memory.open({ halfPeriodUs });
+            await memory.open(options);
             for (let iteration = 0; iteration < repeats; iteration++) {
                 for (const kind of ["dpid", "cpuid", "flash", "sram"]) {
                     const sample = { iteration, kind, elapsedMs: 0, value: /** @type {string|null} */ (null),
@@ -76,10 +80,12 @@ try {
             setting.elapsedMs = performance.now() - start;
             setting.recoveries = memory.recoveries;
             setting.readRetries = memory.readRetries;
+            setting.effectiveRequestedClockHz = memory.clockHz;
+            setting.clockReductions = memory.clockReductions;
             try { setting.counters = await memory.stats(); } catch { setting.counters = null; }
             await memory.close().catch(() => {});
         }
-        console.error(`${halfPeriodUs} us: ${setting.success} successful samples, ${setting.failures} failed, ${setting.mismatches} mismatches, ${setting.recoveries} recoveries`);
+        console.error(`${options.clockHz} Hz PIO (final request ${setting.effectiveRequestedClockHz} Hz): ${setting.success} successful samples, ${setting.failures} failed, ${setting.mismatches} mismatches, ${setting.recoveries} recoveries`);
     }
 } finally {
     await probe.close();

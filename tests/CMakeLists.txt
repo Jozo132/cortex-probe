@@ -10,13 +10,13 @@ if(MSVC)
 else()
 	set(PROBE_TEST_OPTIONS -Wall -Wextra -Werror -pedantic -UNDEBUG)
 endif()
-add_executable(probe_tests test_core.c ../firmware/swd/transfer.c ../firmware/swd/controller.c ../firmware/swd/bitbang.c ../firmware/protocol/wire.c
+add_executable(probe_tests test_core.c ../firmware/swd/transfer.c ../firmware/swd/controller.c ../firmware/protocol/wire.c
 						   ../firmware/protocol/dispatch.c ../firmware/resource/manager.c ../firmware/board/gpio_lease.c
 			   ../firmware/safety/session.c ../firmware/usb/dap.c ../firmware/scheduler/timing.c)
 target_include_directories(probe_tests PRIVATE ../firmware)
 target_compile_options(probe_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_core COMMAND probe_tests)
-add_executable(probe_connected_tests test_core.c ../firmware/swd/transfer.c ../firmware/swd/controller.c ../firmware/swd/bitbang.c ../firmware/protocol/wire.c
+add_executable(probe_connected_tests test_core.c ../firmware/swd/transfer.c ../firmware/swd/controller.c ../firmware/protocol/wire.c
 						   ../firmware/protocol/dispatch.c ../firmware/resource/manager.c ../firmware/board/gpio_lease.c
 			   ../firmware/safety/session.c ../firmware/usb/dap.c ../firmware/scheduler/timing.c)
 target_include_directories(probe_connected_tests PRIVATE ../firmware)
@@ -99,7 +99,7 @@ target_include_directories(probe_gpio_lease_tests PRIVATE ../firmware)
 target_compile_options(probe_gpio_lease_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_gpio_lease COMMAND probe_gpio_lease_tests)
 
-add_executable(probe_swd_gpio_tests test_swd_gpio.c ../firmware/swd/master.c ../firmware/swd/rp2350_gpio.c ../firmware/swd/controller.c ../firmware/swd/bitbang.c ../firmware/swd/transfer.c ../firmware/resource/manager.c ../firmware/safety/session.c ../firmware/protocol/wire.c ../firmware/usb/dap.c ../firmware/board/profile_a_input.c ../firmware/jtag/sequence.c)
+add_executable(probe_swd_gpio_tests test_swd_gpio.c ../firmware/swd/master.c ../firmware/swd/controller.c ../firmware/swd/transfer.c ../firmware/resource/manager.c ../firmware/safety/session.c ../firmware/protocol/wire.c ../firmware/usb/dap.c ../firmware/board/profile_a_input.c ../firmware/jtag/sequence.c)
 add_executable(probe_jtag_sequence_tests test_jtag_sequence.c ../firmware/jtag/sequence.c)
 target_include_directories(probe_jtag_sequence_tests PRIVATE ../firmware)
 target_compile_options(probe_jtag_sequence_tests PRIVATE ${PROBE_TEST_OPTIONS})

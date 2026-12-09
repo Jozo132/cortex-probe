@@ -1,6 +1,6 @@
 # Architecture and safety
 
-The instrument does not depend on Cortex-emu and does not assume target CPU architecture. Firmware integrates the board policy, resource manager, dispatcher and USB services in one foreground loop. TinyUSB owns USB interrupt delivery; application reservations are validated and committed in the same foreground context. Run time budgets cap Master input and Tunnel processing per pass and prioritize control over Tunnel and DAP. No target-facing debug, reset or programming operations are implemented.
+The instrument does not depend on Cortex-emu and does not assume target CPU architecture. Firmware integrates the board policy, resource manager, dispatcher and USB services in one foreground loop. TinyUSB owns USB interrupt delivery; application reservations are validated and committed in the same foreground context. Run time budgets cap Master input and Tunnel processing per pass and prioritize control over Tunnel and DAP. SWD and raw JTAG operations can access a connected target; reset and target programming are not implemented as dedicated firmware operations.
 
 ## USB allocation
 
@@ -12,7 +12,7 @@ Three USB functions occupy five USB interface descriptors because each CDC funct
 | Tunnel CDC ACM | 2, 3 | `83` | `04` | `84` |
 | CMSIS-DAP v2 | 4 | none | `05` | `85` |
 
-Bulk max packet 64 bytes; CDC notification max packet 8 bytes. Connected Profile A provides CMSIS-DAP v2 SWD, sharing exclusive ownership of GP16/17 with Master. Standalone firmware answers identification but refuses DAP connection. DAP does not drive NRST or implement JTAG or SWO. Neither Tunnel line coding nor handshake signals affect board pins; Tunnel discards input outside an authorized loopback. A USB transaction already submitted to the controller cannot necessarily be withdrawn when loopback is stopped.
+Bulk max packet 64 bytes; CDC notification max packet 8 bytes. Connected profiles provide CMSIS-DAP v2 SWD and explicit JTAG sequence commands, sharing exclusive debug-pin ownership with Master. DAP advertises SWD only; full JTAG debugging and SWO are not implemented. Standalone firmware answers identification but refuses DAP connection. DAP does not drive NRST. Neither Tunnel line coding nor handshake signals affect board pins; Tunnel discards input outside an authorized loopback. A USB transaction already submitted to the controller cannot necessarily be withdrawn when loopback is stopped.
 
 ## Prototype pin policy
 
@@ -29,7 +29,7 @@ The operator-reported harness has one nominal 470-ohm series resistor on each of
 | GPIO | Intended use | Prototype policy |
 | --- | --- | --- |
 | GP0-GP15 | Contiguous D0-D15 | Passive inputs, no pulls; only these accept passive leases |
-| GP16-GP19 | DIO/TMS, CLK/TCK, OUT/TDI, IN/TDO/SWO | GP16/17 drive only during an authorized SWD session; GP18/19 passive |
+| GP16-GP19 | DIO/TMS, CLK/TCK, OUT/TDI, IN/TDO/SWO | GP16/17 drive during authorized SWD; GP16/17/18 drive during authorized JTAG and GP19 is input-only |
 | GP20-GP22 | Internal I2C SDA/SCL, TARGET_RESET | Reserved, passive inputs |
 | GP23-GP25 | Button, LED 1, LED 2 | Reserved; passive unless explicitly configured for onboard use |
 | GP26-GP28 | AIN0, AIN1, VTREF | Reserved, passive inputs; no sensing enabled |

@@ -37,16 +37,22 @@ export class JtagTransport {
     constructor(probe) { this.#probe = probe; }
     get state() { return this.#state; }
 
-    async open({ halfPeriodUs = 10, signal } = {}) {
-        if (!Number.isInteger(halfPeriodUs) || halfPeriodUs < 1 || halfPeriodUs > 50)
+    async open({ halfPeriodUs, clockHz, signal } = {}) {
+        if (halfPeriodUs !== undefined && (!Number.isInteger(halfPeriodUs) || halfPeriodUs < 1 || halfPeriodUs > 50))
             throw new RangeError("JTAG half-period must be 1-50 microseconds");
+        if (clockHz !== undefined && (!Number.isInteger(clockHz) || clockHz < 1000 || clockHz > 5000000))
+            throw new RangeError("PIO JTAG clock must be 1000-5000000 Hz");
+        if (clockHz !== undefined && halfPeriodUs !== undefined) throw new RangeError("Select either JTAG half-period or PIO clock");
         if (this.#opened || this.#busy) throw new Error("JTAG transport is already in use");
         signal?.throwIfAborted();
         this.#busy = true;
         try {
-            const options = Buffer.alloc(8);
+            if (clockHz !== undefined && (await this.#probe.system.capabilities()).jtagPioClock !== true)
+                throw new Error("Probe does not support configurable PIO JTAG");
+            const options = Buffer.alloc(clockHz === undefined ? 8 : 12);
             options.writeUInt32LE(30000);
-            options.writeUInt32LE(halfPeriodUs, 4);
+            if (clockHz === undefined) options.writeUInt32LE(halfPeriodUs ?? 10, 4);
+            else options.writeUInt32LE(clockHz, 8);
             await this.#probe.request(0x0410, options);
             this.#opened = true;
         } finally {

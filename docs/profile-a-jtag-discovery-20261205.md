@@ -33,6 +33,14 @@ node host/cli/jtag-profile-a.js --serial 06CA3118C2203560 --output "build/jtag-p
 
 This verifies raw JTAG IDCODE discovery, not Arm core debugging over JTAG. Full CMSIS-DAP JTAG capability remains unadvertised. No package-matched ST BSDL was supplied. The next milestone needs the original ST boundary-scan description for the fitted `STM32F103C8T6`, medium-density device in LQFP48, with the package map and IDCODE matching the measured boundary TAP. BSDL hash, SAMPLE/PRELOAD decoding, and driven D0-D15 pin-map qualification were not obtained.
 
+## PIO JTAG Follow-up
+
+On 2026-12-09, the same probe and STM32 UID were tested with the reported Profile A2 variant and installed PIO-only build `pio-native-20261209`. The A2 descriptor retains GP16/17/18/19 as TMS/TCK/TDI/TDO; only GP11 was reported moved. Preflight verified the pinned observer and locked flash over SWD, passive probe pins, the runtime routes and A2 pin map, and PA15/PB3 GPIO input configurations. The firmware does not measure voltage or independently establish continuity.
+
+Master JTAG captured the same two IDCODEs and all-one tail twice at a requested 50 kHz. At each requested rate of 250 kHz, 1 MHz, 2 MHz, 3 MHz and 5 MHz, eight reset-selected 96-bit IDCODE scans and eight 66-bit two-TAP BYPASS pattern scans passed. The BYPASS checks exercised TDI and TDO across both TAPs. Explicit CMSIS-DAP JTAG connect and sequence commands passed four IDCODE and four BYPASS scans at each of 1 MHz and 5 MHz. After every rate, the probe released JTAG, reacquired SWD, verified the exact observer and locked flash, received a fresh mailbox acknowledgement, and left all GPIOs passive.
+
+The requested clocks are nominal, not independently measured waveforms. These short tests do not establish maximum reliable speed, long-duration stability, boundary-scan sampling, or Arm debugging over JTAG. CMSIS-DAP still advertises SWD only; its explicit JTAG sequence commands were exercised directly and may not be discovered by standard clients.
+
 ## Boundary sampling follow-up
 
 The requested [ST STM32F1 BSDL archive](https://www.st.com/resource/en/bsdl_model/stm32f1_bsdl.zip?download=true) did not return any bytes: HTTP/2 ended with `INTERNAL_ERROR`, and HTTP/1.1 timed out. No vendor file, member name, entity, or hash was verified. The loader and opt-in passive SAMPLE path passed 13 focused tests using authored synthetic BSDL and capture values. Those include package, ID and pin-map rejection, one-bit Cortex-M3 BYPASS alignment, a wrong-map diagnostic, and SWD postflight. No synthetic opcode or cell map was used on hardware.

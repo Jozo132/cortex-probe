@@ -30,7 +30,7 @@ const { values } = parseArgs({ options: {
     "expected-image-sha256": { type: "string" }, "agent-dir": { type: "string" },
     "expected-agent-template-sha256": { type: "string" }, "span-start": { type: "string" },
     "span-length": { type: "string" }, mode: { type: "string" }, "confirm-write": { type: "boolean" },
-    output: { type: "string" }, "half-period-us": { type: "string" }, "probe-profile": { type: "string" },
+    output: { type: "string" }, "half-period-us": { type: "string" }, "swd-clock-hz": { type: "string" }, "probe-profile": { type: "string" },
     "discard-sram-on-reset": { type: "boolean" }
 } });
 
@@ -47,8 +47,12 @@ for (const name of ["serial", "expected-uid", "image", "expected-image-sha256", 
 }
 assert.match(values["expected-agent-template-sha256"], /^[0-9a-f]{64}$/i, "Expected agent-template SHA-256 must be 64 hex digits");
 assert.match(values["expected-image-sha256"], /^[0-9a-f]{64}$/i, "Expected image SHA-256 must be 64 hex digits");
-const halfPeriodUs = values["half-period-us"] === undefined ? 2 : parseInteger(values["half-period-us"], "SWD half-period");
-assert.ok(halfPeriodUs >= 1 && halfPeriodUs <= 5, "SWD half-period must be 1-5 microseconds");
+assert.ok(!(values["half-period-us"] && values["swd-clock-hz"]), "Select either --half-period-us or --swd-clock-hz");
+const swdClockHz = values["swd-clock-hz"] === undefined ? undefined : parseInteger(values["swd-clock-hz"], "PIO SWD clock");
+const halfPeriodUs = swdClockHz === undefined ? (values["half-period-us"] === undefined ? 2 : parseInteger(values["half-period-us"], "SWD half-period")) : undefined;
+assert.ok(halfPeriodUs === undefined || (halfPeriodUs >= 1 && halfPeriodUs <= 5), "SWD half-period must be 1-5 microseconds");
+assert.ok(swdClockHz === undefined || (swdClockHz >= 1000 && swdClockHz <= 5000000), "PIO SWD clock must be 1000-5000000 Hz");
+const swdOptions = swdClockHz === undefined ? { halfPeriodUs } : { clockHz: swdClockHz };
 const probeProfile = values["probe-profile"] ?? "blackpill-bluepill-profile-a";
 assert.ok(["blackpill-bluepill-profile-a", "blackpill-connected"].includes(probeProfile), "Select a connected probe profile");
 
@@ -128,7 +132,11 @@ const phaseMemory = (phase, caller) => new class extends SwdMemory {
 
     async close() {
         try {
-            if (this.acquired) swdTraffic[phase].firmware = await this.stats();
+            if (this.acquired) {
+                swdTraffic[phase].effectiveRequestedClockHz = this.clockHz;
+                swdTraffic[phase].clockReductions = this.clockReductions;
+                swdTraffic[phase].firmware = await this.stats();
+            }
         } finally {
             await super.close();
             activeTraffic = undefined;
@@ -149,7 +157,7 @@ try {
     for (let pin = 0; pin <= 28; pin++) {
         assert.equal((await probe.gpio.status(pin)).driver, 0, `GP${pin} has an active drive owner`);
     }
-    await preflightMemory.open({ halfPeriodUs });
+    await preflightMemory.open(swdOptions);
     assert.equal(await preflightMemory.read32(STM32F103C8_LAYOUT.deviceIdAddress), policy.deviceId, "Unexpected STM32F1 debug ID");
     assert.equal((await preflightMemory.readMemory(STM32F103C8_LAYOUT.uidAddress, 12)).toString("hex"),
         authorization.expectedUid, "Unexpected STM32 UID");
@@ -175,6 +183,7 @@ try {
         request,
         memory,
         halfPeriodUs,
+        swdClockHz,
         resetObserverAfterAgent: values["discard-sram-on-reset"] === true,
         discardSramOnReset: values["discard-sram-on-reset"] === true,
         timeoutMs: 30000,
@@ -197,7 +206,7 @@ try {
 
     progress.phase("flash agent postflight");
     verificationMemory = phaseMemory("postflight", "flash CLI");
-    await verificationMemory.open({ halfPeriodUs });
+    await verificationMemory.open(swdOptions);
     const postflightStarted = performance.now();
     assert.equal(await verificationMemory.read32(STM32F103C8_LAYOUT.deviceIdAddress), policy.deviceId);
     assert.equal((await verificationMemory.readMemory(STM32F103C8_LAYOUT.uidAddress, 12)).toString("hex"),

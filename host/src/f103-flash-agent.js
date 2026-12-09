@@ -188,6 +188,8 @@ export function createBufferedSramMemory(memory) {
 
     return Object.freeze({
         probe: memory.probe,
+        get clockHz() { return memory.clockHz; },
+        get clockReductions() { return memory.clockReductions; },
         flushWrites: flush,
         open: async options => {
             if (closed) throw new Error("Cannot reopen a closed buffered SRAM session");

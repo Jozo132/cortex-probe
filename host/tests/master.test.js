@@ -21,6 +21,31 @@ import { busPatterns, checkWaveform, expectedAlu } from "../cli/characterize.js"
 
 /** @typedef {import('../src/wire.js').Packet} Packet */
 
+test("SWD PIO clock is opt-in and capability-gated", async () => {
+    const begins = [];
+    let supported = true;
+    const probe = {
+        system: { info: async () => ({ profile: "blackpill-connected" }),
+            capabilities: async () => ({ swd: true, swdPioClock: supported }) },
+        request: async (/** @type {number} */ command, /** @type {Buffer} */ payload) => {
+            if (command === 0x0400) { begins.push(Buffer.from(payload)); throw new Error("begin captured"); }
+            throw new Error("unexpected command");
+        }
+    };
+    const memory = new SwdMemory(/** @type {any} */ (probe));
+    await assert.rejects(memory.open({ clockHz: 5000000 }), /begin captured/);
+    assert.equal(begins[0].length, 12);
+    assert.equal(begins[0].readUInt32LE(0), 30000);
+    assert.equal(begins[0].readUInt32LE(4), 0);
+    assert.equal(begins[0].readUInt32LE(8), 5000000);
+    await assert.rejects(memory.open({ clockHz: 999 }), RangeError);
+    await assert.rejects(memory.open({ clockHz: 5000001 }), RangeError);
+    await assert.rejects(memory.open({ clockHz: 1000, halfPeriodUs: 1 }), RangeError);
+    supported = false;
+    await assert.rejects(memory.open({ clockHz: 1000 }), /does not support/);
+    assert.equal(begins.length, 1);
+});
+
 test("characterization patterns are distinct and waveform checks reject unstable settled values", () => {
     const seed = 0x6d2b79f5;
     const { fixed, random } = busPatterns(seed);
@@ -57,6 +82,88 @@ test("SWD recovery does not repeat an uncertain write", async () => {
     await assert.rejects(memory.transfer(true, false, 12, 0x1234), /SWD transfer failed/);
     assert.equal(failedWrites, 1);
     assert.equal(selections, 1);
+});
+
+test("SWD backs off responding errors without replaying an uncertain write", async () => {
+    const speeds = [], probeStatuses = [3, 4, 0];
+    let writes = 0, selections = 0;
+    const probe = { safety: { keepalive: async () => {} }, request: async (/** @type {number} */ command, /** @type {Buffer} */ payload) => {
+        if (command === 0x0405) { speeds.push(payload.readUInt32LE()); return Buffer.alloc(0); }
+        if (command === 0x0401) { selections++; return Buffer.alloc(5); }
+        const reply = Buffer.alloc(5);
+        if (payload[0] === 1 && payload[1] === 0 && payload[2] === 12) { writes++; reply[0] = 3; }
+        if (payload[0] === 0 && payload[1] === 1 && payload[2] === 0) {
+            reply[0] = probeStatuses.shift() ?? 0;
+            if (!reply[0]) reply.writeUInt32LE(0x1ba01477, 1);
+        }
+        return reply;
+    } };
+    const memory = new SwdMemory(/** @type {any} */ (probe));
+    memory.adaptiveClock = true; memory.clockHz = 1000000; memory.lastKeepalive = performance.now();
+    await assert.rejects(memory.transfer(true, false, 12, 0x1234), /SWD transfer failed/);
+    assert.deepEqual(speeds, [800000, 640000, 512000]);
+    assert.equal(memory.clockHz, 512000);
+    assert.equal(memory.clockReductions, 3);
+    assert.equal(writes, 1);
+    assert.equal(selections, 3);
+});
+
+test("SWD stops on no response and limits reductions to five", async () => {
+    const speeds = [];
+    let status = 8, selections = 0, transfers = 0;
+    const probe = { safety: { keepalive: async () => {} }, request: async (/** @type {number} */ command, /** @type {Buffer} */ payload) => {
+        if (command === 0x0405) { speeds.push(payload.readUInt32LE()); return Buffer.alloc(0); }
+        if (command === 0x0401) { selections++; return Buffer.alloc(5); }
+        transfers++;
+        return Buffer.from([status, 0, 0, 0, 0]);
+    } };
+    const memory = new SwdMemory(/** @type {any} */ (probe));
+    memory.adaptiveClock = true; memory.clockHz = 1000000; memory.lastKeepalive = performance.now();
+    await assert.rejects(memory.transfer(false, true, 0), /SWD transfer failed: 8/);
+    assert.equal(transfers, 1);
+    assert.equal(selections, 0);
+    assert.deepEqual(speeds, []);
+    status = 3;
+    await assert.rejects(memory.transfer(false, true, 0), AggregateError);
+    assert.deepEqual(speeds, [800000, 640000, 512000, 409600, 327680]);
+    assert.equal(selections, 5);
+    assert.equal(memory.clockReductions, 5);
+});
+
+test("SWD memory reads do not retry an unresponsive target", async () => {
+    let transfers = 0;
+    const probe = { safety: { keepalive: async () => {} }, request: async () => {
+        transfers++;
+        return Buffer.from([8, 0, 0, 0, 0]);
+    } };
+    const memory = new SwdMemory(/** @type {any} */ (probe));
+    memory.adaptiveClock = true; memory.clockHz = 1000000; memory.lastKeepalive = performance.now();
+    await assert.rejects(memory.readMemory(0x08000000, 4), /SWD transfer failed: 8/);
+    assert.equal(transfers, 1);
+    assert.equal(memory.readRetries, 0);
+});
+
+test("SWD releases its lease after an unresponsive open but not after a conflict", async () => {
+    let releases = 0, transfers = 0, conflict = false;
+    const probe = {
+        system: { info: async () => ({ profile: "blackpill-connected" }),
+            capabilities: async () => ({ swd: true, swdAdaptiveClock: true }) },
+        safety: { release: async () => { releases++; } },
+        request: async command => {
+            if (command === 0x0400 && conflict) throw new Error("conflict");
+            if (command === 0x0402) { transfers++; return Buffer.from([8, 0, 0, 0, 0]); }
+            return command === 0x0401 ? Buffer.alloc(5) : Buffer.alloc(0);
+        }
+    };
+    const memory = new SwdMemory(/** @type {any} */ (probe));
+    await assert.rejects(memory.open(), /SWD transfer failed: 8/);
+    assert.equal(transfers, 1);
+    assert.equal(releases, 1);
+    await memory.close();
+    conflict = true;
+    await assert.rejects(memory.open(), /conflict/);
+    await memory.close();
+    assert.equal(releases, 1);
 });
 
 test("SWD batch failure resynchronizes without replaying writes", async () => {
@@ -116,6 +223,7 @@ test("SWD flash reads restart after a recovered bad ACK", async () => {
 
 test("SWD batches preserve posted reads across chunk boundaries", async () => {
     let address = 0, posted = 0, batches = 0;
+    const addresses = [];
     const probe = { safety: { keepalive: async () => {} }, request: async (/** @type {number} */ command, /** @type {Buffer} */ payload) => {
         if (command === 0x0402) return Buffer.alloc(5);
         assert.equal(command, 0x0404);
@@ -123,10 +231,13 @@ test("SWD batches preserve posted reads across chunk boundaries", async () => {
         const reply = Buffer.alloc(1 + payload[0] * 5); reply[0] = payload[0];
         for (let index = 0; index < payload[0]; index++) {
             const offset = 1 + index * 7, ap = payload[offset], read = payload[offset + 1], reg = payload[offset + 2];
-            if (ap && !read && reg === 4) address = payload.readUInt32LE(offset + 3);
+            if (ap && !read && reg === 4) {
+                address = payload.readUInt32LE(offset + 3);
+                addresses.push(address);
+            }
             if (ap && read && reg === 12) {
                 reply.writeUInt32LE(posted, 2 + index * 5);
-                posted = address; address += 4;
+                posted = address; address = (address & ~1023) | ((address + 4) & 1023);
             }
             if (!ap && read && reg === 12) reply.writeUInt32LE(posted, 2 + index * 5);
         }
@@ -137,6 +248,38 @@ test("SWD batches preserve posted reads across chunk boundaries", async () => {
     const result = await memory.readMemory(0x080003f0, 80);
     for (let index = 0; index < 20; index++) assert.equal(result.readUInt32LE(index * 4), 0x080003f0 + index * 4);
     assert.equal(batches, 3);
+    assert.deepEqual(addresses, [0x080003f0, 0x08000400]);
+});
+
+test("SWD batched reads reset the address after a partially completed retry", async () => {
+    let address = 0, posted = 0, calls = 0;
+    const addresses = [];
+    const memory = new SwdMemory(/** @type {any} */ ({}));
+    memory.batchEnabled = true;
+    memory.setCsw = async () => {};
+    memory.batch = async operations => {
+        calls++;
+        assert.ok(operations.length <= 16);
+        const values = [];
+        for (const operation of operations) {
+            if (operation.ap && !operation.read && operation.address === 4) {
+                address = operation.value;
+                addresses.push(address);
+            }
+            values.push(posted);
+            if (operation.ap && operation.read && operation.address === 12) {
+                posted = address;
+                address += 4;
+                if (calls === 2) throw new Error("partially completed read");
+            }
+        }
+        return values;
+    };
+    const result = await memory.readMemory(0x08000000, 116);
+    for (let index = 0; index < 29; index++) assert.equal(result.readUInt32LE(index * 4), 0x08000000 + index * 4);
+    assert.deepEqual(addresses, [0x08000000, 0x08000038]);
+    assert.equal(memory.readRetries, 1);
+    assert.equal(calls, 4);
 });
 
 test("STM32 programmer restricts writes to the observer and permitted controls", async () => {

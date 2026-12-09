@@ -212,6 +212,15 @@ test("runs a pinned SRAM image, verifies its result, and restores observer SRAM/
     assert.equal(digest(fixture.sram.subarray(0x400, 0x5000)), digest(fixture.beforeAgentWorkspace));
 });
 
+test("passes an opt-in PIO clock through the SRAM runner", async () => {
+    const fixture = createFixture();
+    const result = await runSramAgent(optionsFor(fixture, { swdClockHz: 500000 }));
+    assert.deepEqual(fixture.debug.openOptions, { clockHz: 500000 });
+    assert.deepEqual(result.swd, { clockHz: 500000 });
+    await assert.rejects(runSramAgent(optionsFor(createFixture(), { swdClockHz: 999 })), /PIO SWD clock/);
+    await assert.rejects(runSramAgent(optionsFor(createFixture(), { swdClockHz: 500000, halfPeriodUs: 1 })), /either SWD/);
+});
+
 test("hands off a running hardware fixture, restores SRAM and resets to the locked pinned observer", async () => {
     const fixture = createFixture();
     const read32 = fixture.memory.read32;

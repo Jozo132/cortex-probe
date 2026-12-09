@@ -77,9 +77,11 @@ add_executable(cortex_probe firmware/main.c firmware/board/onboard.c firmware/bo
                firmware/resource/pio_dma.c firmware/macro/module.c firmware/macro/runtime.c
                firmware/scheduler/io_pulse.c firmware/scheduler/edge_capture.c)
 if(PROBE_PROFILE_CONNECTED)
-    target_sources(cortex_probe PRIVATE firmware/swd/master.c firmware/swd/rp2350_gpio.c
-                   firmware/swd/bitbang.c firmware/swd/transfer.c firmware/swd/controller.c firmware/jtag/sequence.c
+    target_sources(cortex_probe PRIVATE firmware/swd/master.c
+                   firmware/swd/rp2350_pio.c firmware/swd/transfer.c firmware/swd/controller.c firmware/jtag/sequence.c
                    firmware/analyzer/stimulus.c firmware/analyzer/cnc_run.c firmware/analyzer/cnc_plant.c)
+    pico_generate_pio_header(cortex_probe ${CMAKE_CURRENT_LIST_DIR}/firmware/swd/swd_bits.pio)
+    pico_generate_pio_header(cortex_probe ${CMAKE_CURRENT_LIST_DIR}/firmware/jtag/jtag_bits.pio)
 endif()
 configure_file(firmware/protocol/build_id.h.in generated/build_id.h @ONLY)
 target_include_directories(cortex_probe PRIVATE firmware firmware/usb "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -132,8 +134,7 @@ pico_enable_stdio_usb(cortex_probe 0)
 pico_enable_stdio_uart(cortex_probe 0)
 pico_add_extra_outputs(cortex_probe)
 
-add_library(probe_swd_compilecheck OBJECT EXCLUDE_FROM_ALL firmware/swd/rp2350_gpio.c
-            firmware/swd/bitbang.c firmware/swd/transfer.c firmware/swd/controller.c)
+add_library(probe_swd_compilecheck OBJECT EXCLUDE_FROM_ALL firmware/swd/transfer.c firmware/swd/controller.c)
 target_include_directories(probe_swd_compilecheck PRIVATE $<TARGET_PROPERTY:cortex_probe,INCLUDE_DIRECTORIES>)
 target_compile_definitions(probe_swd_compilecheck PRIVATE $<TARGET_PROPERTY:cortex_probe,COMPILE_DEFINITIONS>)
 target_compile_options(probe_swd_compilecheck PRIVATE -Wall -Wextra -Werror)
