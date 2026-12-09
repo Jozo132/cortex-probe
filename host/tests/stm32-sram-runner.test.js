@@ -229,6 +229,35 @@ test("hands off a running hardware fixture, restores SRAM and resets to the lock
     assert.ok(fixture.sram.subarray(0x400, 0x5000).equals(fixture.beforeAgentWorkspace));
 });
 
+test("explicit discard mode verifies before reset without restoring SRAM", async () => {
+    const fixture = createFixture();
+    const read32 = fixture.memory.read32;
+    const readMemory = fixture.memory.readMemory;
+    let fullSramReads = 0;
+    fixture.memory.read32 = async address => address === 0x40022010 ? 0x80 : read32(address);
+    fixture.memory.readMemory = async (address, length) => {
+        if (address === layout.sramBase && length === layout.sramSize) fullSramReads++;
+        return readMemory.call(fixture.memory, address, length);
+    };
+    let verified = false;
+    const result = await runSramAgent(optionsFor(fixture, { resetObserverAfterAgent: true, discardSramOnReset: true,
+        beforeObserverResume: async () => { assert.equal(fixture.debug.halted, true); verified = true; } }));
+    assert.equal(verified, true);
+    assert.equal(result.cleanup, "sram-discarded-locked-pinned-flash-observer-reset-and-acknowledged");
+    assert.equal(fixture.debug.resetCount, 1);
+    assert.equal(fixture.debug.residentRestoreCount, 0);
+    assert.equal(fullSramReads, 0);
+    assert.notDeepEqual(fixture.sram.subarray(0x400, 0x5000), fixture.beforeAgentWorkspace);
+    await assert.rejects(runSramAgent(optionsFor(createFixture(), { discardSramOnReset: true })), /pre-resume verification/);
+});
+
+test("discard mode does not reset when pre-resume verification fails", async () => {
+    const fixture = createFixture();
+    await assert.rejects(runSramAgent(optionsFor(fixture, { resetObserverAfterAgent: true, discardSramOnReset: true,
+        beforeObserverResume: async () => { throw new Error("verification failed"); } })), /recovery failed/);
+    assert.equal(fixture.debug.resetCount, 0);
+});
+
 test("runs resident A-B-A batches with one upload, verified sequence handshakes, and one restoration", async () => {
     const fixture = createFixture({ residentMode: true });
     const dmaCases = [[1, 1], [2, 2], [4, 1], [31, 2], [64, 1], [127, 2], [255, 1], [256, 2]];

@@ -47,3 +47,26 @@ node host/cli/run-f103-flash-agent.js --serial "$serial" --expected-uid "$uid" -
 ```
 
 Every job preflights the full seven-page snapshot and erased padding. The host independently verifies all seven pages and the lock before resuming the observer, then reacquires SWD for a postflight readback. Reports include phase times, SWD requests and transactions, flash operation counts, readback digests, and cleanup outcome.
+
+For the runtime-connected A2 fixture, select `--probe-profile blackpill-connected`. The optional `--half-period-us 1` setting has been tested on the identified probe and target; the default remains 2 us for other setups. `--discard-sram-on-reset` explicitly discards target SRAM and core state, then resets the target instead of snapshotting and restoring them. It is suitable only when losing the running application's state is acceptable. The exact flash image, page tail and controller lock are still independently checked before reset and again after reconnect; a failed pre-reset check prevents reset. Neither flag changes flash authorization, the allowed image, or the required `--confirm-write` for mutation.
+
+With the variables above, the verified fast rewrite is:
+
+```sh
+node host/cli/run-f103-flash-agent.js --serial "$serial" --probe-profile blackpill-connected \
+  --expected-uid "$uid" --image "$image" --expected-image-sha256 "$image_sha" --agent-dir "$agent" \
+  --expected-agent-template-sha256 "$agent_template_sha" --span-start 0x08000000 --span-length 6956 \
+  --mode rewrite --confirm-write --half-period-us 1 --discard-sram-on-reset --output /tmp/f103-fast-rewrite.json
+```
+
+## Connected A2 Timing
+
+On 2026-12-09, the same identified target and 6,956-byte observer were rewritten over seven pages with full readback, once per setting. Probe `06CA3118C2203560` ran `abi3-connected-20261209`. Times include preflight, agent upload and verification, execution, pre-reset verification, observer liveness and postflight verification.
+
+| SWD half-period | Target state | End-to-end | Verified throughput | SWD transactions |
+| --- | --- | ---: | ---: | ---: |
+| 2 us | Preserve SRAM and core | 9.93 s | 0.684 KiB/s | 35,436 |
+| 1 us | Preserve SRAM and core | 6.11 s | 1.112 KiB/s | 35,616 |
+| 1 us | Discard SRAM and reset | 3.34 s | 2.034 KiB/s | 17,443 |
+
+Each rewrite erased seven pages and programmed 3,478 halfwords; all full-page checks matched, the flash controller was locked, the observer acknowledged, and no SWD WAIT, fault, parity, bad-ACK or I/O errors were recorded. These single-run results are for this pinned observer and fixture, not a general-purpose flashing throughput claim.

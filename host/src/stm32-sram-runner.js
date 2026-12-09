@@ -489,7 +489,7 @@ async function executeResidentJobs(memory, addresses, jobs, jobTimeoutMs, sessio
  * connect?: (options: {serial: string}) => Promise<import('./index.js').CortexProbe>, halfPeriodUs?: number,
  * timeoutMs?: number, pollIntervalMs?: number, observerTimeoutMs?: number,
  * request?: Buffer, quietMs?: number, beforeObserverResume?: (memory: import('./swd.js').SwdMemory) => Promise<void>,
- * afterAgentStart?: (memory: import('./swd.js').SwdMemory) => Promise<void>, resetObserverAfterAgent?: boolean,
+ * afterAgentStart?: (memory: import('./swd.js').SwdMemory) => Promise<void>, resetObserverAfterAgent?: boolean, discardSramOnReset?: boolean,
  * progress?: ReturnType<typeof import('./campaign-progress.js').createCampaignProgress>}} options
  */
 async function runSramAgentTransaction(options, residentJobs = null) {
@@ -509,6 +509,9 @@ async function runSramAgentTransaction(options, residentJobs = null) {
     const quietMs = options.quietMs ?? 0;
     const jobTimeoutMs = options.jobTimeoutMs ?? 5000;
     const sessionTimeoutMs = options.sessionTimeoutMs ?? 60000;
+    if (options.discardSramOnReset && (!options.resetObserverAfterAgent || typeof options.beforeObserverResume !== "function")) {
+        throw new Error("Discarding SRAM requires an explicit observer reset and pre-resume verification");
+    }
     boundedInteger(quietMs, "Quiet interval", 0, timeoutMs - 1);
     boundedInteger(observerTimeoutMs, "Observer timeout", 10, 5000);
     if (residentJobs) {
@@ -547,7 +550,7 @@ async function runSramAgentTransaction(options, residentJobs = null) {
     let cleanup = "not-started";
 
     try {
-        progress?.phase("fixture preflight and SRAM snapshot");
+        progress?.phase(options.discardSramOnReset ? "fixture preflight (SRAM will be discarded)" : "fixture preflight and SRAM snapshot");
         if (!memory) {
             probe = await (options.connect ?? (args => CortexProbe.connect(args)))({ serial: options.serial });
             memory = createMemory(probe);
@@ -573,12 +576,14 @@ async function runSramAgentTransaction(options, residentJobs = null) {
         await waitHalt(memory, 2000, pollIntervalMs);
         halted = true;
         haltRequested = false;
-        savedRegisters = [];
-        for (const index of CORE_REGISTERS) {
-            savedRegisters[index] = await readRegister(memory, index, 1000, pollIntervalMs);
+        if (!options.discardSramOnReset) {
+            savedRegisters = [];
+            for (const index of CORE_REGISTERS) {
+                savedRegisters[index] = await readRegister(memory, index, 1000, pollIntervalMs);
+            }
+            savedVtor = await memory.read32(STM32F103C8_LAYOUT.vtor);
+            sramSnapshot = await memory.readMemory(STM32F103C8_LAYOUT.sramBase, STM32F103C8_LAYOUT.sramSize);
         }
-        savedVtor = await memory.read32(STM32F103C8_LAYOUT.vtor);
-        sramSnapshot = await memory.readMemory(STM32F103C8_LAYOUT.sramBase, STM32F103C8_LAYOUT.sramSize);
 
         progress?.phase("uploading and verifying fixture");
         const paddedImage = Buffer.alloc(paddedLength);
@@ -651,17 +656,24 @@ async function runSramAgentTransaction(options, residentJobs = null) {
     }
 
     if (memory && (halted || haltRequested || modified)) {
-        progress?.phase("restoring target and verifying observer");
+        progress?.phase(options.discardSramOnReset ? "verifying flash and resetting observer" : "restoring target and verifying observer");
         try {
             if (modified && options.resetObserverAfterAgent) {
+                if (!((await memory.read32(STM32F103C8_LAYOUT.dhcsr)) & DHCSR_HALTED)) {
+                    await memory.write32(STM32F103C8_LAYOUT.dhcsr, DHCSR_HALT);
+                    await waitHalt(memory, 2000, pollIntervalMs);
+                }
                 await options.beforeObserverResume?.(memory);
-                assert.ok(sramSnapshot, "Missing fixture SRAM snapshot");
-                await restoreSram(memory, sramSnapshot, 2000, pollIntervalMs);
+                if (!options.discardSramOnReset) {
+                    assert.ok(sramSnapshot, "Missing fixture SRAM snapshot");
+                    await restoreSram(memory, sramSnapshot, 2000, pollIntervalMs);
+                }
                 await resetToObserver({ memory, observerImage: options.observerImage, observerSha256: options.observerSha256,
                     expectedUid: options.expectedUid, expectedDeviceId, expectedClockHz, timeoutMs: 5000,
                     pollIntervalMs, observerTimeoutMs });
                 assert.ok((await memory.read32(0x40022010)) & 0x80, "Observer flash controller is not locked");
-                cleanup = "full-sram-restored-and-locked-pinned-flash-observer-acknowledged";
+                cleanup = options.discardSramOnReset ? "sram-discarded-locked-pinned-flash-observer-reset-and-acknowledged" :
+                    "full-sram-restored-and-locked-pinned-flash-observer-acknowledged";
             } else if (modified && sramSnapshot && savedRegisters) {
                 await options.beforeObserverResume?.(memory);
                 await restoreAndResume({ memory, registers: savedRegisters, vtor: savedVtor, sram: sramSnapshot,

@@ -30,7 +30,8 @@ const { values } = parseArgs({ options: {
     "expected-image-sha256": { type: "string" }, "agent-dir": { type: "string" },
     "expected-agent-template-sha256": { type: "string" }, "span-start": { type: "string" },
     "span-length": { type: "string" }, mode: { type: "string" }, "confirm-write": { type: "boolean" },
-    output: { type: "string" }, "half-period-us": { type: "string" }
+    output: { type: "string" }, "half-period-us": { type: "string" }, "probe-profile": { type: "string" },
+    "discard-sram-on-reset": { type: "boolean" }
 } });
 
 function parseInteger(text, label) {
@@ -48,6 +49,8 @@ assert.match(values["expected-agent-template-sha256"], /^[0-9a-f]{64}$/i, "Expec
 assert.match(values["expected-image-sha256"], /^[0-9a-f]{64}$/i, "Expected image SHA-256 must be 64 hex digits");
 const halfPeriodUs = values["half-period-us"] === undefined ? 2 : parseInteger(values["half-period-us"], "SWD half-period");
 assert.ok(halfPeriodUs >= 1 && halfPeriodUs <= 5, "SWD half-period must be 1-5 microseconds");
+const probeProfile = values["probe-profile"] ?? "blackpill-bluepill-profile-a";
+assert.ok(["blackpill-bluepill-profile-a", "blackpill-connected"].includes(probeProfile), "Select a connected probe profile");
 
 const image = await readFile(resolve(values.image));
 const authorization = validateFlashAuthorization({
@@ -163,6 +166,7 @@ try {
         progress,
         serial: authorization.serial,
         expectedUid: authorization.expectedUid,
+        expectedProbeProfile: probeProfile,
         image: agentImage,
         expectedAgentSha256: agentSha256,
         observerImage: image,
@@ -171,6 +175,8 @@ try {
         request,
         memory,
         halfPeriodUs,
+        resetObserverAfterAgent: values["discard-sram-on-reset"] === true,
+        discardSramOnReset: values["discard-sram-on-reset"] === true,
         timeoutMs: 30000,
         pollIntervalMs: 2,
         quietMs: 100,
@@ -211,6 +217,9 @@ try {
         recordedAt: new Date().toISOString(),
         mode: authorization.mode,
         probeSerial: authorization.serial,
+        probeProfile,
+        swd: capture.swd,
+        targetState: values["discard-sram-on-reset"] ? "discard-sram-and-reset" : "preserve-sram-and-core",
         targetUid: authorization.expectedUid,
         deviceId: policy.deviceId,
         imageSha256: authorization.imageSha256,
