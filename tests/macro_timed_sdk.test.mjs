@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CortexProbe, ProbeError } from '../host/src/index.js';
+import { CortexProbe, ProbeError, executeMatrix, planMatrix } from '../host/src/index.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const flags = ['-mcpu=cortex-m33', '-mthumb', '-mfloat-abi=soft', '-Os', '-ffreestanding',
@@ -360,6 +360,28 @@ test('Master executes ABI 3 Thumb code with named inputs and reset globals', { t
                 assert.equal((await probe.macros.poll(id)).state, 'done');
                 assert.deepEqual(await probe.macros.resultsV3(id), { total: 19, observed: 4 });
             }
+            stage = 'matrix runner';
+            await probe.macros.unload();
+            await probe.safety.release();
+            const pads = Array(16).fill(0); pads[1] = 11; pads[2] = 12;
+            let matrixPolls = 0;
+            const matrixProbe = { safety: probe.safety, system: { getPinout: async () => ({ name: 'fixture', pads }) },
+                macros: { ...probe.macros, poll: async id => {
+                    if (++matrixPolls % 2 === 0) await probe.request(0x06ff, Buffer.alloc(9));
+                    return probe.macros.poll(id);
+                } } };
+            const matrix = planMatrix({ version: 1, fixtureId: 'fixture', seed: 42, iterations: 2,
+                pins: [{ id: 'one', channel: 1, packagePin: 11, access: 'observe' },
+                    { id: 'two', channel: 2, packagePin: 12, access: 'observe' }], selectedPins: ['one'],
+                features: [{ id: 'counter', peripheral: 'GPIO', module: 'counter', bindings: { first: 'one', second: 'two' },
+                    parameters: { weight: { values: [3] } }, capture: { hz: 10000, samples: 4 }, checks: { total: { equals: 19 } } }] });
+            const matrixReport = await executeMatrix(matrixProbe, matrix, async () => bytes);
+            assert.deepEqual(matrixReport.cases.map(item => item.outcome), ['pass', 'pass']);
+            assert.equal(matrixReport.timing[0].executed, 2);
+            assert.equal(matrixReport.timing[0].polls, 4);
+            await probe.safety.observe(15000);
+            assert.equal((await probe.macros.inspect()).module, null);
+            await probe.macros.load(bytes);
             stage = 'persistent library';
             assert.equal((await probe.bench.capabilities()).writable, true);
             await probe.bench.saveModule();

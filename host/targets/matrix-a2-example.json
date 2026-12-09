@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "fixtureId": "blackpill-bluepill-profile-a2",
+  "seed": 42,
+  "iterations": 4,
+  "pins": [
+    { "id": "D11", "channel": 11, "packagePin": 19, "access": "observe" }
+  ],
+  "selectedPins": ["D11"],
+  "modules": { "observer": "observer.mac3" },
+  "features": [
+    {
+      "id": "pb1-observation",
+      "peripheral": "GPIOB",
+      "module": "observer",
+      "bindings": { "input": "D11" },
+      "parameters": {},
+      "capture": { "hz": { "values": [10000, 100000] }, "samples": { "min": 16, "max": 64, "step": 16 } },
+      "checks": {}
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import { listProbes, openSerial } from "./serial.js";
 
 export { ProbeError, stepDirQuadrature } from "./probe.js";
 export { listProbes } from "./serial.js";
+export { planMatrix, executeMatrix, assessMatrixResults, summarizeMatrixTimings } from "./matrix-suite.js";
 
 export class CortexProbe extends Probe {
     /** @param {{path?: string, serial?: string, transport?: import('./probe.js').Transport, vid?: string, pid?: string}} [options] */
