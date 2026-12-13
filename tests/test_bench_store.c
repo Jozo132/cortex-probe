@@ -162,7 +162,8 @@ int main(void) {
 
     bench_store unowned = {NULL, provision_read, erase_flash, provision_program,
                            {BENCH_STORE_SECTOR, BENCH_STORE_SECTOR + BANK_BYTES}, BANK_BYTES, 4096, 2048, true};
-    bench_ownership ownership = {&unowned, 0, "0123456789ABCDEF"};
+    bench_ownership ownership = {.store = &unowned};
+    memcpy(ownership.serial, "0123456789ABCDEF", sizeof ownership.serial);
     uint8_t evidence[32], page[BENCH_STORE_PAGE], verify[BENCH_STORE_PAGE];
     memset(evidence, 0x37, sizeof evidence);
     for (size_t offset = 0; offset < sizeof provision_flash; offset += BENCH_STORE_PAGE) {
