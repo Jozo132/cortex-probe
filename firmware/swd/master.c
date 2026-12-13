@@ -230,6 +230,11 @@ static bool receiver_read(void *context, uint32_t address, uint32_t *value) {
     return memory_read32(address, value);
 }
 
+// Only explicit receiver policies can authorize autonomous output.
+bool probe_swd_master_stream_grant(probe_session *session, uint32_t mask) {
+    return routed_policy && lease.session == session && mask && !(mask & ~routed_outputs);
+}
+
 bool probe_swd_master_routed_inputs(probe_session *session, uint32_t mask, uint64_t now) {
     uint32_t chip, flash, locks[2], modes[4];
     if (!mask || (mask & ~routed_outputs) || !probe_swd_master_encoder_lease(session, now) || !memory_prepare()) return false;

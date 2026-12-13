@@ -409,9 +409,43 @@ Each case is bounded to five minutes, 100000 samples and 100000 events.
   calibrated latency and endurance testing. The standalone design proposal
   referenced by the task was unavailable for a compatibility review.
 
+## Timed digital output and capture
+
+ABI 4 packages opt in with `"stream": true` and `"edges": true` (feature
+`MODULE_STREAM`). Bind the two outputs to consecutive pins in ascending
+order and up to four timestamp inputs. Leave context.outputs zero.
+On Profile A2 use an explicit receiver policy. Acquisition checks the
+receiver registers before first routing. The target must retain that
+configuration throughout the lease. Subsequent publications check local
+ownership and expiry. Changes inside the target are no longer detected
+by repeated SWD reads. Ordinary GPIO publication keeps its existing checks.
+
+During the lease the Module can submit repeatedly without host transactions,
+an operation quota or a policy read per word. The service owns the PIO
+state machines and DMA channels. It exposes the granted signals only.
+The execution deadline, stop, watchdog and cleanup still apply.
+
+* Use services->reserve() to obtain a 4096-word buffer. Retry later on
+  NULL. Fill with module_pair(levels, hold_us), then submit(count) once.
+  Hold times range from 1 to 178956971 µs. Do not edit submitted words
+  until another reservation succeeds. PIO changes both bits together.
+  Six cycles at 6 MHz give a 1 µs minimum. Starvation holds the last level.
+* pending() uses DMA receipts issued after pin writes, so zero can precede
+  the end of the last hold. cancel(idle_pair) discards queued work and
+  parks at the next pull. Cancellation is terminal for this run.
+* Each input samples every four cycles at 16 MHz. Edge paths have the
+  same length as steady paths except one extra instruction on counter
+  rollover. Input DMA rings hold 1024 records each. Process edge_count
+  entries, then drain() again on a full 512-record batch. This replaces
+  the current view. edge_ticks holds 32-bit quarter-microsecond timestamps
+  relative to capture start. stream_us reports elapsed capture time.
+  A stall or ring lap invalidates capture. Never infer sub-tick precision.
+* Host M33 replay models word timing and records frame.transitions between
+  callbacks. Replay does not qualify physical clocks or DMA contention.
+
 ## Mirrored motion qualification
 
 The [Profile A2 mirrored motion experiment](mirrored-motion.md) supersedes
-the earlier fixture state for this bench. The probe now runs mirror-grid
+the earlier fixture state for this bench. The probe now runs stream5
 and the STM32 holds the mirrored test image. To return to the original A2
 tests, run program-a2.mjs without the trailing mirror argument first.

@@ -12,7 +12,7 @@ typedef struct {
     module_context context;
     module_services services;
     module_fifo rx, tx;
-    module_edge edges[64];
+    module_edge edges[MODULE_STREAM_BATCH];
     uint8_t ports[4], edge_ports;
     bool capturing;
     uint64_t limit, duration_end, elapsed, maximum, jitter;

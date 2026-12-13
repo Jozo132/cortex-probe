@@ -24,6 +24,10 @@ function fields(data, offset, schema, values) {
 
 export function planModule(schema, options) {
     const data = encodeModule(schema,options);
+    if (schema.stream) {
+        const [a,b] = schema.endpoints.filter((_,i)=>schema.endpointDirections[i]==="output");
+        if (options.bindings[b] !== options.bindings[a]+1) throw Error("Stream outputs must be consecutive");
+    }
     planDevices(schema.devices ?? [],options.bindings ?? {});
     return data;
 }
@@ -182,7 +186,7 @@ export function modules(probe) {
                 throw Error("Rebuild for the current ABI 4 slot");
             const required = schema.devices.reduce((mask,d) =>
                 mask | (d.kind === "uart" ? 16 : d.kind === "pwm" ? 32 : 64),
-                3 | (schema.tunnel ? 4 : 0) | (schema.edges ? 8 : 0));
+                3 | (schema.stream ? 128 : 0) | (schema.tunnel ? 4 : 0) | (schema.edges ? 8 : 0));
             if ((caps.services & required) !== required) throw Error("Required Module services unavailable");
             await probe.macros.load(bytes);
             return {schema, start: options => this.start(options, schema)};

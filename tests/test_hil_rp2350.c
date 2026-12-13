@@ -153,6 +153,15 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
 
     memcpy(package, "MOD4", 4);
     probe_put16(package + 4, 4);
+    uint32_t base = probe_get32(package + 8);
+    package[55] = 4;
+    assert(!probe_macro_validate(package, 202, base)); // inputs need capture
+    package[55] = 6;
+    assert(probe_macro_validate(package, 202, base));
+    probe_put32(package + 120, MACRO_V3_CAPTURE);
+    assert(!probe_macro_validate(package, 202, base)); // one output
+    probe_put32(package + 120, MACRO_V3_TIMED);
+    package[55] = 0;
     probe_put32(upload, 0);
     assert(!macro_command(session, io, CMD_MACRO_UPLOAD, upload, sizeof upload, reply, &size));
     probe_put32(upload, sizeof upload - 4);

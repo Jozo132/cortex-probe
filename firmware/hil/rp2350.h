@@ -11,7 +11,7 @@ typedef struct {
     uint16_t outputs;
     int alarm;
     volatile bool revoked;
-    bool watchdog;
+    bool watchdog, streaming;
 } probe_hil_rp2350;
 
 uint64_t probe_hil_rp2350_now(void);

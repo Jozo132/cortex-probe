@@ -44,7 +44,7 @@ if (!code || code.type !== 1 || code.address !== base || code.size < 2 || code.s
 }
 const module = schema.abi === 4;
 if (module) {
-    if (schema.capture !== "hil" || typeof (schema.edges ?? false) !== "boolean" || typeof (schema.tunnel ?? false) !== "boolean") throw Error("Invalid Module services");
+    if (schema.capture !== "hil" || typeof (schema.stream ?? false) !== "boolean" || typeof (schema.edges ?? false) !== "boolean" || typeof (schema.tunnel ?? false) !== "boolean") throw Error("Invalid Module services");
     schema.maxSamples = schema.stackBytes;
 }
 const endpoints = schema.endpoints, parameters = schema.parameters ?? [], results = schema.results ?? [];
@@ -61,7 +61,7 @@ const writeName = (name, offset) => {
     if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]{1,15}$/.test(name)) throw new Error("Invalid ABI 3 name");
     header.write(name, offset, 'ascii');
 };
-header[55] = devices.length | Number(module && !!schema.tunnel) | (module && schema.edges ? 2 : 0);
+header[55] = devices.length | Number(module && !!schema.tunnel) | (module && schema.edges ? 2 : 0) | (module && schema.stream ? 4 : 0);
 header.write(module ? 'MOD4' : 'MAC3'); header.writeUInt16LE(module ? 4 : 3, 4); header.writeUInt16LE(capability, 6);
 header.writeUInt32LE(base, 8); header.writeUInt32LE(schema.version, 12); writeName(schema.name, 16);
 header.writeUInt32LE(code.size, 32); header.writeUInt32LE(entry - 1 - base, 36);

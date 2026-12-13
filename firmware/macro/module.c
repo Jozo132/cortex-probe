@@ -22,7 +22,7 @@ static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address)
         (capability != MACRO_V3_CAPTURE && capability != MACRO_V3_EDGES && capability != MACRO_V3_TIMED &&
          capability != MACRO_V3_HIL) ||
         probe_get32(package + 8) != load_address ||
-        !probe_get32(package + 12) || !valid_name(package + 16) || (package[55] & 15) > (module ? 3 : 0) ||
+        !probe_get32(package + 12) || !valid_name(package + 16) || (package[55] & 15) > (module ? 7 : 0) ||
         (package[55] >> 4) > (module ? 4 : 0)) return false;
     uint32_t code = probe_get32(package + 32), entry = probe_get32(package + 36);
     uint32_t initial = probe_get32(package + 40), data = probe_get32(package + 44);
@@ -51,6 +51,8 @@ static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address)
             if (!memcmp(package + offset, package + MACRO_V3_FIXED_HEADER + previous * MACRO_V3_ENDPOINT_BYTES, 16)) return false;
     }
     if (module && (package[55] & 2) && (!hil_input || hil_input > MACRO_V3_EDGE_LIMIT)) return false;
+    if ((package[55] & 4) && ((package[55] >> 4) || endpoints != hil_input + 2 ||
+        (hil_input && !(package[55] & 2)))) return false;
     if (!module && capability == MACRO_V3_HIL && (!hil_input || !hil_output)) return false;
     for (uint32_t group = 0; group < 2; ++group) {
         uint32_t count = group ? results : parameters;

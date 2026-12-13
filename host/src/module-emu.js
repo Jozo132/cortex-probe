@@ -38,13 +38,14 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
         };
         for (let i = 0; i < bytes.length - header; ++i)
             e.cortex_emu_write8(h, base + i + (i >= schema.codeBytes ? 81920 - schema.codeBytes : 0), bytes[header+i]);
-        [services,96,1].forEach((value,i) => write(ctx + 4*i,value));
+        [services,112,1].forEach((value,i) => write(ctx + 4*i,value));
         write(ctx+40,periodUs);
         write(ctx+48,params);
         write(ctx+52,results);
-        [4,36,(schema.tunnel ? 7 : 3) | (schema.edges ? 8 : 0) |
+        [4,56,(schema.stream ? 128 : 0) | (schema.tunnel ? 7 : 3) | (schema.edges ? 8 : 0) |
             schema.devices.reduce((mask,d)=>mask | (d.kind==="uart"?16:d.kind==="pwm"?32:64),0)].forEach((value,i) => write(services + 4*i,value));
-        for (let i=0; i<6; ++i) write(services+12+4*i,done+3+2*i);
+        const calls = schema.stream ? 11 : 6;
+        for (let i=0; i<calls; ++i) write(services+12+4*i,done+3+2*i);
         schema.results.forEach((f,i) => write(results+4*i,f.min));
         const device = i => ctx + 2048 + 168*i;
         write(ctx+88,device(0));
@@ -57,6 +58,20 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
         });
         const frames = [], events = [], rx = [], tx = [];
         let revision = 0, previous = 0, tick = 0, timeUs = 0n, connected = false;
+        // Replay the six-cycle PIO loop in integer 6 MHz clock units.
+        // Each submission is copied, like a completed DMA read. A second
+        // buffer becomes available when the last words fit the FIFO.
+        const wave = ctx+12288, transitions = [], queue = [];
+        const pairPins = schema.endpointDirections.flatMap((dir,i)=>dir==="output"?[i]:[]);
+        let nextCycle = 0n, pairOutput = 0, reserved = false, cancelled = false;
+        function advanceWave() {
+            while (queue.length && nextCycle <= timeUs*6n) {
+                const word = queue.shift();
+                pairOutput = ((word&1)<<pairPins[0]) | (((word>>1)&1)<<pairPins[1]);
+                transitions.push({cycle:nextCycle,outputs:pairOutput});
+                nextCycle += 6n + BigInt(word>>>2);
+            }
+        }
         function call(phase) {
             set(0,ctx);
             set(1,phase);
@@ -68,7 +83,7 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
                     if (reg(13) !== sp) throw Error("Unbalanced Module stack");
                     return reg(0);
                 }
-                if (pc > done && pc <= done+12) {
+                if (pc > done && pc <= done+2*calls) {
                     let result;
                     switch ((pc-done)/2) {
                         case 1:
@@ -79,6 +94,33 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
                         case 4: result = rx[0] ?? -1; break;
                         case 5: result = rx.length; break;
                         case 6: result = connected ? 512-tx.length : 0; break;
+                        case 7:
+                            reserved = !cancelled && queue.length<=4;
+                            result = reserved ? wave : 0;
+                            break;
+                        case 8: {
+                            const count = reg(0);
+                            result = Number(reserved && !cancelled && count>0 && count<=4096);
+                            if (result) {
+                                reserved = false;
+                                if (!queue.length && nextCycle<timeUs*6n) nextCycle=timeUs*6n;
+                                for (let i=0;i<count;++i) queue.push(read(wave+4*i));
+                                advanceWave();
+                            }
+                            break;
+                        }
+                        case 9: result = cancelled ? 0 : queue.length; break;
+                        case 10:
+                            cancelled = true;
+                            queue.length = 0;
+                            queue.push(reg(0)&3);
+                            advanceWave();
+                            result = 0;
+                            break;
+                        case 11:
+                            write(ctx+84,0);
+                            result = 1;
+                            break;
                     }
                     set(0,result);
                     set(15,reg(14)-1);
@@ -95,6 +137,11 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
             if (!Number.isInteger(inputs) || inputs < 0 || inputs >= 2**schema.endpoints.length || (inputs & outputMask))
                 throw Error("Invalid logical inputs");
             timeUs = BigInt(tick)*BigInt(periodUs);
+            if (schema.stream) {
+                wide(96,timeUs);
+                write(ctx+104,ctx+8704);
+                advanceWave();
+            }
             wide(16, BigInt(tick)); wide(24,timeUs); wide(32,timeUs);
             if (sample.patch) {
                 values = {...values,...sample.patch};
@@ -105,13 +152,14 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
             schema.parameters.forEach((f,i) => write(params+4*i,data.readUInt32LE(12+schema.endpoints.length+4*i)));
             if (schema.edges) {
                 const edges = sample.edges ?? [];
-                if (edges.length > 64) throw Error("Edge queue overflow");
+                if (edges.length > (schema.stream ? 512 : 64)) throw Error("Edge queue overflow");
                 write(ctx+80,ctx+512);
                 write(ctx+84,edges.length);
                 edges.forEach(({offsetUs,port,level},i) => {
                     if (schema.endpointDirections[port] !== "input" || ![0,1].includes(level))
                         throw Error("Invalid edge");
                     wide(512+i*16,BigInt(offsetUs));
+                    if (schema.stream) write(ctx+8704+i*4,Number(BigInt.asUintN(32,BigInt(offsetUs)*4n)));
                     write(ctx+520+i*16,port);
                     write(ctx+524+i*16,level);
                 });
@@ -140,7 +188,9 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
                 rx.forEach((v,j)=>e.cortex_emu_write16(h,b+36+2*j,v));
             });
             if (!tick && (call(0) || call(1))) throw Error("Module initialization failed");
-            const status = call(2), outputs = read(ctx+60);
+            const status = call(2);
+            if (schema.stream && read(ctx+60)) throw Error("Stream owns output pins");
+            const outputs = schema.stream ? pairOutput : read(ctx+60);
             if (status > 1 || (outputs & ~outputMask)) throw Error("Module step failed");
             const snapshot = Object.fromEntries(schema.results.map((field,i) => {
                 const v = read(results+4*i);
@@ -153,7 +203,8 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
                 if (tx.some(v=>v>=2**d.bits)) throw Error("Device word out of range");
                 return {tx,duty};
             });
-            frames.push({tick,timeUs,revision,devices,inputs,outputs,results:snapshot,tx:tx.splice(0)});
+            frames.push({tick,timeUs,revision,devices,inputs,outputs,results:snapshot,tx:tx.splice(0),
+                ...(schema.stream ? {transitions:transitions.splice(0)} : {})});
             previous = inputs;
             if (status) break;
             ++tick;

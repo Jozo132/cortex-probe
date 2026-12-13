@@ -1,6 +1,7 @@
 #include "hil/rp2350.h"
 #if PROBE_BLACKPILL
 #include "hil/devices.h"
+#include "hil/stream.h"
 #endif
 
 #include "board/onboard.h"
@@ -87,6 +88,22 @@ bool probe_hil_rp2350_sample(probe_hil_rp2350 *hil, uint16_t *levels) {
 bool probe_hil_rp2350_publish(probe_hil_rp2350 *hil, uint16_t outputs) {
     uint16_t mask = hil->outputs;
     if (!mask) return !outputs && probe_hil_rp2350_valid(hil);
+#if PROBE_BLACKPILL
+    if (module_stream_active()) {
+        // Acquisition already read and validated all receiver rules.
+        // Dispatch excludes SWD transfers and rerouting for this lease.
+        if (outputs || !probe_swd_master_encoder_lease(hil->session, time_us_64()) ||
+            !probe_hil_rp2350_valid(hil)) return false;
+        if (hil->streaming) return true;
+        uint32_t irq = save_and_disable_interrupts();
+        if (!hil->revoked && hil->cutoff && time_us_64() < hil->cutoff) {
+            module_stream_route();
+            hil->streaming = true;
+        }
+        restore_interrupts(irq);
+        return hil->streaming && probe_hil_rp2350_valid(hil);
+    }
+#endif
     if (!probe_swd_master_routed_inputs(hil->session, mask, time_us_64()) || !probe_hil_rp2350_valid(hil)) return false;
     uint32_t interrupts = save_and_disable_interrupts();
     if (hil->revoked || !hil->cutoff || time_us_64() >= hil->cutoff) {

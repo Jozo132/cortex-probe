@@ -7,6 +7,7 @@
 #include "hil/rp2350.h"
 #include "hil/module_runtime.h"
 #include "hil/devices.h"
+#include "hil/stream.h"
 #include "diagnostics/internal.h"
 #endif
 #if PROBE_MACRO_PERSISTENCE
@@ -270,6 +271,7 @@ static void finish(probe_resources *resources, uint8_t result) {
             if (instance.initialized) (void)probe_hil_rp2350_arm(&hil, 0);
             module_cleanup();
 #if PROBE_BLACKPILL
+            module_stream_stop(resources);
             module_devices_stop(resources);
 #endif
         }
@@ -349,6 +351,10 @@ static void service_hil(probe_resources *resources) {
         if (!probe_hil_rp2350_valid(&hil)) hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED);
         return;
     }
+    // A stream is still disconnected until first publication. Allow the
+    // START reply to drain without spending an active output interval.
+    bool starting_stream = is_module() && (manifest[55] & 4) && !instance.initialized;
+    if (starting_stream) run.hil_next = now;
     if (now - run.hil_next >= run.hil_period || UINT64_MAX - run.hil_next < run.hil_period) {
         if (run.hil_overruns != UINT32_MAX) ++run.hil_overruns;
         hil_fail(resources, RUN_MISSED, HIL_ERROR_OVERRUN);
@@ -364,7 +370,7 @@ static void service_hil(probe_resources *resources) {
         }
         run.hil_next = now;
     }
-    uint64_t cutoff = run.hil_next + run.hil_period;
+    uint64_t cutoff = starting_stream ? hil.cutoff : run.hil_next + run.hil_period;
     if (cutoff > run.deadline) cutoff = run.deadline;
     if (!probe_hil_rp2350_valid(&hil)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED); return; }
     if (!probe_hil_rp2350_arm(&hil, cutoff)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CUTOFF); return; }
@@ -372,6 +378,12 @@ static void service_hil(probe_resources *resources) {
     uint16_t inputs, outputs = 0;
     if (!probe_hil_rp2350_sample(&hil, &inputs)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_SAMPLE); return; }
     if (!hil_time(&now)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK); return; }
+#if PROBE_BLACKPILL
+    if (module_stream_active() && !module_stream_poll()) {
+        hil_fail(resources, RUN_OVERFLOW, HIL_ERROR_SAMPLE);
+        return;
+    }
+#endif
     bool updated = is_module() ?
         module_update(manifest, run.pins, inputs & run.hil_inputs, &outputs, now, run.hil_next, run.pending, run.message) :
         probe_macro_hil_update(inputs & run.hil_inputs, (uint32_t)now, &outputs);
@@ -399,6 +411,9 @@ static void service_hil(probe_resources *resources) {
                  now >= run.deadline ? HIL_ERROR_TIMEOUT : HIL_ERROR_OVERRUN);
         return;
     }
+    // Initialization and mux setup ran against the acquisition alarm.
+    // Once routed, budget every subsequent interval from this timestamp.
+    if (starting_stream) run.hil_next = now;
     uint64_t latency = now - run.hil_next;
     uint64_t next = run.hil_next + run.hil_period;
     uint64_t next_cutoff = next >= run.deadline || run.deadline - next < run.hil_period ?
@@ -833,7 +848,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
         if (request->size) return STATUS_INVALID;
         probe_put32(reply, 4);
         probe_put32(reply + 4, MODULE_GPIO | MODULE_EVENTS | MODULE_TUNNEL | MODULE_EDGES |
-                    MODULE_HAS_UART | MODULE_HAS_PWM | MODULE_HAS_SPI);
+                    MODULE_HAS_UART | MODULE_HAS_PWM | MODULE_HAS_SPI | MODULE_STREAM);
         probe_put32(reply + 8, (uint32_t)(uintptr_t)memory.image);
         *size = 12;
         return 0;
@@ -991,7 +1006,17 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                         return status;
                     }
                 }
-                if (module && (manifest[55] & 2)) {
+                if (module && (manifest[55] & 4)) {
+#if PROBE_BLACKPILL
+                    status = module_stream_start(session, manifest, run.pins);
+#else
+                    status = STATUS_UNSUPPORTED;
+#endif
+                    if (status) {
+                        hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
+                        return status;
+                    }
+                } else if (module && (manifest[55] & 2)) {
                     status = module_capture_start(session, manifest, run.pins);
                     if (status) {
                         hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
@@ -1004,7 +1029,9 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 }
                 if (started >= run.deadline) { hil_fail(resources, RUN_TIMEOUT, HIL_ERROR_TIMEOUT); return STATUS_DENIED; }
                 run.hil_next = started;
-                uint64_t cutoff = started + run.hil_period < run.deadline ? started + run.hil_period : run.deadline;
+                uint32_t setup = run.hil_period;
+                if (module && (manifest[55] & 4) && setup < 1000) setup = 1000;
+                uint64_t cutoff = run.deadline - started < setup ? run.deadline : started + setup;
                 if (!probe_hil_rp2350_arm(&hil, cutoff) || !probe_hil_rp2350_valid(&hil) ||
                     !hil_time(&started) || started >= cutoff) {
                     hil_fail(resources, RUN_FAILED, HIL_ERROR_CUTOFF); return STATUS_DENIED;

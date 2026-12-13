@@ -6,7 +6,12 @@
 enum { MODULE_INIT, MODULE_START, MODULE_STEP, MODULE_STOP, MODULE_RESET, MODULE_DESTROY };
 enum { MODULE_OK, MODULE_DONE, MODULE_ERROR };
 enum { MODULE_GPIO = 1, MODULE_EVENTS = 2, MODULE_TUNNEL = 4, MODULE_EDGES = 8,
-       MODULE_HAS_UART = 16, MODULE_HAS_PWM = 32, MODULE_HAS_SPI = 64 };
+       MODULE_HAS_UART = 16, MODULE_HAS_PWM = 32, MODULE_HAS_SPI = 64, MODULE_STREAM = 128 };
+enum { MODULE_STREAM_WORDS = 4096, MODULE_STREAM_BATCH = 512 };
+// Atomic two-pin value and hold time, 1..178956971 microseconds.
+static inline uint32_t module_pair(uint32_t levels, uint32_t us) {
+    return ((us - 1u) * 24u) | (levels & 3u);
+}
 enum { MODULE_UART = 1, MODULE_PWM, MODULE_SPI, MODULE_SPI_PERIPHERAL };
 enum { MODULE_FRAMING = 1, MODULE_PARITY = 2, MODULE_BREAK = 4, MODULE_RX_OVERRUN = 8 };
 
@@ -23,6 +28,15 @@ typedef struct {
     int (*peek)(void);
     uint32_t (*available)(void);
     uint32_t (*writable)(void);
+    // MODULE_STREAM only. Reserve writable DMA memory, fill it, then
+    // submit once. Pending counts words yet to reach the output pins.
+    uint32_t *(*reserve)(void);
+    bool (*submit)(uint32_t count);
+    uint32_t (*pending)(void);
+    void (*cancel)(uint32_t idle_pair);
+    // Refresh the DMA snapshot during a callback. Replaces edges and
+    // edge_count. False indicates a lost observation.
+    bool (*drain)(void);
 } module_services;
 
 typedef struct {
@@ -43,6 +57,8 @@ typedef struct {
     uint32_t edge_count;
     module_device *devices;
     uint32_t device_count;
+    uint64_t stream_us;
+    const uint32_t *edge_ticks; // 4 MHz, modulo 2^32, parallel to edges
 } module_context;
 
 #ifdef __cplusplus

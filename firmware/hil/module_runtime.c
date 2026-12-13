@@ -54,7 +54,7 @@ static bool transmit(uint8_t byte) {
 void module_prepare(uint32_t id, uint32_t period, uint32_t *parameters, uint32_t *results, bool tunnel) {
     memset(m, 0, sizeof *m);
     m->services = (module_services){4, sizeof(module_services),
-        MODULE_GPIO | MODULE_EVENTS | (tunnel ? MODULE_TUNNEL : 0), emit, receive, transmit, peek, available, writable};
+        MODULE_GPIO | MODULE_EVENTS | (tunnel ? MODULE_TUNNEL : 0), emit, receive, transmit, peek, available, writable, NULL, NULL, NULL, NULL, NULL};
     m->context = (module_context){.services = &m->services, .size = sizeof(module_context),
         .run_id = id, .period_us = period, .parameters = parameters, .results = results};
 }
