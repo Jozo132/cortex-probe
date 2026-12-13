@@ -1,6 +1,7 @@
+import { encodeModule } from "./modules.js";
 import { Buffer } from "buffer";
 import { parseMacroV3 } from "./macro-v3.js";
-import { planModule } from "./modules.js";
+
 
 // Execute the original M33 package. Service traps are synthetic Thumb return
 // addresses. No host firmware addresses are imported into the image.
@@ -11,7 +12,7 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
     if (schema.abi !== 4 || bytes.length !== header + schema.codeBytes + schema.initialBytes ||
         !Number.isSafeInteger(instructionLimit) || instructionLimit < 1) throw Error("Invalid Module replay");
     const pins = Object.fromEntries(schema.endpoints.map((name, i) => [name, i]));
-    const encode = values => planModule(schema, {bindings:pins, parameters:values, periodUs});
+    const encode = values => encodeModule(schema, {bindings:pins, parameters:values, periodUs});
     encode(parameters);
     const mod = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
     const {exports:e} = await WebAssembly.instantiate(mod, {env:{cortex_emu_custom_v1:() => 0}});
@@ -37,13 +38,23 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
         };
         for (let i = 0; i < bytes.length - header; ++i)
             e.cortex_emu_write8(h, base + i + (i >= schema.codeBytes ? 81920 - schema.codeBytes : 0), bytes[header+i]);
-        [services,88,1].forEach((value,i) => write(ctx + 4*i,value));
+        [services,96,1].forEach((value,i) => write(ctx + 4*i,value));
         write(ctx+40,periodUs);
         write(ctx+48,params);
         write(ctx+52,results);
-        [4,36,(schema.tunnel ? 7 : 3) | (schema.edges ? 8 : 0)].forEach((value,i) => write(services + 4*i,value));
+        [4,36,(schema.tunnel ? 7 : 3) | (schema.edges ? 8 : 0) |
+            schema.devices.reduce((mask,d)=>mask | (d.kind==="uart"?16:d.kind==="pwm"?32:64),0)].forEach((value,i) => write(services + 4*i,value));
         for (let i=0; i<6; ++i) write(services+12+4*i,done+3+2*i);
         schema.results.forEach((f,i) => write(results+4*i,f.min));
+        const device = i => ctx + 2048 + 168*i;
+        write(ctx+88,device(0));
+        write(ctx+92,schema.devices.length);
+        const kinds = ["","uart","pwm","spi","spiPeripheral"];
+        schema.devices.forEach((d,i)=>{
+            write(device(i)+8,kinds.indexOf(d.kind));
+            write(device(i)+12,d.kind==="spiPeripheral"?0:d.rate);
+            write(device(i)+20,d.kind==="pwm"?0:64);
+        });
         const frames = [], events = [], rx = [], tx = [];
         let revision = 0, previous = 0, tick = 0, timeUs = 0n, connected = false;
         function call(phase) {
@@ -116,6 +127,18 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
                 if (!connected || rx.length + sample.rx.length > 512) throw Error("Invalid serial input");
                 rx.push(...sample.rx);
             }
+            schema.devices.forEach((d,i)=>{
+                const input = sample.devices?.[i] ?? {};
+                const rx = input.rx ?? [];
+                const b = device(i);
+                if (rx.length>32 || rx.some(v=>!Number.isInteger(v) || v<0 || v>=2**d.bits))
+                    throw Error("Invalid device RX batch");
+                if (rx.length) wide(b-ctx,timeUs);
+                write(b+16,read(b+16) | (input.errors ?? 0));
+                write(b+24,rx.length);
+                write(b+28,0);
+                rx.forEach((v,j)=>e.cortex_emu_write16(h,b+36+2*j,v));
+            });
             if (!tick && (call(0) || call(1))) throw Error("Module initialization failed");
             const status = call(2), outputs = read(ctx+60);
             if (status > 1 || (outputs & ~outputMask)) throw Error("Module step failed");
@@ -123,7 +146,14 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
                 const v = read(results+4*i);
                 return [field.name,field.type === "i32" ? v|0 : v];
             }));
-            frames.push({tick,timeUs,revision,inputs,outputs,results:snapshot,tx:tx.splice(0)});
+            const devices = schema.devices.map((d,i)=>{
+                const b = device(i), count = read(b+28), duty = read(b+32);
+                if (count>32 || duty>10000 || (d.kind==="pwm" && count)) throw Error("Invalid device output");
+                const tx = Array.from({length:count},(_,j)=>e.cortex_emu_read16(h,b+100+2*j));
+                if (tx.some(v=>v>=2**d.bits)) throw Error("Device word out of range");
+                return {tx,duty};
+            });
+            frames.push({tick,timeUs,revision,devices,inputs,outputs,results:snapshot,tx:tx.splice(0)});
             previous = inputs;
             if (status) break;
             ++tick;

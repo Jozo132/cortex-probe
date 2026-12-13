@@ -136,7 +136,9 @@ bool module_update(const uint8_t *manifest, const uint8_t *pins, uint16_t inputs
         m->initialized = true;
         if (module_invoke(MODULE_INIT) || module_invoke(MODULE_START)) return false;
     }
-    if (!m->event_only || !c->tick || c->changed || c->edge_count || patch || message || available()) {
+    bool received = false;
+    for (uint32_t i = 0; i < c->device_count; ++i) received |= c->devices[i].rx_count != 0;
+    if (received || !m->event_only || !c->tick || c->changed || c->edge_count || patch || message || available()) {
         uint32_t status = module_invoke(MODULE_STEP);
         if (status > MODULE_DONE || (c->outputs & ~allowed)) return false;
         m->done = status == MODULE_DONE;

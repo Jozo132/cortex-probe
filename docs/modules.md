@@ -258,3 +258,54 @@ node modules/tests/profile-a2.mjs SERIAL UID fault
   status and disables the output route on exit.
 - [ ] Independent cutoff latency, missed edges at saturation, watchdog
   reset under drive and the rest of the A2 wiring remain unqualified.
+
+## Hardware devices
+
+Checkpoint 91dc03d added PIO streaming. The modules4-rx build extends
+the ABI 4 context with devices and device_count. Check context size
+and service feature bits before using an extension. Up to four device
+descriptors can refer to the eight endpoint names. See uart.json,
+spi.json and pwm.json in modules/examples. The planner checks direction,
+duplicate roles, pin mux and instance collisions. The firmware repeats
+validation, claims instances and validates receiver locks before enabling
+outputs. Resource use is exclusive per UART, SPI or PWM slice. No DMA
+runs for these devices.
+
+- UART takes rx, tx, rate, bits (5–8), stopBits (1 or 2) and parity
+  (none, even or odd). RX routes before receiver enable to avoid an
+  unmapped low input appearing as a byte.
+- SPI takes rx, tx, clock, optional hardware select, rate, bits (4–16)
+  and format (mode 0–3). spiPeripheral requires select, uses an external
+  clock and reports rate zero. No per-transaction CS hold guarantee.
+- PWM takes out, rate and optional format 1 for inverted polarity.
+  Write duty in ten-thousandths. Slices start as a group. Updates use
+  hardware compare buffering. This service does not provide dead time.
+- Each step receives up to 32 words. last_rx_us is the most recent
+  software read time. Errors are sticky. Return up to 32 tx words within
+  writable capacity. A 64-word queue drains to the peripheral FIFO.
+  Overflow sets MODULE_RX_OVERRUN. Stop cancels queued traffic. Leave
+  sufficient time for the last word to reach the wire before stopping.
+  Offline trace devices accept per-step rx arrays and errors. Replay
+  captures tx words and duty without modeling the peripheral clock.
+
+### Profile A2 evidence
+
+The updated qualification image is 932 bytes, SHA-256
+2d5412fb7e4d81cbbb6fd30a7b170a8f43dc4575e43d6a3132b37b5ea44f9bce.
+Rebuild with PROBE_BUILD_ID=modules4-rx. BSS measured 283724 bytes.
+Use the same programmer and profile-a2.mjs commands above with operations
+uart, spi and pwm. These use the same locked PA2 and PA3 receivers.
+
+- [x] UART 4800 8N1 passed three consecutive starts with one byte 0xA5
+  received on D1, one 0x5A reply observed by the STM32 on PA2, no errors.
+- [x] SPI controller mode 0, 10 kHz, eight clocks, TX 0xA5 and RX 0xFF
+  on D3/D0 with D2 clock. No select line in this test.
+- [x] PWM on D2 at 1 kHz, duty 2500. STM32 TIM2 polling measured a
+  997-tick period and 250 high ticks. Its HSI timebase is uncalibrated.
+  Absolute accuracy remains inconclusive.
+- [x] Repeated capture, feedback, stop and fault on the same build.
+  Native 26/26 and host 173/173. Standalone and loopback builds passed.
+- [ ] SPI peripheral mode, multi-device physical combinations, saturation
+  limits and timing under sustained load require further measurements.
+  No I2C bus grant or verified external pull-up network exists on this
+  fixture. No calibrated analog output is available.

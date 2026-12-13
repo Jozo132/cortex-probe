@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { crc32 } from "../src/wire.js";
+import { encodeDevices } from "../src/module-devices.js";
 import { parseMacroV3 } from "../src/macro-v3.js";
 
 const [elfPath, outputPath, baseArg, manifestPath] = process.argv.slice(2);
@@ -54,12 +55,13 @@ if (!Array.isArray(endpoints) || !Array.isArray(parameters) || !Array.isArray(re
     (capability === 4 && endpoints.length !== 2) || parameters.length > 8 || results.length > 8 ||
     !Number.isInteger(schema.version) || schema.version < 1 || schema.version > 0xffffffff ||
     !Number.isInteger(schema.maxSamples) || schema.maxSamples < 1 || schema.maxSamples > 4096) throw new Error("Invalid ABI 3 schema");
-const header = Buffer.alloc(64 + endpoints.length * 20 + (parameters.length + results.length) * 28);
+const devices = module ? encodeDevices(schema) : Buffer.alloc(0);
+const header = Buffer.alloc(64 + devices.length + endpoints.length * 20 + (parameters.length + results.length) * 28);
 const writeName = (name, offset) => {
     if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]{1,15}$/.test(name)) throw new Error("Invalid ABI 3 name");
     header.write(name, offset, 'ascii');
 };
-header[55] = Number(module && !!schema.tunnel) | (module && schema.edges ? 2 : 0);
+header[55] = devices.length | Number(module && !!schema.tunnel) | (module && schema.edges ? 2 : 0);
 header.write(module ? 'MOD4' : 'MAC3'); header.writeUInt16LE(module ? 4 : 3, 4); header.writeUInt16LE(capability, 6);
 header.writeUInt32LE(base, 8); header.writeUInt32LE(schema.version, 12); writeName(schema.name, 16);
 header.writeUInt32LE(code.size, 32); header.writeUInt32LE(entry - 1 - base, 36);
@@ -85,6 +87,7 @@ for (const field of [...parameters, ...results]) {
     header.writeUInt32LE(field.min >>> 0, offset + 20); header.writeUInt32LE(field.max >>> 0, offset + 24);
     offset += 28;
 }
+header.set(devices, offset);
 const payload = Buffer.concat([elf.subarray(code.offset, code.offset + code.size),
     initialized ? elf.subarray(initialized.offset, initialized.offset + initialized.size) : Buffer.alloc(0)]);
 header.writeUInt32LE(crc32(payload), 48);

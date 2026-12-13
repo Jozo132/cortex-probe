@@ -6,6 +6,7 @@
 #if PROBE_HIL_EXPERIMENTAL
 #include "hil/rp2350.h"
 #include "hil/module_runtime.h"
+#include "hil/devices.h"
 #include "diagnostics/internal.h"
 #endif
 #if PROBE_MACRO_PERSISTENCE
@@ -24,7 +25,7 @@ typedef struct {
 } macro_v3_memory;
 _Static_assert(offsetof(macro_v3_memory, data) == MACRO_V3_DATA_OFFSET, "ABI 3 data address changed");
 static _Alignas(32) macro_v3_memory memory;
-static uint8_t staging[MACRO_V3_HEADER_LIMIT + MACRO_V3_IMAGE_LIMIT + MACRO_V3_DATA_LIMIT], manifest[MACRO_V3_HEADER_LIMIT];
+static uint8_t staging[MODULE_HEADER_LIMIT + MACRO_V3_IMAGE_LIMIT + MACRO_V3_DATA_LIMIT], manifest[MODULE_HEADER_LIMIT];
 static size_t received;
 static uint32_t motion_identity;
 #if PROBE_HIL_EXPERIMENTAL
@@ -268,6 +269,9 @@ static void finish(probe_resources *resources, uint8_t result) {
             // Inhibit physical outputs before running trusted teardown code.
             if (instance.initialized) (void)probe_hil_rp2350_arm(&hil, 0);
             module_cleanup();
+#if PROBE_BLACKPILL
+            module_devices_stop(resources);
+#endif
         }
         run.hil_release_failed = run.hil_initialized && !probe_hil_rp2350_release(&hil);
         if (!run.hil_release_failed) probe_macro_hil_release();
@@ -331,6 +335,9 @@ static void service_hil(probe_resources *resources) {
         }
     }
     if (now >= run.deadline) { hil_fail(resources, RUN_TIMEOUT, HIL_ERROR_TIMEOUT); return; }
+#if PROBE_BLACKPILL
+    if (is_module() && instance.context.device_count) module_devices_poll();
+#endif
     if (is_module() && instance.capturing) {
         uint8_t capture_state = module_capture_service();
         if (capture_state != EDGE_CAPTURE_EMPTY) {
@@ -358,6 +365,9 @@ static void service_hil(probe_resources *resources) {
     bool updated = is_module() ?
         module_update(manifest, run.pins, inputs & run.hil_inputs, &outputs, now, run.hil_next, run.pending, run.message) :
         probe_macro_hil_update(inputs & run.hil_inputs, (uint32_t)now, &outputs);
+#if PROBE_BLACKPILL
+    if (updated && is_module() && instance.context.device_count) updated = module_devices_submit();
+#endif
     run.pending = false;
     if (!updated) {
         hil_fail(resources, RUN_FAILED, HIL_ERROR_MODULE); return;
@@ -812,7 +822,8 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
     if (request->command == CMD_MODULE_CAPS) {
         if (request->size) return STATUS_INVALID;
         probe_put32(reply, 4);
-        probe_put32(reply + 4, MODULE_GPIO | MODULE_EVENTS | MODULE_TUNNEL | MODULE_EDGES);
+        probe_put32(reply + 4, MODULE_GPIO | MODULE_EVENTS | MODULE_TUNNEL | MODULE_EDGES |
+                    MODULE_HAS_UART | MODULE_HAS_PWM | MODULE_HAS_SPI);
         probe_put32(reply + 8, (uint32_t)(uintptr_t)memory.image);
         *size = 12;
         return 0;
@@ -958,6 +969,17 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 if (!run.hil_initialized || !probe_hil_rp2350_acquire(&hil, inputs, outputs)) {
                     hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
                     return STATUS_DENIED;
+                }
+                if (module && (manifest[55] >> 4)) {
+#if PROBE_BLACKPILL
+                    status = module_devices_start(session,manifest,run.pins);
+#else
+                    status = STATUS_UNSUPPORTED;
+#endif
+                    if (status) {
+                        hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
+                        return status;
+                    }
                 }
                 if (module && (manifest[55] & 2)) {
                     status = module_capture_start(session, manifest, run.pins);

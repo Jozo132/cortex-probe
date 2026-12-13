@@ -85,3 +85,13 @@ test("Captured offsets retain width across 32-bit rollover", {skip}, async () =>
         {offsetUs:4294967318n,port:0,level:0}]}]);
     assert.equal(frames[0].results.first_high,24);
 });
+
+test("Bus fixtures replay word batches, errors and PWM updates", {skip}, async () => {
+    const uart = await run("uart",{xor:255},[{devices:[{rx:[165,1],errors:2}]}]);
+    assert.deepEqual(uart.frames[0].devices[0].tx,[90,254]);
+    assert.equal(uart.frames[0].results.errors,2);
+    const spi = await run("spi",{tick:1,word:165},[{},{}]);
+    assert.deepEqual(spi.frames[1].devices[0].tx,[165]);
+    const pwm = await run("pwm",{duty:2500},[{}, {patch:{duty:5000}}]);
+    assert.deepEqual(pwm.frames.map(f=>f.devices[0].duty),[2500,5000]);
+});

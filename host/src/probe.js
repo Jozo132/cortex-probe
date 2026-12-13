@@ -560,7 +560,7 @@ export class CortexProbe extends EventEmitter {
     /** @param {Uint8Array} modulePackage */
     async #installMacro(modulePackage) {
         if (this.#loadingMacro) throw new Error("A macro upload is already in progress");
-        if (!(modulePackage instanceof Uint8Array) || modulePackage.length < 66 || modulePackage.length > 82592) {
+        if (!(modulePackage instanceof Uint8Array) || modulePackage.length < 66 || modulePackage.length > 82656) {
             throw new RangeError("Invalid macro package size");
         }
         const image = Buffer.from(modulePackage);
@@ -897,7 +897,7 @@ export class CortexProbe extends EventEmitter {
     /** @param {number} kind @param {string} name @param {Uint8Array} payload */
     async #benchPut(kind, name, payload) {
         const commit = benchRecord(kind, name, 28);
-        if (!(payload instanceof Uint8Array) || !payload.length || payload.length > (kind === 1 ? 82592 : 32768))
+        if (!(payload instanceof Uint8Array) || !payload.length || payload.length > (kind === 1 ? 82656 : 32768))
             throw new RangeError("Invalid bench record size");
         if (this.#loadingMacro) throw new Error("An upload is already in progress");
         this.#loadingMacro = true;
@@ -952,7 +952,7 @@ export class CortexProbe extends EventEmitter {
                 const kind = data.readUInt32LE(8), name = data.toString("ascii", 12, 28).split("\0", 1)[0];
                 const size = data.readUInt32LE(28);
                 if ((kind !== 1 && kind !== 2) || !/^[a-zA-Z0-9_-]{1,15}$/.test(name) || !size ||
-                    size > (kind === 1 ? 82592 : 32768)) throw new Error("Invalid bench record");
+                    size > (kind === 1 ? 82656 : 32768)) throw new Error("Invalid bench record");
                 records.push({ kind, name, size, crc32: data.readUInt32LE(32) });
             }
             return records;

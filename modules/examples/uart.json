@@ -1,0 +1,66 @@
+{
+  "abi": 4,
+  "name": "uart",
+  "version": 1,
+  "sources": [
+    "uart.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [
+    {
+      "name": "rx",
+      "direction": "input"
+    },
+    {
+      "name": "tx",
+      "direction": "output"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "xor",
+      "type": "u32",
+      "min": 0,
+      "max": 255
+    }
+  ],
+  "results": [
+    {
+      "name": "received",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    },
+    {
+      "name": "last",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    },
+    {
+      "name": "errors",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    },
+    {
+      "name": "rate",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    }
+  ],
+  "devices": [
+    {
+      "kind": "uart",
+      "rate": 4800,
+      "bits": 8,
+      "stopBits": 1,
+      "parity": "none",
+      "rx": "rx",
+      "tx": "tx"
+    }
+  ]
+}

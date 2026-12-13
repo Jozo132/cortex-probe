@@ -1,5 +1,6 @@
 import { Buffer } from "buffer";
 import { EventEmitter } from "events";
+import { planDevices } from "./module-devices.js";
 import { parseMacroV3 } from "./macro-v3.js";
 
 function word(value, min, max, name) {
@@ -21,7 +22,13 @@ function fields(data, offset, schema, values) {
     });
 }
 
-export function planModule(schema, {bindings = {}, parameters = {}, periodUs, durationUs = 0, iterations = 0,
+export function planModule(schema, options) {
+    const data = encodeModule(schema,options);
+    planDevices(schema.devices ?? [],options.bindings ?? {});
+    return data;
+}
+
+export function encodeModule(schema, {bindings = {}, parameters = {}, periodUs, durationUs = 0, iterations = 0,
     mode = "renewable", eventOnly = false}) {
     if (schema.abi !== 4 || !["renewable", "finite", "once"].includes(mode)) throw Error("Invalid Module or mode");
     if (mode === "once") iterations = 1;

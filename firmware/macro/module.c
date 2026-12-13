@@ -22,14 +22,15 @@ static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address)
         (capability != MACRO_V3_CAPTURE && capability != MACRO_V3_EDGES && capability != MACRO_V3_TIMED &&
          capability != MACRO_V3_HIL) ||
         probe_get32(package + 8) != load_address ||
-        !probe_get32(package + 12) || !valid_name(package + 16) || package[55] > (module ? 3 : 0)) return false;
+        !probe_get32(package + 12) || !valid_name(package + 16) || (package[55] & 15) > (module ? 3 : 0) ||
+        (package[55] >> 4) > (module ? 4 : 0)) return false;
     uint32_t code = probe_get32(package + 32), entry = probe_get32(package + 36);
     uint32_t initial = probe_get32(package + 40), data = probe_get32(package + 44);
     uint32_t endpoints = package[52], parameters = package[53], results = package[54];
     uint32_t samples = probe_get32(package + 56), header = probe_get32(package + 60);
     if ((!module && !endpoints) || endpoints > (capability == MACRO_V3_EDGES ? MACRO_V3_EDGE_LIMIT : MACRO_V3_ENDPOINT_LIMIT) ||
         (capability == MACRO_V3_TIMED && endpoints != 2) || parameters > MACRO_V3_FIELD_LIMIT ||
-        results > MACRO_V3_FIELD_LIMIT || header != MACRO_V3_FIXED_HEADER + endpoints * MACRO_V3_ENDPOINT_BYTES +
+        results > MACRO_V3_FIELD_LIMIT || header != MACRO_V3_FIXED_HEADER + (package[55] & 240) + endpoints * MACRO_V3_ENDPOINT_BYTES +
         (parameters + results) * MACRO_V3_FIELD_BYTES || header > size || code < 2 || code > MACRO_V3_IMAGE_LIMIT ||
         (entry & 1u) || entry > code - 2 || initial > data || data > MACRO_V3_DATA_LIMIT ||
         code + initial != size - header || !samples || samples > 4096 ||
@@ -61,6 +62,39 @@ static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address)
                 (type == MACRO_V3_U32 ? low > high : (int32_t)low > (int32_t)high)) return false;
             for (uint32_t previous = 0; previous < index; ++previous)
                 if (!memcmp(package + offset, package + first + previous * MACRO_V3_FIELD_BYTES, 16)) return false;
+        }
+    }
+    uint32_t used = 0;
+    for (; offset < header; offset += 16) {
+        const uint8_t *d = package + offset;
+        uint32_t rate = probe_get32(d + 4);
+        if (d[3] || probe_get32(d + 12)) return false;
+        unsigned ports;
+        switch (d[0]) {
+            case 1:
+                if (d[1] < 5 || d[1] > 8 || d[2] > 5 || rate < 1200 || rate > 1000000) return false;
+                ports = 2;
+                break;
+            case 2:
+                if (d[1] || d[2] > 1 || rate < 20 || rate > 1000000) return false;
+                ports = 1;
+                break;
+            case 3: case 4:
+                if (d[1] < 4 || d[1] > 16 || d[2] > 3 || rate < 10000 || rate > 10000000) return false;
+                ports = d[0] == 3 && d[11] == 255 ? 3 : 4;
+                break;
+            default: return false;
+        }
+        for (unsigned j = 0; j < 4; ++j) {
+            unsigned index = d[8+j];
+            if (j >= ports) {
+                if (index != 255) return false;
+                continue;
+            }
+            if (index >= endpoints || (used & (1u << index))) return false;
+            used |= 1u << index;
+            bool input = (d[0] != 2 && !j) || (d[0] == 4 && j >= 2);
+            if (probe_get32(package + 80 + index * 20) != (input ? MACRO_V3_CAPTURE : MACRO_V3_TIMED)) return false;
         }
     }
     return true;

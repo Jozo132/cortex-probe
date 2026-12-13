@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 const [serial,uid,operation] = process.argv.slice(2);
 assert.match(serial,/^[a-f0-9]{16}$/i);
 assert.match(uid,/^[a-f0-9]{24}$/);
-assert(["capture","feedback","stop","fault"].includes(operation));
+assert(["capture","feedback","stop","fault","uart","spi","pwm"].includes(operation));
 const dir = mkdtempSync(resolve(tmpdir(),"module-"));
 const probe = await CortexProbe.connect({serial});
 const memory = new SwdMemory(probe);
@@ -94,6 +94,19 @@ async function execute(name,request,options,patch) {
             assert.equal(results.feedback,8);
             assert.equal(results.error,0);
             assert.equal(results.invalid,0);
+        } else if (request===5) {
+            assert.equal(results.errors,0);
+            assert.equal(results.received,1);
+            assert.equal(results.last,165);
+            assert.equal(observed,90);
+            assert.equal(generated,1);
+        } else if (request===6) {
+            assert.equal(results.errors,0);
+            assert.equal(results.last,255);
+            assert.equal(observed,165);
+            assert.equal(generated,8);
+        } else if (request===7) {
+            assert(Math.abs(generated-1000)<50 && Math.abs(observed-250)<30);
         } else {
             assert(generated && observed);
             assert(metrics.revision===1);
@@ -112,7 +125,13 @@ try {
         await memory.close();
         await probe.system.setPinoutRoutes({...routes,outputs:12});
         await identify();
-        if (operation==="stop" || operation==="fault") {
+        if (operation==="uart") {
+            await execute("uart",5,{bindings:{rx:1,tx:2},parameters:{xor:255},iterations:70});
+        } else if (operation==="spi") {
+            await execute("spi",6,{bindings:{rx:0,tx:3,sck:2},parameters:{tick:44,word:165},iterations:70});
+        } else if (operation==="pwm") {
+            await execute("pwm",7,{bindings:{out:2},parameters:{duty:2500},iterations:70});
+        } else if (operation==="stop" || operation==="fault") {
             await execute("digital",0,{bindings:{input:0,output:2},parameters:{invert:1},iterations:100});
         } else {
             await execute("axis",3,{bindings:{step:0,direction:1,a:2,b:3},iterations:200,

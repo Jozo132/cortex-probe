@@ -97,7 +97,7 @@ target_compile_definitions(cortex_probe PRIVATE PROBE_USB_VID=${PROBE_USB_VID}
     PROBE_PROFILE_NAME="${PROBE_PROFILE}" PROBE_SYSTEM_WATCHDOG=$<BOOL:${PROBE_SYSTEM_WATCHDOG}>
     PROBE_HIL_EXPERIMENTAL=$<BOOL:${PROBE_HIL_EXPERIMENTAL}>)
 if(PROBE_HIL_EXPERIMENTAL)
-    target_sources(cortex_probe PRIVATE firmware/hil/rp2350.c firmware/hil/module_runtime.c)
+    target_sources(cortex_probe PRIVATE firmware/hil/rp2350.c firmware/hil/module_runtime.c firmware/hil/devices.c)
 endif()
 target_link_libraries(cortex_probe PRIVATE pico_stdlib pico_bootrom pico_unique_id tinyusb_device
     pico_multicore hardware_dma hardware_pio hardware_pwm hardware_spi hardware_i2c)

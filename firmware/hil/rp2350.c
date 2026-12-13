@@ -1,4 +1,7 @@
 #include "hil/rp2350.h"
+#if PROBE_BLACKPILL
+#include "hil/devices.h"
+#endif
 
 #include "board/onboard.h"
 #include "safety/progress_watchdog.h"
@@ -88,7 +91,11 @@ bool probe_hil_rp2350_publish(probe_hil_rp2350 *hil, uint16_t outputs) {
     uint32_t interrupts = save_and_disable_interrupts();
     if (hil->revoked || !hil->cutoff || time_us_64() >= hil->cutoff) {
         revoke_locked(hil);
+#if PROBE_BLACKPILL
+    } else if (!module_devices_publish(mask, outputs)) {
+#else
     } else if (!board_data_drive(mask, outputs)) {
+#endif
         revoke_locked(hil);
     } else if (time_us_64() >= hil->cutoff) {
         revoke_locked(hil);

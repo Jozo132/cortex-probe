@@ -1,0 +1,76 @@
+{
+  "abi": 4,
+  "name": "spi",
+  "version": 1,
+  "sources": [
+    "spi.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [
+    {
+      "name": "rx",
+      "direction": "input"
+    },
+    {
+      "name": "tx",
+      "direction": "output"
+    },
+    {
+      "name": "sck",
+      "direction": "output"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "tick",
+      "type": "u32",
+      "min": 0,
+      "max": 10000
+    },
+    {
+      "name": "word",
+      "type": "u32",
+      "min": 0,
+      "max": 255
+    }
+  ],
+  "results": [
+    {
+      "name": "received",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    },
+    {
+      "name": "last",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    },
+    {
+      "name": "errors",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    },
+    {
+      "name": "rate",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    }
+  ],
+  "devices": [
+    {
+      "kind": "spi",
+      "rate": 10000,
+      "bits": 8,
+      "format": 0,
+      "rx": "rx",
+      "tx": "tx",
+      "clock": "sck"
+    }
+  ]
+}

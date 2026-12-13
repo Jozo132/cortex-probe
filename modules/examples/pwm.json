@@ -1,0 +1,40 @@
+{
+  "abi": 4,
+  "name": "pwm",
+  "version": 1,
+  "sources": [
+    "pwm.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [
+    {
+      "name": "out",
+      "direction": "output"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "duty",
+      "type": "u32",
+      "min": 0,
+      "max": 10000
+    }
+  ],
+  "results": [
+    {
+      "name": "rate",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    }
+  ],
+  "devices": [
+    {
+      "kind": "pwm",
+      "rate": 1000,
+      "out": "out"
+    }
+  ]
+}

@@ -33,3 +33,20 @@ test("Reproducible M33 image with initialized data and BSS", () => {
         assert.throws(() => parseMacroV3(bytes));
     } finally { rmSync(dir, {recursive:true,force:true}); }
 });
+
+test("Device plans reject mux and shared PWM slice conflicts", async () => {
+    const {planDevices,encodeDevices,decodeDevices} = await import("../src/module-devices.js");
+    const devices = [{kind:"uart",rate:9600,rx:"a",tx:"b",parity:"even",stopBits:2},
+        {kind:"pwm",rate:500,out:"c"}];
+    const endpoints = ["a","b","c"].map((name,i)=>({name,direction:i?"output":"input"}));
+    const data = encodeDevices({devices,endpoints});
+    const result = decodeDevices(data,0,2,endpoints.map(e=>e.name),endpoints.map(e=>e.direction));
+    assert.equal(result[0].parity,"even");
+    assert.equal(result[0].stopBits,2);
+    assert.deepEqual(planDevices(result,{a:1,b:2,c:4}),["uart0","pwm2"]);
+    assert.throws(()=>planDevices(result,{a:1,b:6,c:4}),/UART/);
+    assert.throws(()=>planDevices([devices[1],{kind:"pwm",out:"d"}],{c:2,d:3}),/conflict/);
+    assert.throws(()=>encodeDevices({devices:[devices[0],devices[0]],endpoints}),/conflicting/);
+    data[8] = 9;
+    assert.throws(()=>decodeDevices(data,0,2,["a","b","c"],["input","output","output"]),/Unknown/);
+});

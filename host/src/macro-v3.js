@@ -2,6 +2,7 @@
 "use strict";
 
 import { Buffer } from "buffer";
+import { decodeDevices } from "./module-devices.js";
 import { crc32 } from "./wire.js";
 
 /** @typedef {{name: string, type: 'u32'|'i32', min: number, max: number}} MacroV3Field */
@@ -23,14 +24,14 @@ export function parseMacroV3(input) {
     const module = data.toString("latin1", 0, 4) === "MOD4";
     if (data.length < 64 || (!module && data.toString("latin1", 0, 4) !== "MAC3") ||
         data.readUInt16LE(4) !== (module ? 4 : 3) || (module && data.readUInt16LE(6) !== 8) ||
-        ![1, 2, 4, 8].includes(data.readUInt16LE(6)) || !data.readUInt32LE(12) || data[55] > (module ? 3 : 0)) throw new Error("Invalid ABI 3 header");
+        ![1, 2, 4, 8].includes(data.readUInt16LE(6)) || !data.readUInt32LE(12) || (data[55] & 15) > (module ? 3 : 0) || (data[55] >> 4) > (module ? 4 : 0)) throw new Error("Invalid ABI 3 header");
     const capability = data.readUInt16LE(6);
     const codeBytes = data.readUInt32LE(32), entry = data.readUInt32LE(36), initialBytes = data.readUInt32LE(40);
     const dataBytes = data.readUInt32LE(44), endpointCount = data[52], parameterCount = data[53], resultCount = data[54];
     const maxSamples = data.readUInt32LE(56), headerBytes = data.readUInt32LE(60);
     if ((!module && !endpointCount) || endpointCount > (capability === 2 ? 4 : 8) || (capability === 4 && endpointCount !== 2) ||
         parameterCount > 8 || resultCount > 8 ||
-        headerBytes !== 64 + endpointCount * 20 + (parameterCount + resultCount) * 28 || headerBytes > data.length ||
+        headerBytes !== 64 + (data[55] & 240) + endpointCount * 20 + (parameterCount + resultCount) * 28 || headerBytes > data.length ||
         codeBytes < 2 || codeBytes > 65536 || entry % 2 || entry > codeBytes - 2 || initialBytes > dataBytes ||
         dataBytes > 16384 || !maxSamples || maxSamples > 4096) throw new Error("Invalid ABI 3 bounds");
     if (data.length !== headerBytes && (data.length !== headerBytes + codeBytes + initialBytes ||
@@ -65,7 +66,8 @@ export function parseMacroV3(input) {
         return values;
     };
     const parameters = fields(parameterCount), results = fields(resultCount);
+    const devices = decodeDevices(data,offset,data[55] >> 4,endpoints,endpointDirections);
     return { name: nameAt(data, 16), version: data.readUInt32LE(12), loadAddress: data.readUInt32LE(8), capability,
-        codeBytes, initialBytes, dataBytes, maxSamples, ...(module ? { abi: 4, tunnel: !!(data[55] & 1), edges: !!(data[55] & 2), stackBytes: maxSamples } : {}), endpoints, ...(capability === 8 ? { endpointDirections } : {}), parameters, results,
+        codeBytes, initialBytes, dataBytes, maxSamples, ...(module ? { abi: 4, devices, tunnel: !!(data[55] & 1), edges: !!(data[55] & 2), stackBytes: maxSamples } : {}), endpoints, ...(capability === 8 ? { endpointDirections } : {}), parameters, results,
         manifestCrc: crc32(data.subarray(0, headerBytes)) };
 }

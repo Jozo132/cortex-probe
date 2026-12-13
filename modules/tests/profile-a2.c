@@ -53,6 +53,47 @@ static void regulate(void) {
         wait_us(10000);
     }
 }
+static int wait_level(unsigned high) {
+    uint16_t start = timer();
+    while (!!(IDR & 4) != high)
+        if ((uint16_t)(timer()-start) >= 50000) return 0;
+    return 1;
+}
+static void serial_test(void) {
+    // PA1 sends 8N1 at nominal 4800. PA2 receives an inverted byte.
+    ODR = 0;
+    wait_us(206);
+    for (unsigned i=0;i<8;++i) {
+        ODR = ((0xa5u>>i)&1)*2;
+        wait_us(206);
+    }
+    ODR = 2;
+    if (!wait_level(0)) return;
+    wait_us(310);
+    for (unsigned i=0;i<8;++i) {
+        box.observed |= ((IDR>>2)&1)<<i;
+        wait_us(205);
+    }
+    if (IDR & 4) box.transitions = 1;
+}
+static void spi_test(void) {
+    // PA0 sources a fixed high MISO, PA2 clock and PA3 MOSI are inputs.
+    ODR = 1;
+    for (unsigned i=0;i<8;++i) {
+        if (!wait_level(1)) return;
+        box.observed = (box.observed<<1) | ((IDR>>3)&1);
+        ++box.transitions;
+        if (!wait_level(0)) return;
+    }
+}
+static void pwm_test(void) {
+    if (!wait_level(0) || !wait_level(1)) return;
+    uint16_t start = timer();
+    if (!wait_level(0)) return;
+    box.observed = (uint16_t)(timer()-start);
+    if (!wait_level(1)) return;
+    box.transitions = (uint16_t)(timer()-start);
+}
 void Reset_Handler(void) {
     box.magic = box.request = box.completed = 0;
     REG(0x40021018u) |= 4;
@@ -73,6 +114,7 @@ void Reset_Handler(void) {
         unsigned request = box.request;
         if (!request) continue;
         box.request = box.completed = box.transitions = box.observed = 0;
+        ODR = request == 5 ? 2 : 0;
         for (unsigned i=0;i<5;++i) wait_us(40000);
         if (request == 1) {
             ODR = 2;
@@ -82,7 +124,10 @@ void Reset_Handler(void) {
             for (unsigned i=0;i<10;++i) pulse(16,3100,6900);
         } else if (request == 3) axis();
         else if (request == 4) regulate();
-        ODR = 0;
+        else if (request == 5) serial_test();
+        else if (request == 6) spi_test();
+        else if (request == 7) pwm_test();
+        ODR = request == 5 ? 2 : 0;
         box.completed = request;
     }
 }
