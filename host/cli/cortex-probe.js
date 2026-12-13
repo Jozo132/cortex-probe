@@ -20,7 +20,8 @@ Commands: list, info, capabilities, self-test, diagnostics, gpio D0..D15,
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
           stop, recover, bootsel --yes, capture [self-test | packed-self-test] [--vcd PATH],
           pinout-evidence PATH, pinout-walk PATH, characterize --suite all|gpio|exti|timers|uart|spi|i2c|adc|dma|cpu|system|safety|async,
-          program, debug, hil`;
+          modules build|validate|plan|install|list|inspect|parameters|start|monitor|remove,
+          hil run|sweep|discover|compare|replay|report`;
 
 /** @param {import('../src/index.js').Transport} tunnel */
 async function checkLoopback(tunnel) {
@@ -57,6 +58,8 @@ async function main() {
     } });
     const [command, argument, ...extra] = positionals;
     if (values.help || !command) return console.log(usage);
+    if (command === "modules") return (await import("./modules.js")).moduleCommand(argument, extra, values);
+    if (command === "hil" && argument) return (await import("./modules.js")).hilCommand(argument, extra);
     if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence", "pinout-walk"].includes(command))) throw new Error(usage);
     if (values.port && values.serial) throw new Error("Choose either --serial or --port");
     if (command === "characterize") return characterize(values);

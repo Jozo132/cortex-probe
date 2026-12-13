@@ -19,6 +19,12 @@
     #status { margin: .75rem 0 0; overflow-wrap: anywhere; }
     section { border-bottom: 1px solid var(--line); padding: .5rem 0; }
     pre { margin: 0 0 .75rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.5 'Courier New', monospace; }
+    fieldset { border: 0; padding: 0; margin: .75rem 0; display: flex; flex-wrap: wrap; gap: .75rem; }
+    label { display: grid; gap: .25rem; font-size: .9rem; }
+    input { font: inherit; max-width: 100%; padding: .5rem; border: 1px solid var(--line); border-radius: 4px; }
+    input[type=number] { width: 10rem; }
+    #module-log { max-height: 22rem; overflow: auto; }
+    #module-stop { color: #962e12; }
   </style>
   <script type="module" src="./app.js"></script>
 </head>
@@ -33,6 +39,29 @@
       </nav>
       <p id="status" role="status">Checking Web Serial</p>
     </header>
+    <section>
+      <h2>Modules</h2>
+      <p>Install only trusted native code. This panel runs pin-free modules in an observe session.</p>
+      <fieldset id="module-files" disabled>
+        <input id="module-file" aria-label="Module package" type="file" accept=".module">
+        <button id="module-install">Install inactive</button>
+        <button id="module-inspect">Inspect slot</button>
+        <button id="module-remove">Remove</button>
+      </fieldset>
+      <p id="module-title">No package selected</p>
+      <fieldset id="module-settings" disabled>
+        <label>Period (µs)<input id="module-period" type="number" min="1" value="5000"></label>
+        <label>Iterations (0 runs until stopped)<input id="module-limit" type="number" min="0" value="0"></label>
+      </fieldset>
+      <fieldset id="module-params" disabled></fieldset>
+      <nav aria-label="Module controls">
+        <button id="module-start" disabled>Start</button>
+        <button id="module-patch" disabled>Apply parameters</button>
+        <button id="module-stop" disabled>Stop and verify release</button>
+      </nav>
+      <h3>Results and timing</h3>
+      <pre id="module-log" aria-label="Module telemetry">No run</pre>
+    </section>
     <section><h2>Probe information</h2><pre id="info">-</pre></section>
     <section><h2>Capabilities</h2><pre id="capabilities">-</pre></section>
     <section><h2>Diagnostics</h2><pre id="diagnostics">-</pre></section>

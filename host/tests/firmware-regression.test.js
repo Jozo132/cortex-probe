@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,16 @@ test("firmware ELFs publish ADC1 results from reset on the pinned WASM", async c
         assert.equal(built.status, 0, String(built.stderr));
     }
     const baseline = await readFile(baselinePath), candidate = await readFile(candidatePath);
+    const scenarioFile = join(directory, "compare.json");
+    await writeFile(scenarioFile, JSON.stringify({firmware:{profile:stm32f103c8.id,experiment:adc1Publication,
+        baseline:"candidate.elf",candidate:"baseline.elf"}}));
+    const regression = spawnSync(process.execPath,[fileURLToPath(new URL("host/cli/cortex-probe.js", root)),
+        "hil","compare",scenarioFile],{encoding:"utf8"});
+    assert.equal(regression.status,1,regression.stderr);
+    const evidence = JSON.parse(regression.stdout);
+    assert.equal(evidence.baseline.verdict,"pass");
+    assert.equal(evidence.candidate.verdict,"fail");
+    assert.equal(evidence.firstUnexpectedDifference.actual,701);
     const inputs = { wasm, baseline, candidate, profile: stm32f103c8, scenario: adc1Publication };
 
     const cli = spawnSync(process.execPath, [fileURLToPath(new URL("host/cli/compare-firmware.js", root)),

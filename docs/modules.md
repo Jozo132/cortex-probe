@@ -124,3 +124,62 @@ not simulate RP2350 USB contention, queue overflow or interrupt timing.
   f6ec44ca8f373d5708cb1657c96186b3752e4fda05839af7c0dfe1cd95448eeb.
 - [ ] Independent external target feedback for scenarios B and C, hardware
   fault containment and serial disconnect stress still require qualification.
+
+## Experiments and operator interfaces
+
+Checkpoint 11d4afb added M33 replay and the first reference devices.
+After `npm --prefix host run build:browser`, serve host/dist locally.
+The Web Serial panel installs trusted packages inactive and exposes
+bounded integer controls, start, live patch, monitoring and stop for
+pin-free runs. Opening Master from another process interrupts ownership.
+Use the same CLI session to monitor and send preconfigured updates.
+
+```sh
+node host/cli/cortex-probe.js modules build modules/examples/counter.json counter.module
+node host/cli/cortex-probe.js modules validate counter.module
+node host/cli/cortex-probe.js modules plan counter.module run.json
+node host/cli/cortex-probe.js modules install counter.module
+node host/cli/cortex-probe.js modules monitor run.json
+node host/cli/cortex-probe.js modules remove
+```
+
+Build queries the attached probe unless you supply an address after the
+output name. Use this run.json for a pin-free run.
+
+```json
+{"parameters":{"increment":1},"periodUs":5000,"iterations":500,
+ "patches":[{"tick":100,"values":{"increment":3}}]}
+```
+
+The optional Wicro builder uses a separate local checkout with cached
+LLVM WASM. Run `node host/tools/wicro-module.mjs WICRO MANIFEST OUTPUT ADDRESS`.
+It supports source-only modules without external runtime helpers. GNU
+Arm remains necessary for examples requiring libgcc. The Wicro counter
+passed WASM replay and 20 RP2350 steps at increment 5, final count 110.
+
+An offline scenario references a package relative to the scenario file.
+
+```json
+{"image":"counter.module","periodUs":5000,"parameters":{"increment":1},
+ "trace":[{},{},{},{}],"assertions":[{"field":"count","max":30}],
+ "search":{"field":"increment","low":1,"high":20},"axes":{"increment":[1,4,6]}}
+```
+
+Run `node host/cli/cortex-probe.js hil discover scenario.json` for a
+monotonic integer search. The example passed at 5 and failed at 6.
+The search greedily removes trace segments while preserving the failing
+assertion. Save the reproduction object alongside the scenario and use
+`hil replay` to verify its hashes and result. Use `hil sweep` for a Cartesian
+grid or set random, budget and seed for sampling with replacement.
+`hil report scenario.json PREFIX` writes CSV, JUnit, VCD and Markdown.
+A missing value or an uncertainty interval crossing a limit cannot pass.
+`hil compare` compares a second Module specified by candidate, or accepts
+a firmware object with baseline and candidate ELF paths, profile
+stm32f103c8 and an experiment matching host/src/firmware-regression.js.
+These modes compare images offline without flashing targets.
+
+- [x] Scenario E integer boundary, witness reduction and deterministic replay.
+- [x] Scenario F offline firmware regression. The ADC publication fixture
+  distinguished expected 1501 from 701 in the regressed candidate.
+- [x] 168 host tests passed. Browser startup checked at 400 and 1280 px.
+  Physical Web Serial use and wired target campaigns remain untested.
