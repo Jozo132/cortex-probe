@@ -408,3 +408,10 @@ Each case is bounded to five minutes, 100000 samples and 100000 events.
   controller and plant models, cross-target physical comparisons and
   calibrated latency and endurance testing. The standalone design proposal
   referenced by the task was unavailable for a compatibility review.
+
+## Mirrored motion qualification
+
+The [Profile A2 mirrored motion experiment](mirrored-motion.md) supersedes
+the earlier fixture state for this bench. The probe now runs mirror-grid
+and the STM32 holds the mirrored test image. To return to the original A2
+tests, run program-a2.mjs without the trailing mirror argument first.

@@ -130,3 +130,39 @@ test("Regulator prevents windup, filters derivative and applies live limits", {s
     assert.deepEqual(frames.map(f=>f.results.integral),[0,500,100]);
     assert.equal(frames[0].results.derivative,2500);
 });
+
+test("VCP S-curve accepts fragments, rejects malformed motion and checks feedback", {skip}, async () => {
+    const params = {controller:1,load:0,width_us:40,trip:100};
+    const trace = [{rx:Buffer.from("G2 X1 F60\nG21 G91 G1 X")},{rx:Buffer.from("-0.20 F30\n")},
+        ...Array.from({length:155},()=>({}))];
+    const {frames} = await run("mirror",params,trace);
+    assert.equal(Buffer.from(frames.flatMap(f=>f.tx)).toString(),"error\r\nok\r\n");
+    const rises = frames.filter(f=>f.outputs & 4);
+    assert.equal(rises.length,20);
+    assert.equal(frames.at(-1).results.command,-20);
+    assert.equal(frames.at(-1).results.peak,20);
+    for (const [i,f] of rises.entries()) {
+        assert.equal(f.outputs,4);
+        const u=(f.tick-1)/150;
+        const x=20*u**3*(10-15*u+6*u*u);
+        assert(Math.abs(x-i-0.5)<0.26);
+    }
+    const fault = await run("mirror",{...params,trip:2,width_us:10000},trace);
+    const trip = fault.frames.findIndex(f=>f.results.alarm);
+    assert.deepEqual(fault.frames.slice(trip,trip+3).map(f=>f.outputs),[4,4,0]);
+    assert.equal(fault.frames.at(-1).results.pulses,3);
+    assert.equal(fault.frames.at(-1).results.alarm,1);
+});
+
+test("Mirror driver retains a burst and serializes signed feedback", {skip}, async () => {
+    const edges = Array.from({length:12},(_,i)=>({offsetUs:100+i*24,port:0,level:1-(i%2)}));
+    const {frames} = await run("mirror",{controller:0,load:500,width_us:40,trip:20},
+        [{},{edges},...Array.from({length:12},()=>({}))]);
+    const r=frames.at(-1).results;
+    assert.equal(r.command,-6);
+    assert.equal(r.feedback,-6);
+    assert.equal(r.min_high,24);
+    assert.equal(r.lag_or_period,48);
+    assert(r.peak>=5);
+    for (let i=1;i<frames.length;++i) assert.notEqual(frames[i].outputs ^ frames[i-1].outputs,12);
+});
