@@ -38,10 +38,42 @@ function validateModuleRoutes(schema, bindings, caps) {
     planDevices(schema.devices ?? [],bindings);
 }
 
-function partialModuleRouteError(schema, bindings, complete, caps) {
+function validateBudget(schema,bindings,options) {
+    const {available={},requirements={}} = options;
+    const resources = planDevices(schema.devices ?? [],bindings);
+    for (const resource of resources) if (available.occupied?.includes(resource))
+        throw Error("Resource occupied: "+resource);
+    const outputs = schema.endpoints.filter((_,i)=>schema.endpointDirections[i]==="output");
+    const inputs = schema.endpoints.length-outputs.length;
+    const split = schema.stream && options.routeCapabilities?.splitPair &&
+        bindings[outputs[1]]!==bindings[outputs[0]]+1;
+    const capture = schema.edges && inputs>0;
+    const needs = {dmaChannels:schema.stream?2+inputs:0,
+        stateMachines:(schema.stream?1:0)+(capture?inputs:0),
+        pioBlocks:schema.stream && capture && (split || inputs===4) ? 2 : Number(!!schema.stream || capture),
+        timers:1};
+    for (const [resource,count] of Object.entries(needs)) {
+        if (available[resource]!==undefined && (!Number.isSafeInteger(available[resource]) || available[resource]<count))
+            throw Error("Insufficient "+resource);
+    }
+    const resolutions = {captureTickNs:capture ? (schema.stream?250:4000) : undefined,
+        minimumHoldNs:schema.stream?1000:undefined};
+    for (const [kind,value] of Object.entries(requirements)) {
+        if (!Object.hasOwn(resolutions,kind) || !Number.isFinite(value) || value<=0 ||
+            resolutions[kind]===undefined || resolutions[kind]>value)
+            throw Error("Unsupported timing requirement: "+kind);
+    }
+    if (schema.stream && options.routeCapabilities?.environment &&
+        !options.routeCapabilities.environment.receiverConfigured) throw Error("Stream requires receiver policy");
+    return Object.freeze(needs);
+}
+
+function partialModuleRouteError(schema, bindings, complete, options) {
+    const caps=options.routeCapabilities;
     try {
         if (complete) {
             validateModuleRoutes(schema, bindings, caps);
+            validateBudget(schema,bindings,options);
             return null;
         }
         if (schema.stream) {
@@ -64,9 +96,10 @@ function partialModuleRouteError(schema, bindings, complete, caps) {
 }
 
 export function planModuleIO(schema, options) {
-    const plan = resolveModuleIO(schema,{...options,
-        assignmentValidator:(bindings,complete)=>partialModuleRouteError(schema,bindings,complete,options.routeCapabilities)});
-    validateModuleRoutes(schema, plan.gpioBindings,options.routeCapabilities);
+    const resolved = resolveModuleIO(schema,{...options,
+        assignmentValidator:(bindings,complete)=>partialModuleRouteError(schema,bindings,complete,options)});
+    validateModuleRoutes(schema,resolved.gpioBindings,options.routeCapabilities);
+    const plan = Object.freeze({...resolved,resources:validateBudget(schema,resolved.gpioBindings,options)});
     if (schema.stream) {
         const [a,b] = schema.endpoints.filter((_,i)=>schema.endpointDirections[i]==="output");
         const split = plan.gpioBindings[b] !== plan.gpioBindings[a]+1;
@@ -81,6 +114,14 @@ export function planModuleIO(schema, options) {
     if (schema.devices?.length) return Object.freeze({...plan,
         deviceResources:Object.freeze(planDevices(schema.devices,plan.gpioBindings))});
     return plan;
+}
+
+export function findModuleRoutes(schema,options={}) {
+    const limit=word(options.limit ?? 8,1,128,"route limit");
+    const bindings=[];
+    const first=planModuleIO(schema,{...options,accept:candidate=>bindings.push(candidate)>=limit});
+    if (!bindings.length) return [first];
+    return bindings.map(candidate=>planModuleIO(schema,{...options,bindings:candidate,accept:undefined}));
 }
 
 function parseRouteCapabilities(data) {
@@ -303,6 +344,17 @@ class ModuleRun extends EventEmitter {
     rebindStatus(token=0) { return this.routeControl(token,0); }
     commitRebind(token,options) { return this.routeControl(token,1,options); }
     cancelRebind(token) { return this.routeControl(token,2); }
+    async findRoutes(options) {
+        const routeCapabilities = await readRouteCapabilities(this.probe);
+        const preferred = {...options.preferred};
+        if (options.preserveExisting) {
+            for (const [port,pin] of Object.entries(this.bindings)) {
+                const channel = Object.entries(options.boardProfile.channels).find(([,v])=>v.gpio===pin);
+                if (channel) preferred[port] ??= channel[0];
+            }
+        }
+        return findModuleRoutes(this.schema,{...options,preferred,routeCapabilities});
+    }
     async coldRebind(options) {
         if (this.closed) throw Error("Module run is closed");
         if (options.applyAtTick !== undefined || options.applyAtUs !== undefined)
@@ -430,7 +482,7 @@ export function modules(probe) {
             timing:"hardware-observed",sampledTrace:false},
         get storage() { return probe.bench; },
         list: probe.macros.list, inspect: probe.macros.inspect, remove: probe.macros.unload,
-        plan: planModule, planIO: planModuleIO, describe: probe.macros.describeV3,
+        plan: planModule, planIO: planModuleIO, findRoutes: findModuleRoutes, describe: probe.macros.describeV3,
         async capabilities() {
             const d = await probe.request(0x668);
             if (d.length !== 12 || d.readUInt32LE(0) !== 4) throw Error("Module ABI 4 unavailable");

@@ -168,11 +168,10 @@ get("module-plan").onclick = () => action(async () => {
     const selects = [...get("module-route-controls").querySelectorAll("select")];
     const bindings = Object.fromEntries(selects.map(select => [select.dataset.endpoint, select.value]));
     const selected = Object.values(bindings).filter(Boolean).length;
-    if (selected && selected !== selects.length)
-        throw Error("Select every endpoint or clear selections for automatic assignment");
+
     try {
         const routeCapabilities = active ? await probe.modules.routeCapabilities() : routeConfig.routeCapabilities;
-        routePlan = planModuleIO(routeSchema,{...routeConfig,routeCapabilities,bindings:selected ? bindings : undefined});
+        routePlan = planModuleIO(routeSchema,{...routeConfig,routeCapabilities,bindings:selected ? Object.fromEntries(Object.entries(bindings).filter(([,v])=>v)) : undefined});
     } catch (error) {
         routePlan = undefined;
         get("module-route-plan").textContent = error?.alternatives

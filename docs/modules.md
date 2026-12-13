@@ -491,6 +491,6 @@ The execution deadline, stop, watchdog and cleanup still apply.
 ## Mirrored motion qualification
 
 The [Profile A2 mirrored motion experiment](mirrored-motion.md) supersedes
-the earlier fixture state for this bench. The probe now runs stream5
+the earlier fixture state for this bench. The probe now runs io-tx7
 and the STM32 holds the mirrored test image. To return to the original A2
 tests, run program-a2.mjs without the trailing mirror argument first.

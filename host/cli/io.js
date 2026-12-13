@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { parseMacroV3 } from "../src/macro-v3.js";
-import { planModuleIO } from "../src/modules.js";
+import { planModuleIO, findModuleRoutes } from "../src/modules.js";
 
 import { CortexProbe } from "../src/index.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -54,11 +54,14 @@ export async function ioCommand(action, args, {serial}={}) {
         console.log(JSON.stringify(report,(_,v)=>typeof v==="bigint"?String(v):v,2));
         return;
     }
-    if (action !== "plan" || args.length !== 2)
+    if (!["plan","alternatives"].includes(action) || args.length !== 2)
         throw Error("Usage: cortex-probe io plan MODULE.module CONFIG.json");
     const [modulePath, configPath] = args;
     const [bytes, configText] = await Promise.all([readFile(modulePath), readFile(configPath, "utf8")]);
     const schema = parseMacroV3(bytes);
-    const plan = planModuleIO(schema, JSON.parse(configText));
+    const config = JSON.parse(configText);
+    if (action==="alternatives") return console.log(JSON.stringify({status:"host-plan-only",
+        plans:findModuleRoutes(schema,config)},null,2));
+    const plan = planModuleIO(schema, config);
     console.log(JSON.stringify({status:"host-plan-only",...plan},null,2));
 }

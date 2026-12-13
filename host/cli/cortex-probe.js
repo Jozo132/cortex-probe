@@ -22,7 +22,7 @@ Commands: list, info, capabilities, self-test, diagnostics, gpio D0..D15,
           pinout-evidence PATH, pinout-walk PATH, characterize --suite all|gpio|exti|timers|uart|spi|i2c|adc|dma|cpu|system|safety|async,
           modules build|validate|plan|install|list|inspect|parameters|start|monitor|remove,
           hil live|live-sweep|live-discover|run|sweep|discover|compare|replay|report,
-          io plan MODULE.module CONFIG.json | io capabilities --serial ID | io rebind CONFIG.json --serial ID`;
+          io plan|alternatives MODULE.module CONFIG.json | io capabilities --serial ID | io rebind CONFIG.json --serial ID`;
 
 /** @param {import('../src/index.js').Transport} tunnel */
 async function checkLoopback(tunnel) {

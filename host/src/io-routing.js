@@ -1,3 +1,5 @@
+import { resolvePinout } from "./pinout-resolver.js";
+
 function record(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -98,11 +100,44 @@ function validateFixture(fixture, board, target) {
     }
 }
 
-function autoBindings(schema, board, target, fixture, capabilities, assignmentValidator) {
+function electrical(channel, pad, connection, required) {
+    const values = [channel.voltageMv,pad.voltageMv,connection.voltageMv];
+    if (values.every(v=>v===undefined) && !required) return true;
+    return values.every(v=>Number.isSafeInteger(v) && v>0 && v===values[0]) &&
+        (connection.seriesOhms===undefined || (Number.isSafeInteger(connection.seriesOhms) && connection.seriesOhms>=0));
+}
+
+function targetResolver(schema, target, fixture, options) {
+    if (!options.targetSignals) return () => null;
+    const entries = Object.entries(options.targetSignals);
+    if (!entries.length || entries.some(([endpoint])=>!schema.endpoints.includes(endpoint)))
+        throw Error("Invalid target signal endpoints");
+    const result = resolvePinout(options.catalogue,{device:target.identity,packageName:target.package,
+        configuration:options.configuration,signals:entries.map(([,signal])=>signal)});
+    if (result.family.toLowerCase()!==target.family.toLowerCase()) throw Error("Catalogue family mismatch");
+    return assignment => {
+        const match = result.solutions.find(solution=>entries.every(([endpoint],i)=>{
+            const connection = fixture.connections[assignment[endpoint]];
+            if (!connection) return false;
+            const pad = target.pads[connection.targetPad];
+            const route = solution.routes[i];
+            return route.pad===connection.targetPad && pad.position!==undefined &&
+                String(pad.position)===route.position;
+        }));
+        if (!match) return result.truncated ? "Target catalogue search truncated" :
+            "No compatible target signal and package assignment";
+        return Object.freeze({configuration:Object.freeze({...match.configuration}),
+            signals:Object.freeze(Object.fromEntries(entries.map(([endpoint],i)=>[endpoint,match.routes[i].signal])))});
+    };
+}
+
+function autoBindings(schema, board, target, fixture, capabilities, assignmentValidator, search) {
+    const {fixed,preferred,excluded,resolveTarget,requireElectrical,maxSearchNodes,accept} = search;
     const channelIds = Object.keys(board.channels).sort();
     const candidates = schema.endpoints.map((endpoint, index) => {
         const direction = schema.endpointDirections[index];
         return channelIds.flatMap(channelId => {
+            if (excluded.includes(channelId) || (Object.hasOwn(fixed,endpoint) && fixed[endpoint]!==channelId)) return [];
             const channel = board.channels[channelId];
             if (!channel.exposed || channel.reserved || !channel.directions.includes(direction) ||
                 !gpioAvailable(capabilities, channel.gpio)) return [];
@@ -110,8 +145,13 @@ function autoBindings(schema, board, target, fixture, capabilities, assignmentVa
             if (!connection || connection.inverted) return [];
             const targetPad = target.pads[connection.targetPad];
             const targetDirection = direction === "input" ? "output" : "input";
+            if (!electrical(channel,targetPad,connection,requireElectrical)) return [];
             return targetPad.directions.includes(targetDirection) && availableOnFixture(capabilities,channel,targetPad,direction) ? [{channelId, targetPad: connection.targetPad}] : [];
-        }).sort((left, right) => left.channelId < right.channelId ? -1 : left.channelId > right.channelId ? 1 : 0);
+        }).sort((left,right)=>{
+            const rank = item => (item.channelId===preferred[endpoint] ? 0 : 2) +
+                Number(!fixture.connections[item.channelId].fixed);
+            return rank(left)-rank(right);
+        });
     });
     const order = candidates.map((choices, index) => ({choices, index}))
         .sort((left, right) => left.choices.length - right.choices.length || left.index - right.index);
@@ -130,8 +170,17 @@ function autoBindings(schema, board, target, fixture, capabilities, assignmentVa
         Object.freeze(candidates[index].map(({channelId,targetPad}) => Object.freeze({channel:channelId,
             gpio:board.channels[channelId].gpio,targetPad})))
     ])));
+    let nodes = 0, first;
     const assign = position => {
-        if (position === order.length) return validAssignment(true);
+        if (++nodes>maxSearchNodes) throw planningError("Route search limit exceeded","SEARCH_LIMIT",[],routeAlternatives);
+        if (position === order.length) {
+            if (!validAssignment(true)) return false;
+            const bindings = Object.fromEntries(schema.endpoints.map((endpoint,i)=>[endpoint,chosen[i]]));
+            const target = resolveTarget(bindings);
+            if (typeof target==="string") { rejected.add(target); return false; }
+            first ??= bindings;
+            return !accept || accept(bindings);
+        }
         const {choices, index} = order[position];
         for (const choice of choices) {
             if (usedChannels.has(choice.channelId) || usedPads.has(choice.targetPad)) continue;
@@ -150,7 +199,7 @@ function autoBindings(schema, board, target, fixture, capabilities, assignmentVa
         const reason = "No compatible board route for Module endpoint " + schema.endpoints[empty];
         throw planningError(reason,"NO_ENDPOINT_CANDIDATES",[reason],routeAlternatives);
     }
-    if (!assign(0)) {
+    if (!assign(0) && !first) {
         if (rejected.size) {
             const reasons = [...rejected].sort();
             throw planningError("No compatible automatic route: " + reasons[0],
@@ -159,11 +208,12 @@ function autoBindings(schema, board, target, fixture, capabilities, assignmentVa
         const reason = "No unique board-channel and target-pad assignment exists";
         throw planningError(reason,"NO_UNIQUE_ASSIGNMENT",[reason],routeAlternatives);
     }
-    return Object.fromEntries(schema.endpoints.map((endpoint, index) => [endpoint, chosen[index]]));
+    return first;
 }
 
 export function resolveModuleIO(schema, {boardProfile, targetProfile, fixture, bindings, routeCapabilities,
-    assignmentValidator} = {}) {
+    assignmentValidator, preferred={}, excluded=[], requireElectrical=false, maxSearchNodes=100000,
+    accept, ...options} = {}) {
     const capabilities = routingCapabilities(routeCapabilities);
     validateBoard(boardProfile);
     validateTarget(targetProfile);
@@ -174,9 +224,17 @@ export function resolveModuleIO(schema, {boardProfile, targetProfile, fixture, b
         schema.endpoints.length !== schema.endpointDirections.length || !schema.endpoints.length)
         throw Error("Module has no routable ABI 4 ports");
     if (schema.endpoints.length > capabilities.maxPorts) throw Error("Module exceeds firmware logical port capacity");
-    const autoPlanned = bindings === undefined;
+    if (!record(preferred) || !Array.isArray(excluded) || !Number.isSafeInteger(maxSearchNodes) ||
+        maxSearchNodes<1 || maxSearchNodes>1000000) throw Error("Invalid route search limits or preferences");
+    for (const map of [bindings ?? {},preferred]) {
+        if (!record(map) || Object.entries(map).some(([port,ch])=>!schema.endpoints.includes(port) ||
+            !Object.hasOwn(boardProfile.channels,ch))) throw Error("Unknown endpoint or board channel");
+    }
+    if (excluded.some(ch=>!Object.hasOwn(boardProfile.channels,ch))) throw Error("Unknown excluded channel");
+    const resolveTarget = targetResolver(schema,targetProfile,fixture,options);
+    const autoPlanned = bindings===undefined || Object.keys(bindings).length<schema.endpoints.length;
     if (autoPlanned) bindings = autoBindings(schema, boardProfile, targetProfile, fixture, capabilities,
-        assignmentValidator);
+        assignmentValidator,{fixed:bindings??{},preferred,excluded,resolveTarget,requireElectrical,maxSearchNodes,accept});
     if (!record(bindings) || Object.keys(bindings).length !== schema.endpoints.length)
         throw Error("Bindings must name every Module endpoint");
 
@@ -187,6 +245,7 @@ export function resolveModuleIO(schema, {boardProfile, targetProfile, fixture, b
         if (direction !== "input" && direction !== "output") throw Error("Invalid Module port direction");
         const channelId = bindings[endpoint];
         name(channelId, "bound board channel");
+        if (excluded.includes(channelId)) throw Error("Excluded board channel "+channelId);
         if (usedChannels.has(channelId)) throw Error("Duplicate board channel binding " + channelId);
         usedChannels.add(channelId);
         const channel = boardProfile.channels[channelId];
@@ -203,6 +262,7 @@ export function resolveModuleIO(schema, {boardProfile, targetProfile, fixture, b
         const targetDirection = direction === "input" ? "output" : "input";
         if (!targetPad.directions.includes(targetDirection))
             throw Error("Target pad direction mismatch " + connection.targetPad);
+        if (!electrical(channel,targetPad,connection,requireElectrical)) throw Error("Missing or incompatible voltage declarations");
         if (!availableOnFixture(capabilities,channel,targetPad,direction))
             throw Error("Route conflicts with active pinout, package position or receiver grant");
         if (usedPads.has(connection.targetPad)) throw Error("Duplicate target pad binding " + connection.targetPad);
@@ -211,6 +271,8 @@ export function resolveModuleIO(schema, {boardProfile, targetProfile, fixture, b
             targetPad: connection.targetPad, ...(targetPad.position ? {position:targetPad.position} : {}), fixed: connection.fixed});
     });
 
+    const resolved = resolveTarget(bindings);
+    if (typeof resolved==="string") throw Error(resolved);
     const gpioBindings = Object.freeze(Object.fromEntries(routes.map(route => [route.endpoint, route.gpio])));
     return Object.freeze({version: 1, module: schema.name, manifestCrc: schema.manifestCrc, autoPlanned,
         board: Object.freeze({name: boardProfile.name, revision: boardProfile.revision}),
@@ -220,7 +282,9 @@ export function resolveModuleIO(schema, {boardProfile, targetProfile, fixture, b
         ...(capabilities.environment ? {environment:capabilities.environment} : {}),
         gpioBindings, routes: Object.freeze(routes), requiresRewiring: routes.some(route => !route.fixed),
         firmwareValidationRequired: true,
-        electricalValidation: "not-described-by-version-1-profiles"});
+        ...(resolved ? {targetRouting:resolved} : {}),
+        electricalValidation: routes.every(r=>boardProfile.channels[r.channel].voltageMv!==undefined)
+            ? "declared-voltage-match" : "not-described-by-version-1-profiles"});
 }
 
 export function routePlanBindings(schema, plan) {

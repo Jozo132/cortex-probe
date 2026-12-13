@@ -604,3 +604,36 @@ test("Live plan filters by active grant, checks target package and binds exact c
     await assert.rejects(api.start(settings,schema),/Stale pinout/);
     assert.equal(sent,1);
 });
+
+test("Joint planning honors partial assignments, target remap, voltage and resource limits",async()=>{
+    const {findModuleRoutes}=await import("../src/modules.js");
+    const schema={abi:4,name:"timer",manifestCrc:42,endpoints:["first","second"],
+        endpointDirections:["input","input"],edges:true};
+    const channel=gpio=>({gpio,voltageMv:3300,exposed:true,reserved:false,directions:["input"]});
+    const pad=position=>({position,voltageMv:3300,directions:["output"]});
+    const wire=targetPad=>({targetPad,voltageMv:3300,seriesOhms:470,fixed:true,inverted:false});
+    const config={boardProfile:{name:"board",version:1,revision:1,channels:{left:channel(9),right:channel(0),third:channel(3)}},
+        targetProfile:{name:"chip",version:1,revision:1,identity:"STM32F103C8T6",family:"STM32F1",package:"LQFP48",
+            pads:{PA0:pad(10),PA1:pad(11),PA2:pad(12)}},
+        fixture:{name:"fixture",version:1,revision:1,board:"board",target:"chip",
+            connections:{left:wire("PA0"),right:wire("PA1"),third:wire("PA2")}},
+        requireElectrical:true,bindings:{first:"left"},preferred:{second:"third"}};
+    const routes=findModuleRoutes(schema,config);
+    assert.deepEqual(routes.map(p=>p.gpioBindings.second),[3,0]);
+    assert.deepEqual(planModuleIO(schema,{...config,excluded:["third"]}).gpioBindings,{first:9,second:0});
+    assert.throws(()=>planModuleIO(schema,{...config,available:{stateMachines:1}}),/Insufficient/);
+    assert.throws(()=>planModuleIO(schema,{...config,requirements:{captureTickNs:250}}),/Unsupported timing/);
+    assert.throws(()=>planModuleIO(schema,{...config,maxSearchNodes:1}),/limit/);
+    config.catalogue=JSON.parse(readFileSync(resolve(import.meta.dirname,
+        "../../tools/mcu_data_generated/data/stm32/mcu/stm32f103c8.json")));
+    config.targetSignals={first:"TIM2_CH1",second:"TIM2_CH2"};
+    const matched=planModuleIO(schema,config);
+    assert.deepEqual(matched.gpioBindings,{first:9,second:0});
+    assert.equal(matched.targetRouting.configuration["AFIO.MAPR.TIM2_REMAP"],0);
+    assert.equal(matched.electricalValidation,"declared-voltage-match");
+    assert.throws(()=>planModuleIO(schema,{...config,configuration:{"AFIO.MAPR.TIM2_REMAP":3}}));
+    config.targetProfile.pads.PA1.position=13;
+    assert.throws(()=>planModuleIO(schema,config),/package assignment/);
+    config.targetProfile.pads.PA0.voltageMv=5000;
+    assert.throws(()=>planModuleIO(schema,config),/No compatible board route/);
+});

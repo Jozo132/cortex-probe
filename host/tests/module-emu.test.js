@@ -273,3 +273,37 @@ test("M33 PWM state follows a route change to another slice", {skip},async()=>{
         assert.deepEqual(frames.map(f=>f.fixture.revision),[2,6,6]);
     } finally { rmSync(directory,{recursive:true,force:true}); }
 });
+
+test("Loaded motor keeps its trajectory and encoder phase across ten routing revisions",{skip},async()=>{
+    const directory=mkdtempSync(resolve(tmpdir(),"motor-route-"));
+    try {
+        const file=resolve(directory,"motor.module");
+        buildModule(resolve(import.meta.dirname,"../../modules/examples/motor.json"),file,0x20002000);
+        const parameters={voltage:12000,resistance:2000,inductance:200,constant:20,inertia:100,
+            friction:30,load:50000,cpr:10000};
+        const channels={},pads={},connections={};
+        for(let i=0;i<4;i++) {
+            channels["D"+i]={gpio:i,exposed:true,reserved:false,directions:[i<2?"input":"output"]};
+            pads["PA"+i]={directions:[i<2?"output":"input"],position:i+10};
+            connections["D"+i]={targetPad:"PA"+i,fixed:true,inverted:false};
+        }
+        const routing = swap=>({
+            boardProfile:{name:"board",version:1,revision:1,channels},
+            targetProfile:{name:"chip",version:1,revision:1,identity:"chip",family:"virtual",package:"QFN",pads},
+            fixture:{name:"loop",version:1,revision:1,board:"board",target:"chip",connections},
+            bindings:swap?{pwm:"D1",dir:"D0",a:"D3",b:"D2"}:{pwm:"D0",dir:"D1",a:"D2",b:"D3"}
+        });
+        const trace=Array.from({length:120},(_,i)=>i===15?{patch:{load:60000}}:{});
+        const backend={wasm:readFileSync(path),image:readFileSync(file),periodUs:5000,parameters,trace};
+        const reference=await replayModule(backend);
+        for(let i=0;i<10;i++) {
+            const tick=32+i*8;
+            assert.equal(reference.frames[tick-1].outputs,0);
+            trace[tick].rebind={revision:i,routing:routing(!(i%2))};
+        }
+        const {frames}=await replayModule({...backend,routing:routing(false)});
+        assert.deepEqual(frames.map(f=>f.results),reference.frames.map(f=>f.results));
+        assert.equal(frames.at(-1).routeRevision,10);
+        assert.deepEqual(frames.at(-1).results,{current:1927,velocity:-193590,position:-111329,backlog:-111209});
+    } finally { rmSync(directory,{recursive:true,force:true}); }
+});
