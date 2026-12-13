@@ -1,3 +1,4 @@
+import { connectSignals } from "./module-signals.js";
 import { routePlanBindings } from "./io-routing.js";
 import { encodeModule, planModuleIO } from "./modules.js";
 import { Buffer } from "buffer";
@@ -6,12 +7,15 @@ import { parseMacroV3 } from "./macro-v3.js";
 
 // Execute the original M33 package. Service traps are synthetic Thumb return
 // addresses. No host firmware addresses are imported into the image.
-export async function replayModule({wasm, native, image, periodUs, parameters = {}, trace, exchange, plan, routing, instructionLimit = 100000}) {
+export async function replayModule({wasm, native, image, periodUs, parameters = {}, trace, exchange, signals, plan, routing, instructionLimit = 100000}) {
     const bytes = Buffer.from(image);
     const schema = parseMacroV3(bytes);
     const header = bytes.readUInt32LE(60);
     if (schema.abi !== 4 || bytes.length !== header + schema.codeBytes + schema.initialBytes ||
         !Number.isSafeInteger(instructionLimit) || instructionLimit < 1) throw Error("Invalid Module replay");
+    if (signals && (exchange || trace.some(s=>s.inputs!==undefined || s.gpioInputs!==undefined)))
+        throw Error("Ambiguous signal ownership");
+    const nets = signals && connectSignals(schema,signals,periodUs);
     const pins = Object.fromEntries(schema.endpoints.map((name, i) => [name, i]));
     const encode = values => encodeModule(schema, {bindings:pins, parameters:values, periodUs});
     encode(parameters);
@@ -203,7 +207,8 @@ export async function replayModule({wasm, native, image, periodUs, parameters = 
                 if (!gpios || exchange || sample.inputs!==undefined || !Number.isInteger(mask) ||
                     mask<0 || mask>0xffffffff) throw Error("Invalid or ambiguous GPIO trace");
                 inputs = gpios.reduce((out,pin,i)=>out | (((mask>>>pin)&1)<<i),0) & ~outputMask;
-            } else inputs = exchange ? exchange(frames.at(-1),sample,tick) : sample.inputs ?? 0;
+            } else if (nets) inputs = nets.sample(tick,timeUs,frames.at(-1)?.outputs);
+            else inputs = exchange ? exchange(frames.at(-1),sample,tick) : sample.inputs ?? 0;
             if (migrated && schema.stream && inputs!==previous) throw Error("Stream baseline changed");
             if (!Number.isInteger(inputs) || inputs < 0 || inputs >= 2**schema.endpoints.length || (inputs & outputMask))
                 throw Error("Invalid logical inputs");
@@ -276,6 +281,7 @@ export async function replayModule({wasm, native, image, periodUs, parameters = 
             frames.push({tick,timeUs,revision,devices,inputs,outputs,results:snapshot,tx:tx.splice(0),
                 ...(gpios ? {gpioOutputs:physical(outputs),routeRevision,fixture:activePlan.fixture} : {}),
                 ...(schema.stream ? {transitions:transitions.splice(0)} : {})});
+            nets?.publish(tick,timeUs,outputs);
             previous = inputs;
             if (status) break;
             ++tick;
@@ -312,13 +318,13 @@ class ReplayModuleRun {
     async stopAndVerifyRelease() { return {state:"done",releaseFailed:false,overruns:0}; }
 }
 
-export function createReplayModel({wasm,native,image,exchange,instructionLimit}) {
+export function createReplayModel({wasm,native,image,exchange,signals,instructionLimit}) {
     return {
         executionContract:Object.freeze({kind:native?"cortex-emu-native":"cortex-emu-replay",direction:"logical-endpoints",
             ownership:"emulator-instance",timing:"emulated-instructions",sampledTrace:true}),
         async start({periodUs,parameters,trace,plan,routing}) {
             if (!Array.isArray(trace)) throw Error("Replay model requires a sample trace");
-            const result = await replayModule({wasm,native,image,periodUs,parameters,trace,plan,routing,exchange,instructionLimit});
+            const result = await replayModule({wasm,native,image,periodUs,parameters,trace,plan,routing,exchange,signals,instructionLimit});
             return new ReplayModuleRun(result,trace);
         }
     };

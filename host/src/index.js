@@ -1,3 +1,4 @@
+export { captureModuleInputs } from "./module-signals.js";
 export { planModuleIO, findModuleRoutes } from "./modules.js";
 export { liveExperiment } from "./module-live.js";
 export { closedLoop } from "./module-loop.js";

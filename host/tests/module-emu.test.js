@@ -328,3 +328,29 @@ if (native) test("Native M33 backend owns each instance and runs the same logica
         if (!skip) assert.deepEqual(result.frames,(await replayModule({...options,wasm:readFileSync(path),image})).frames);
     } finally { rmSync(dir,{recursive:true,force:true}); }
 });
+
+test("Named digital nets sample captures, delayed feedback and generators with one owner",{skip},async()=>{
+    const {captureModuleInputs}=await import("../src/module-signals.js");
+    const dir=mkdtempSync(resolve(tmpdir(),"module-signals-"));
+    try {
+        const file=resolve(dir,"digital.module");
+        buildModule(resolve(import.meta.dirname,"../../modules/examples/digital.json"),file,0x20002000);
+        const options={image:readFileSync(file),wasm:readFileSync(path),periodUs:5000,
+            parameters:{invert:1},trace:[{},{},{}]};
+        const seen=[];
+        const run=(input,overrides={})=>replayModule({...options,signals:{sources:{input},
+            sinks:{output:event=>seen.push(event.value)}},...overrides});
+        const config={count:5,signals:[{name:"input",pin:3}]};
+        const capture=async()=>({state:"done",sampleHz:400,samples:[0,0,8,8,0]});
+        const {sources}=await captureModuleInputs({ioSession:{capture}},config);
+        const recorded=await run(sources.input);
+        assert.deepEqual(await run(({tick})=>tick%2),recorded);
+        assert.deepEqual(await run({feedback:"output",initial:0}),recorded);
+        assert.deepEqual(seen,[1,0,1,1,0,1,1,0,1]);
+        await assert.rejects(run({samples:[1]}),/missing sample/);
+        await assert.rejects(run({samples:[1],sampleHz:201}),/interval/);
+        await assert.rejects(run({feedback:"input",initial:1}),/output endpoint/);
+        await assert.rejects(run(()=>0,{trace:[{inputs:1}]}),/ownership/);
+        await assert.rejects(captureModuleInputs({ioSession:{capture:async()=>({state:"overflow"})}},config),/overflow/);
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+});

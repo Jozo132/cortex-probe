@@ -1,3 +1,4 @@
+export { captureModuleInputs } from "./module-signals.js";
 export { createReplayModel, replayModule } from "./module-emu.js";
 export { liveExperiment } from "./module-live.js";
 import { CortexProbe as Probe } from "./probe.js";

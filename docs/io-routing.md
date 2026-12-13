@@ -18,6 +18,8 @@ This page tracks the migration from ba3f878. Coverage varies by backend.
 | bfbebfa | modules/include, firmware/hil/module_runtime.c | Typed logical ports, notification flags and timestamp migration. |
 | 3c04b15 | firmware/hil/devices.c | Idle peripheral handoff, PWM duty retention and frozen tick handling. |
 | 00e3a0f | firmware/protocol/dispatch.c | Compare pinout, receiver checks, debug routing and revisions at dispatch. |
+| e0e5615 | host/src/io-routing.js | Bounded alternatives with catalogue, resource and timing constraints. |
+| 99e3e98 | host/native/module.c | Native Linux M33 backend and WASM comparison. |
 
 ### Boundaries
 
@@ -130,7 +132,7 @@ Build with the connected profile, PROBE_HIL_EXPERIMENTAL=ON and
 PROBE_SYSTEM_WATCHDOG=ON as in [modules.md](modules.md). Verification uses
 `cmake --build build -j8`, `cmake --build build-hil -j8`,
 `cmake --build build-tests -j8`, `ctest --test-dir build-tests --output-on-failure`
-and `npm --prefix host test`. The current suites pass 29 native and 205
+and `npm --prefix host test`. The current suites pass 30 native and 206
 host tests. Silicon reports below are separate from these test counts.
 
 ## Remaining work
@@ -139,7 +141,7 @@ host tests. Silicon reports below are separate from these test counts.
 - [ ] Test serial handoffs against synchronized live peers and extend
   fault injection through every phase including reset and transport loss.
 - [x] Run ABI 4 images with the native Linux Cortex-emu binding.
-- [ ] Connect physical capture windows to virtual inputs.
+- [x] Connect physical capture windows to virtual inputs.
 - [ ] Add alternate time policies and active waveform migration where
   driver synchronization permits. Current switches freeze simulation.
 - [ ] Expand firmware-owned profile identity and resource discovery.
@@ -363,3 +365,40 @@ instruction limit and virtual sample times. The probe_module_native CTest
 runs a digital experiment and, when the WASM build is present, compares
 every loaded-motor frame through ten rebindings. This measures model
 agreement only. Host execution speed has no bearing on pin timing.
+
+## Sampled signal connections
+
+For sampled digital Modules, supply `signals` to replayModule or
+createReplayModel. Each input must have one source. A synchronous
+function receives tick, virtual timeUs and the previous output mask.
+A recording uses `{samples:[0,1,0]}` at one sample per tick by default.
+A delayed connection uses `{feedback:"output",initial:0}` to read the
+previous tick. Synchronous sinks receive the output publication at the
+end of each step. An external component can consume that publication and
+return its next input in a source callback. Raw input masks and exchange
+callbacks are mutually exclusive with named sources.
+
+```js
+await probe.safety.observe()
+let recording
+try {
+  recording = await captureModuleInputs(probe, {
+    version:1, hz:10000, count:1000, signals:[{name:"input", pin:0}]
+  })
+} finally {
+  await probe.safety.release()
+}
+const observed = []
+const result = await replayModule({
+  image, wasm, parameters:{invert:1}, periodUs:5000,
+  trace:Array.from({length:20}, () => ({})),
+  signals:{sources:recording.sources, sinks:{output:e => observed.push(e)}}
+})
+```
+
+A2 io-tx7 returned 1000 samples at 10 kHz on quiet D0. Native and WASM
+agreed on all 20 frames. The pin had no driver or observers after release.
+This is buffered hybrid replay. The first captured sample is virtual time
+zero. Only integral strides are accepted and transitions between ticks
+can be missed. No live host reaction latency or physical edge timing was
+qualified. Use the timestamp backend for sub-tick edges.
