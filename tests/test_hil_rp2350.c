@@ -173,6 +173,7 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
     probe_put32(patch + 24, 4);
     assert(!macro_command(session, io, CMD_MODULE_PATCH, patch, sizeof patch, reply, &size));
     assert(macro_command(session, io, CMD_MODULE_PATCH, patch, sizeof patch, reply, &size) == STATUS_CONFLICT);
+    now += 4; // START transport overhead before the first dispatch.
     for (unsigned i = 0; i < 3; ++i) {
         probe_macro_service(&session->resources, now);
         now += 10;
@@ -183,6 +184,7 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
     assert(probe_get32(reply + 56) == 1); // timestamp high word after rollover
     assert(!macro_command(session, io, CMD_MODULE_METRICS, id, 4, reply, &size));
     assert(probe_get32(reply) == 3 && probe_get32(reply + 40) == 1 && probe_get32(reply + 56) == 1);
+    assert(probe_get32(reply + 32) == 0); // initial dispatch defines the grid
 }
 #include "hil/module_runtime.h"
 uint32_t probe_module_test_call(module_context *context, uint32_t phase) {

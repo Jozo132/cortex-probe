@@ -354,6 +354,16 @@ static void service_hil(probe_resources *resources) {
         hil_fail(resources, RUN_MISSED, HIL_ERROR_OVERRUN);
         return;
     }
+    // Anchor the Module grid at first dispatch. The START reply and USB
+    // service consume time before the worker can run. The acquisition
+    // cutoff above still applies until the first successful rearm.
+    if (is_module() && !instance.initialized) {
+        if (UINT64_MAX - now < run.hil_period) {
+            hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK);
+            return;
+        }
+        run.hil_next = now;
+    }
     uint64_t cutoff = run.hil_next + run.hil_period;
     if (cutoff > run.deadline) cutoff = run.deadline;
     if (!probe_hil_rp2350_valid(&hil)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED); return; }
