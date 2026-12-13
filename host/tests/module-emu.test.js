@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
@@ -9,6 +10,7 @@ import { liveExperiment } from "../src/module-live.js";
 
 const path = resolve(import.meta.dirname,"../../tools/cortex-emu/wasm/dist/cortex_emu.wasm");
 const skip = !existsSync(path) && "Build Cortex-emu WASM first";
+const native = process.env.PROBE_NATIVE_EMU ? createRequire(import.meta.url)(process.env.PROBE_NATIVE_EMU) : undefined;
 async function run(name, parameters, trace) {
     const dir = mkdtempSync(resolve(tmpdir(), "replay-"));
     try {
@@ -302,8 +304,27 @@ test("Loaded motor keeps its trajectory and encoder phase across ten routing rev
             trace[tick].rebind={revision:i,routing:routing(!(i%2))};
         }
         const {frames}=await replayModule({...backend,routing:routing(false)});
+        if (native) assert.deepEqual((await replayModule({...backend,wasm:undefined,native,routing:routing(false)})).frames,frames);
         assert.deepEqual(frames.map(f=>f.results),reference.frames.map(f=>f.results));
         assert.equal(frames.at(-1).routeRevision,10);
         assert.deepEqual(frames.at(-1).results,{current:1927,velocity:-193590,position:-111329,backlog:-111209});
     } finally { rmSync(directory,{recursive:true,force:true}); }
+});
+
+if (native) test("Native M33 backend owns each instance and runs the same logical experiment",async()=>{
+    const h=native.cortex_emu_create();
+    assert.throws(()=>native.cortex_emu_step({}),/handle/);
+    native.cortex_emu_destroy(h);
+    assert.throws(()=>native.cortex_emu_step(h),/handle/);
+    const dir=mkdtempSync(resolve(tmpdir(),"native-module-"));
+    try {
+        const file=resolve(dir,"digital.module");
+        buildModule(resolve(import.meta.dirname,"../../modules/examples/digital.json"),file,0x20002000);
+        const image=readFileSync(file);
+        const options={periodUs:5000,parameters:{invert:0},trace:[{inputs:1},{},{inputs:1,patch:{invert:1}}]};
+        const result=await liveExperiment(createReplayModel({native,image}),options);
+        assert.equal(result.executionContract.kind,"cortex-emu-native");
+        assert.deepEqual(result.results,{edges:2,high_us:5000,period_us:10000});
+        if (!skip) assert.deepEqual(result.frames,(await replayModule({...options,wasm:readFileSync(path),image})).frames);
+    } finally { rmSync(dir,{recursive:true,force:true}); }
 });

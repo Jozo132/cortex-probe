@@ -6,7 +6,7 @@ import { parseMacroV3 } from "./macro-v3.js";
 
 // Execute the original M33 package. Service traps are synthetic Thumb return
 // addresses. No host firmware addresses are imported into the image.
-export async function replayModule({wasm, image, periodUs, parameters = {}, trace, exchange, plan, routing, instructionLimit = 100000}) {
+export async function replayModule({wasm, native, image, periodUs, parameters = {}, trace, exchange, plan, routing, instructionLimit = 100000}) {
     const bytes = Buffer.from(image);
     const schema = parseMacroV3(bytes);
     const header = bytes.readUInt32LE(60);
@@ -27,8 +27,12 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
     }
     let gpios = activePlan && mapping(activePlan);
     const physical = levels => gpios.reduce((out,gpio,i)=>out | (((levels>>>i)&1)<<gpio),0)>>>0;
-    const mod = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
-    const {exports:e} = await WebAssembly.instantiate(mod, {env:{cortex_emu_custom_v1:() => 0}});
+    if (native && wasm) throw Error("Select one emulator backend");
+    let e = native;
+    if (!e) {
+        const mod = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
+        e = (await WebAssembly.instantiate(mod, {env:{cortex_emu_custom_v1:() => 0}})).exports;
+    }
     const h = e.cortex_emu_create();
     if (!h) throw Error("Emulator allocation failed");
     try {
@@ -308,13 +312,13 @@ class ReplayModuleRun {
     async stopAndVerifyRelease() { return {state:"done",releaseFailed:false,overruns:0}; }
 }
 
-export function createReplayModel({wasm,image,exchange,instructionLimit}) {
+export function createReplayModel({wasm,native,image,exchange,instructionLimit}) {
     return {
-        executionContract:Object.freeze({kind:"cortex-emu-replay",direction:"logical-endpoints",
+        executionContract:Object.freeze({kind:native?"cortex-emu-native":"cortex-emu-replay",direction:"logical-endpoints",
             ownership:"emulator-instance",timing:"emulated-instructions",sampledTrace:true}),
         async start({periodUs,parameters,trace,plan,routing}) {
             if (!Array.isArray(trace)) throw Error("Replay model requires a sample trace");
-            const result = await replayModule({wasm,image,periodUs,parameters,trace,plan,routing,exchange,instructionLimit});
+            const result = await replayModule({wasm,native,image,periodUs,parameters,trace,plan,routing,exchange,instructionLimit});
             return new ReplayModuleRun(result,trace);
         }
     };

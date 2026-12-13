@@ -138,8 +138,8 @@ host tests. Silicon reports below are separate from these test counts.
 - [ ] Qualify a nonadjacent physical pair and other target packages.
 - [ ] Test serial handoffs against synchronized live peers and extend
   fault injection through every phase including reset and transport loss.
-- [ ] Add independent native and hybrid simulation drivers. Current
-  recorded and synthetic traces run through Cortex-emu.
+- [x] Run ABI 4 images with the native Linux Cortex-emu binding.
+- [ ] Connect physical capture windows to virtual inputs.
 - [ ] Add alternate time policies and active waveform migration where
   driver synchronization permits. Current switches freeze simulation.
 - [ ] Expand firmware-owned profile identity and resource discovery.
@@ -352,3 +352,14 @@ matched uninterrupted M33 replay. The large backlog was deliberate.
 The test measured application continuity. No independent observer checked
 individual encoder edges through the handoff. The regression and exact
 parameters are in host/tests/module-emu.test.js.
+
+## Native execution
+
+On Linux with Node-API 8 headers, the tests build also produces
+`build-tests/probe_module_native.node`. Pass the exports of that trusted
+addon as `native` in place of `wasm` to createReplayModel or replayModule.
+Each run owns a separate machine. Both engines use the same service traps,
+instruction limit and virtual sample times. The probe_module_native CTest
+runs a digital experiment and, when the WASM build is present, compares
+every loaded-motor frame through ten rebindings. This measures model
+agreement only. Host execution speed has no bearing on pin timing.
