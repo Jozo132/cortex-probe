@@ -357,3 +357,31 @@ on the probe timer. This did not measure wire skew. The campaign exposed
 CPU metrics counting accumulated frozen time, corrected by using wall
 time at both ends of the callback. Native tests exercise cancellation,
 a stale token, scheduling, rollback and exclusion of gaps from CPU time.
+
+## Split output pairs after 45cbcac
+
+The Black Pill advertises splitPair (feature bit 8). Pass the result of
+routeCapabilities() into planIO as routeCapabilities for nonadjacent pairs.
+Without that capability the planner conservatively retains adjacency.
+The original ascending consecutive path uses six PIO words. Other orders
+use a 17-word origin-zero program. SET and side-set target independent
+pins in the same instruction. Two level bits select a branch, leaving
+all 30 duration bits unchanged, including cancellation parking. The
+previous reversed implementation swapped every pair of bits in the word,
+corrupting holds. An occupied jump table can prevent admission.
+Both paths use one output SM, two DMA channels and the same word format.
+The input program needs 26 words, one SM and one DMA channel per input.
+The split backend therefore needs another PIO block for capture.
+
+On io-tx2 the host suite enumerated all 240 distinct ordered pairs.
+A2 TIM2 observed 640 pulses at nominal 100 kHz on each of D2/D3 and D3/D2
+using the same test binary with the pulse bit selected by parameter.
+The spans over 639 intervals were 6367 and 6366 nominal timer µs.
+Clock calibration and absolute inter-pin skew remain unqualified.
+A second 500-switch digital run recorded 801–843 µs gaps, 52 µs maximum
+callback work, zero overruns and verified release. The mirrored F300000
+640-count regression measured 500000 and 498054 Hz centrally.
+Nonadjacent physical testing requires moving the probe end of the PA3
+series connection from D3 to a free channel such as D6 after disconnecting
+its original signal. Update the fixture, pinout and receiver checks for
+that connection and verify continuity before granting outputs.

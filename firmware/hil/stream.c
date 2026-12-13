@@ -26,7 +26,7 @@ static struct {
     uint64_t epoch;
     uint32_t issued, mask;
     source inputs[4];
-    bool reserved, cancelled, lost, reverse_output;
+    bool reserved, cancelled, lost;
 } stream;
 
 static uint32_t progress(uint channel) {
@@ -49,13 +49,6 @@ static uint32_t *reserve(void) {
 static bool submit(uint32_t count) {
     if (!stream.reserved || !count || count > MODULE_STREAM_WORDS || stream.cancelled) return false;
     stream.reserved = false;
-    if (stream.reverse_output) {
-        for (uint32_t i = 0; i < count; ++i) {
-            uint32_t word = words[i];
-            words[i] = ((word & UINT32_C(0x55555555)) << 1) |
-                       ((word & UINT32_C(0xaaaaaaaa)) >> 1);
-        }
-    }
     stream.issued += count;
     __dmb();
     dma_channel_transfer_from_buffer_now(stream.tx.channels[0], words, count);
@@ -100,7 +93,7 @@ static void receive(probe_pio_dma *engine, uint index, uint channel, volatile ui
 }
 
 uint16_t module_stream_start(probe_session *session, const uint8_t *manifest, const probe_hil_route *route) {
-    unsigned first, inputs = 0, outputs = 0;
+    unsigned inputs = 0, outputs = 0;
     uint8_t output_pins[2];
     uint8_t capture[4];
     if (module_stream_active() || session->mode != PROBE_COOPERATIVE) return STATUS_DENIED;
@@ -116,26 +109,35 @@ uint16_t module_stream_start(probe_session *session, const uint8_t *manifest, co
         }
     }
     uint32_t hz = clock_get_hz(clk_sys);
-    if (outputs != 2 ||
-        (output_pins[0] + 1 != output_pins[1] && output_pins[1] + 1 != output_pins[0]) ||
-        hz % 6000000 || hz % 1000000) return STATUS_INVALID;
-    first = output_pins[0] < output_pins[1] ? output_pins[0] : output_pins[1];
-    if (first >= 15) return STATUS_INVALID;
-    stream.reverse_output = output_pins[0] > output_pins[1];
-    if (!probe_swd_master_stream_grant(session, 3u << first)) return STATUS_DENIED;
+    if (outputs != 2 || hz % 6000000) return STATUS_INVALID;
+    bool split = output_pins[1] != output_pins[0] + 1;
+    uint32_t mask = route->output_gpios;
+    if (!probe_swd_master_stream_grant(session, mask)) return STATUS_DENIED;
     probe_resources *r = &session->resources;
-    if (!probe_pio_dma_claim(r, &stream.tx, TX_OWNER, &module_pairs_program, 1, 2, NULL, 0))
+    const pio_program_t *program = split ? &module_split_program : &module_pairs_program;
+    if (!probe_pio_dma_claim(r, &stream.tx, TX_OWNER, program, 1, 2, NULL, 0))
         return STATUS_CONFLICT;
-    stream.mask = 3u << first;
+    stream.mask = mask;
     PIO pio = stream.tx.pio;
     uint sm = stream.tx.sms[0], tx = stream.tx.channels[0];
-    pio_sm_config cfg = module_pairs_program_get_default_config(stream.tx.offset);
-    sm_config_set_out_pins(&cfg, first, 2);
+    uint entry = stream.tx.offset;
+    pio_sm_config cfg;
+    if (split) {
+        cfg = module_split_program_get_default_config(entry);
+        entry += module_split_wrap_target;
+        sm_config_set_set_pins(&cfg, output_pins[0], 1);
+        sm_config_set_sideset_pins(&cfg, output_pins[1]);
+        uint half = hz / 6000000;
+        sm_config_set_clkdiv_int_frac8(&cfg, half / 2, (half & 1) * 128);
+    } else {
+        cfg = module_pairs_program_get_default_config(entry);
+        sm_config_set_out_pins(&cfg, output_pins[0], 2);
+        sm_config_set_clkdiv_int_frac8(&cfg, hz / 6000000, 0);
+    }
     sm_config_set_out_shift(&cfg, true, false, 32);
-    sm_config_set_clkdiv_int_frac8(&cfg, hz / 6000000, 0);
-    if (pio_sm_init(pio, sm, stream.tx.offset, &cfg)) goto fail;
-    pio_sm_set_pins_with_mask(pio, sm, 0, stream.mask);
-    if (pio_sm_set_consecutive_pindirs(pio, sm, first, 2, true)) goto fail;
+    if (pio_sm_init(pio, sm, entry, &cfg)) goto fail;
+    pio_sm_set_pins_with_mask(pio, sm, 0, mask);
+    pio_sm_set_pindirs_with_mask(pio, sm, mask, mask);
     dma_channel_config c = dma_channel_get_default_config(tx);
     channel_config_set_dreq(&c, pio_get_dreq(pio, sm, true));
     channel_config_set_read_increment(&c, true);
@@ -180,7 +182,7 @@ fail:
 // Called with the drive alarm armed, interrupts masked and first outputs
 // still inhibited. Never change the mux on subsequent submissions.
 void module_stream_route(void) {
-    for (unsigned i = 0; i < 16; ++i)
+    for (unsigned i = 0; i < PROBE_HIL_ROUTE_GPIO_LIMIT; ++i)
         if (stream.mask & (1u << i)) pio_gpio_init(stream.tx.pio, i);
     pio_sm_set_enabled(stream.tx.pio, stream.tx.sms[0], true);
 }

@@ -45,3 +45,35 @@ same:
     nop [1]
     jmp x-- high
     jmp high
+
+; Arbitrary pair. The two logical bits select an absolute jump table.
+; SET and optional side-set update only the two granted pins together.
+; At 12 MHz each hold takes 12 + 2*X cycles, identical to module_pairs.
+.program module_split
+.origin 0
+.side_set 1 opt
+    jmp pair00
+    jmp pair01
+    jmp two
+    jmp three
+pair00:
+    set pins, 0 side 0
+    jmp duration
+pair01:
+    set pins, 1 side 0
+    jmp duration
+two:
+    set pins, 0 side 1
+    jmp duration
+three:
+    set pins, 1 side 1
+    jmp duration
+.wrap_target
+    pull block [3]
+    out pc, 2
+duration:
+    out x, 30
+    push block
+wait_more:
+    jmp x-- wait_more [1]
+.wrap

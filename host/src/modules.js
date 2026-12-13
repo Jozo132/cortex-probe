@@ -25,28 +25,28 @@ function fields(data, offset, schema, values) {
 
 export function planModule(schema, options) {
     const data = encodeModule(schema,options);
-    validateModuleRoutes(schema, options.bindings ?? {});
+    validateModuleRoutes(schema, options.bindings ?? {}, options.routeCapabilities);
     return data;
 }
 
-function validateModuleRoutes(schema, bindings) {
+function validateModuleRoutes(schema, bindings, caps) {
     if (schema.stream) {
         const outputs = schema.endpoints.filter((_,index)=>schema.endpointDirections[index]==="output");
-        if (outputs.length !== 2 || Math.abs(bindings[outputs[1]] - bindings[outputs[0]]) !== 1)
+        if (outputs.length !== 2 || (!caps?.splitPair && Math.abs(bindings[outputs[1]] - bindings[outputs[0]]) !== 1))
             throw Error("Stream outputs must use exactly two adjacent GPIOs");
     }
     planDevices(schema.devices ?? [],bindings);
 }
 
-function partialModuleRouteError(schema, bindings, complete) {
+function partialModuleRouteError(schema, bindings, complete, caps) {
     try {
         if (complete) {
-            validateModuleRoutes(schema, bindings);
+            validateModuleRoutes(schema, bindings, caps);
             return null;
         }
         if (schema.stream) {
             const outputs = schema.endpoints.filter((_,index)=>schema.endpointDirections[index]==="output");
-            if (outputs.length === 2 && outputs.every(endpoint=>Object.hasOwn(bindings,endpoint)) &&
+            if (!caps?.splitPair && outputs.length === 2 && outputs.every(endpoint=>Object.hasOwn(bindings,endpoint)) &&
                 Math.abs(bindings[outputs[1]] - bindings[outputs[0]]) !== 1)
                 throw Error("Stream outputs must use adjacent GPIOs");
         }
@@ -65,8 +65,19 @@ function partialModuleRouteError(schema, bindings, complete) {
 
 export function planModuleIO(schema, options) {
     const plan = resolveModuleIO(schema,{...options,
-        assignmentValidator:(bindings,complete)=>partialModuleRouteError(schema,bindings,complete)});
-    validateModuleRoutes(schema, plan.gpioBindings);
+        assignmentValidator:(bindings,complete)=>partialModuleRouteError(schema,bindings,complete,options.routeCapabilities)});
+    validateModuleRoutes(schema, plan.gpioBindings,options.routeCapabilities);
+    if (schema.stream) {
+        const [a,b] = schema.endpoints.filter((_,i)=>schema.endpointDirections[i]==="output");
+        const split = plan.gpioBindings[b] !== plan.gpioBindings[a]+1;
+        const inputs = schema.endpoints.length-2;
+        if (inputs>4) throw Error("Stream supports up to four capture inputs");
+        return Object.freeze({...plan,stream:Object.freeze({
+            backend:split ? (options.routeCapabilities?.splitPair ? "pio-set-side" : "legacy-reversed") : "pio-out",
+            stateMachines:1+inputs,dmaChannels:2+inputs,outputWords:split && options.routeCapabilities?.splitPair ? 17 : 6,
+            captureWords:inputs ? 26 : 0,minimumHoldNs:1000,captureTickNs:250
+        })});
+    }
     return plan;
 }
 
@@ -78,6 +89,7 @@ function parseRouteCapabilities(data) {
     return {version:1,gpioMask:data.readUInt32LE(8),maxPorts:data.readUInt32LE(12),
         digital:Boolean(features & 1),warmRebind:Boolean(features & 2),
         ...(features & 4 ? {transactions:true} : {}),
+        ...(features & 8 ? {splitPair:true} : {}),
         unitTested:Boolean(qualification & 1),siliconQualified:Boolean(qualification & 2)};
 }
 
@@ -366,10 +378,11 @@ export function modules(probe) {
             if (routingPlan?.requiresRewiring && options.confirmRewiring !== true)
                 throw Error("Route plan requires rewiring; confirmRewiring must be true after fixture changes");
             const bindings = routingPlan ? routePlanBindings(schema, routingPlan) : options.bindings;
-            if (routingPlan) validateFirmwareRoute(schema, bindings, await readRouteCapabilities(probe));
+            const routeCapabilities = routingPlan || schema.stream ? await readRouteCapabilities(probe) : undefined;
+            if (routeCapabilities) validateFirmwareRoute(schema, bindings, routeCapabilities);
             const runOptions = routingPlan ? {...options, bindings, routingPlan} : options;
             if (options.renewMs !== undefined) word(options.renewMs, 0, 29999, "renewal interval");
-            const d = await probe.request(0x662, planModule(schema, runOptions));
+            const d = await probe.request(0x662, planModule(schema, {...runOptions,routeCapabilities}));
             if (d.length !== 4 || !d.readUInt32LE(0)) throw Error("Invalid Module run");
             return new ModuleRun(probe, schema, d.readUInt32LE(0), runOptions);
         }

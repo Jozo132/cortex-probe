@@ -446,8 +446,9 @@ Each case is bounded to five minutes, 100000 samples and 100000 events.
 ## Timed digital output and capture
 
 ABI 4 packages opt in with `"stream": true` and `"edges": true` (feature
-`MODULE_STREAM`). Bind the two outputs to consecutive pins in ascending
-order and up to four timestamp inputs. Leave context.outputs zero.
+`MODULE_STREAM`). Bind the two outputs to distinct pins in logical
+order and up to four timestamp inputs. Nonadjacent pairs require the
+[splitPair capability](io-routing.md#split-output-pairs-after-45cbcac). Leave context.outputs zero.
 On Profile A2 use an explicit receiver policy. Acquisition checks the
 receiver registers before first routing. The target must retain that
 configuration throughout the lease. Subsequent publications check local

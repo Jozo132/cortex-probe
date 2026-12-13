@@ -1123,7 +1123,11 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
         probe_put32(reply + 8, PROBE_BOARD_DATA_GPIO_MASK);
         probe_put32(reply + 12, PROBE_HIL_ROUTE_PORT_LIMIT);
         probe_put32(reply + 16, PROBE_HIL_ROUTE_CAP_DIGITAL | PROBE_HIL_ROUTE_CAP_WARM_REBIND |
-                    PROBE_HIL_ROUTE_CAP_TRANSACTION);
+                    PROBE_HIL_ROUTE_CAP_TRANSACTION
+#if PROBE_BLACKPILL
+                    | PROBE_HIL_ROUTE_CAP_SPLIT
+#endif
+                    );
         probe_put32(reply + 20, PROBE_HIL_ROUTE_QUAL_UNIT_TESTED);
         *size = 24;
         return 0;

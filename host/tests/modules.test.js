@@ -268,6 +268,11 @@ test("Automatic route planning respects stream adjacency and peripheral mux reso
         return true;
     });
 
+    const sparse = planModuleIO(stream,{...profiles([["A",4,"output"],["B",7,"output"]]),
+        routeCapabilities:{version:1,digital:true,maxPorts:8,gpioMask:65535,splitPair:true}});
+    assert.deepEqual(sparse.stream,{backend:"pio-set-side",stateMachines:1,dmaChannels:2,
+        outputWords:17,captureWords:0,minimumHoldNs:1000,captureTickNs:250});
+
     const uart = {abi:4,name:"uart",manifestCrc:11,endpoints:["rx","tx"],
         endpointDirections:["input","output"],parameters:[],devices:[
             {kind:"uart",rate:9600,bits:8,format:0,rx:"rx",tx:"tx"}
@@ -517,4 +522,15 @@ test("Prepared routes use a run-scoped token and a 64-bit schedule", async () =>
     assert.equal((await run.commitRebind(tx.token,{tick:2n**54n})).state,"scheduled");
     assert.equal((await run.cancelRebind(tx.token)).state,"cancelled");
     assert.equal(run.routeRevision,0);
+});
+
+test("Split pair capability admits all 240 permutations with a fixed DMA budget", () => {
+    const schema = {abi:4,name:"pair",manifestCrc:42,endpoints:["a","b"],
+        endpointDirections:["output","output"],parameters:[],stream:true};
+    const routeCapabilities = {version:1,digital:true,maxPorts:8,gpioMask:65535,splitPair:true};
+    for (let a=0;a<16;a++) for (let b=0;b<16;b++) {
+        const options = {bindings:{a,b},parameters:{},periodUs:300,routeCapabilities};
+        if (a===b) assert.throws(()=>planModule(schema,options),/Conflicting/);
+        else assert.deepEqual([...planModule(schema,options).subarray(12,14)],[a,b]);
+    }
 });
