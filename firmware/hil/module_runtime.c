@@ -127,7 +127,7 @@ void module_cleanup(void) {
 }
 
 bool module_update(const uint8_t *manifest, const probe_hil_route *route, uint32_t inputs, uint32_t *outputs,
-                   uint64_t now, uint64_t scheduled, bool message, uint32_t value) {
+                   uint64_t now, uint64_t scheduled, uint64_t wall_start, bool message, uint32_t value) {
     if (!route || route->port_count != manifest[52] || !outputs) return false;
     module_context *c = &m->context;
     c->time_us = now;
@@ -164,9 +164,9 @@ bool module_update(const uint8_t *manifest, const probe_hil_route *route, uint32
         if (c->outputs & (UINT32_C(1) << i))
             *outputs |= UINT32_C(1) << route->endpoint_gpio[i];
     uint64_t end = probe_hil_rp2350_now();
-    if (end < now || now < scheduled || c->tick == UINT64_MAX) return false;
-    m->elapsed += end - now;
-    if (end - now > m->maximum) m->maximum = end - now;
+    if (end < wall_start || now < scheduled || c->tick == UINT64_MAX) return false;
+    m->elapsed += end - wall_start;
+    if (end - wall_start > m->maximum) m->maximum = end - wall_start;
     if (now - scheduled > m->jitter) m->jitter = now - scheduled;
     c->edge_count = 0;
     if (++c->tick == m->limit) m->done = true;

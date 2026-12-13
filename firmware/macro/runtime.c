@@ -32,6 +32,16 @@ static size_t received;
 static uint32_t motion_identity;
 #if PROBE_HIL_EXPERIMENTAL
 static probe_hil_rp2350 hil;
+// Single writer on the dispatch core. The worker sees only committed routes.
+enum { TX_EMPTY, TX_PREPARED, TX_SCHEDULED, TX_COMMITTED, TX_CANCELLED, TX_FAILED };
+static struct {
+    uint8_t packet[9 + PROBE_HIL_ROUTE_PORT_LIMIT], state, result[32];
+    uint32_t token, error;
+    uint64_t requested, boundary, tick, at;
+} route_tx;
+static bool route_pending(void) {
+    return route_tx.state == TX_PREPARED || route_tx.state == TX_SCHEDULED;
+}
 enum { HIL_ERROR_NONE, HIL_ERROR_ACQUIRE, HIL_ERROR_CUTOFF, HIL_ERROR_REVOKED, HIL_ERROR_SAMPLE,
        HIL_ERROR_MODULE, HIL_ERROR_OUTPUT_MASK, HIL_ERROR_DRIVE, HIL_ERROR_CLOCK, HIL_ERROR_OVERRUN, HIL_ERROR_TIMEOUT };
 #endif
@@ -284,6 +294,7 @@ bool probe_macro_motion_invoke(uint32_t identity, int direction, uint32_t tick, 
 static void finish(probe_resources *resources, uint8_t result) {
 #if PROBE_HIL_EXPERIMENTAL
     if (run.hil) {
+        if (route_pending()) route_tx.state = TX_CANCELLED;
         if (is_module()) {
             // Inhibit physical outputs before running trusted teardown code.
             if (instance.initialized) (void)probe_hil_rp2350_arm(&hil, 0);
@@ -472,14 +483,76 @@ static uint16_t probe_macro_hil_rebind(probe_resources *resources, const uint8_t
     run.hil_inputs = candidate.input_gpios;
     run.hil_outputs = candidate.output_gpios;
     memcpy(run.pins, data + 9, count);
-            run.levels = output_levels | (candidate_inputs & candidate.input_gpios);
+    run.levels = output_levels | (candidate_inputs & candidate.input_gpios);
     ++run.route_generation;
-            probe_put32(reply, 1);
-            probe_put32(reply + 4, run.route_generation);
-            probe_macro_hil_put64(reply + 8, released_at);
-            probe_macro_hil_put64(reply + 16, activated_at);
-            probe_macro_hil_put64(reply + 24, activated_at - released_at);
-            *reply_size = 32;
+    probe_put32(reply, 1);
+    probe_put32(reply + 4, run.route_generation);
+    probe_macro_hil_put64(reply + 8, released_at);
+    probe_macro_hil_put64(reply + 16, activated_at);
+    probe_macro_hil_put64(reply + 24, activated_at - released_at);
+    *reply_size = 32;
+    return 0;
+}
+
+static void route_apply(probe_resources *resources, uint64_t now) {
+    route_tx.boundary = now;
+    uint32_t size = 0;
+    route_tx.error = probe_macro_hil_rebind(resources, route_tx.packet, 9u + route_tx.packet[8],
+                                             route_tx.result, &size);
+    route_tx.state = route_tx.error ? TX_FAILED : TX_COMMITTED;
+}
+
+static uint16_t route_transaction(probe_resources *resources, const probe_packet *request,
+                                  uint8_t *reply, uint32_t *size) {
+    const uint8_t *p = request->payload;
+    if (request->size < 9 || !is_module() || !run.hil || probe_get32(p) != run.id) return STATUS_CONFLICT;
+    uint64_t now;
+    if (!hil_time(&now)) return STATUS_DENIED;
+    if (request->command == CMD_MODULE_ROUTE_PREPARE) {
+        uint32_t n = p[8];
+        if (n != manifest[52] || n > PROBE_HIL_ROUTE_PORT_LIMIT || request->size != 10 + n ||
+            p[9+n] != 1) return STATUS_INVALID;
+        if (run.state != RUN_ACTIVE || !run.hil_owned || route_pending() ||
+            probe_get32(p+4) != run.route_generation || run.route_generation == UINT32_MAX ||
+            route_tx.token == UINT32_MAX) return STATUS_CONFLICT;
+        if ((manifest[55] & 6) || (manifest[55] >> 4)) return STATUS_UNSUPPORTED;
+        probe_hil_route candidate;
+        if (!probe_macro_hil_route_build(p+9, n, &candidate)) return STATUS_INVALID;
+        if ((candidate.claimed_gpios & ~PROBE_BOARD_DATA_GPIO_MASK) ||
+            !probe_hil_rp2350_valid(&hil)) return STATUS_DENIED;
+        uint32_t token = route_tx.token + 1;
+        memset(&route_tx, 0, sizeof route_tx);
+        route_tx.token = token;
+        route_tx.requested = now;
+        memcpy(route_tx.packet, p, 9+n);
+        route_tx.state = TX_PREPARED;
+    } else {
+        if (request->size != 26 || p[9] != 1 || p[8] > 2) return STATUS_INVALID;
+        if (!route_tx.token || ((p[8] || probe_get32(p+4)) && probe_get32(p+4) != route_tx.token))
+            return STATUS_CONFLICT;
+        if (p[8] == 1) {
+            if (route_tx.state != TX_PREPARED || run.state != RUN_ACTIVE) return STATUS_CONFLICT;
+            uint64_t tick = probe_get32(p+10) | ((uint64_t)probe_get32(p+14) << 32);
+            uint64_t at = probe_get32(p+18) | ((uint64_t)probe_get32(p+22) << 32);
+            if ((tick && at) || (tick && tick < instance.context.tick) ||
+                (at && (at <= now || at >= run.deadline))) return STATUS_INVALID;
+            route_tx.tick = tick;
+            route_tx.at = at;
+            route_tx.state = TX_SCHEDULED;
+            if (!at && (!tick || tick == instance.context.tick)) route_apply(resources, now);
+        } else if (p[8] == 2) {
+            if (!route_pending()) return STATUS_CONFLICT;
+            route_tx.state = TX_CANCELLED;
+        }
+    }
+    probe_put32(reply, route_tx.token);
+    probe_put32(reply+4, route_tx.state);
+    probe_put32(reply+8, route_tx.error);
+    probe_put32(reply+12, probe_get32(route_tx.packet+4));
+    probe_macro_hil_put64(reply+16, route_tx.requested);
+    probe_macro_hil_put64(reply+24, route_tx.boundary);
+    memcpy(reply+32, route_tx.result, 32);
+    *size = 64;
     return 0;
 }
 
@@ -514,6 +587,10 @@ static void service_hil(probe_resources *resources) {
             hil_fail(resources, capture_state == EDGE_CAPTURE_OVERFLOW ? RUN_OVERFLOW : RUN_FAILED, HIL_ERROR_SAMPLE);
             return;
         }
+    }
+    if (route_tx.state == TX_SCHEDULED && route_tx.at && now >= route_tx.at && now < run.hil_next) {
+        route_apply(resources, now);
+        return;
     }
     if (now < run.hil_next) {
         if (!probe_hil_rp2350_valid(&hil)) hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED);
@@ -562,7 +639,7 @@ static void service_hil(probe_resources *resources) {
         module_scheduled -= run.hil_time_offset;
     }
     bool updated = is_module() ?
-        module_update(manifest, &run.route, inputs & run.hil_inputs, &outputs, module_now, module_scheduled, run.pending, run.message) :
+        module_update(manifest, &run.route, inputs & run.hil_inputs, &outputs, module_now, module_scheduled, now, run.pending, run.message) :
         probe_macro_hil_update(inputs & run.hil_inputs, (uint32_t)now, &outputs);
 #if PROBE_BLACKPILL
     if (updated && is_module() && instance.context.device_count) updated = module_devices_submit();
@@ -602,6 +679,9 @@ static void service_hil(probe_resources *resources) {
     if (run.offset != UINT32_MAX) ++run.offset;
     run.hil_next = next;
     if (is_module() && instance.done) finish(resources, RUN_DONE);
+    else if (route_tx.state == TX_SCHEDULED &&
+             (route_tx.at ? now >= route_tx.at : instance.context.tick == route_tx.tick))
+        route_apply(resources, now);
 }
 #endif
 
@@ -810,6 +890,7 @@ static void begin_run(uint32_t count, uint32_t parameter, uint64_t deadline, boo
 #if PROBE_HIL_EXPERIMENTAL
     run.hil = run.hil_initialized = run.hil_release_failed = false;
     run.route_generation = 0;
+    memset(&route_tx, 0, sizeof route_tx);
     run.hil_time_offset = 0;
 #endif
     run.began = run.pending = run.reply_pending = run.pulse_allowed = false;
@@ -1041,7 +1122,8 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
         probe_put32(reply + 4, 24);
         probe_put32(reply + 8, PROBE_BOARD_DATA_GPIO_MASK);
         probe_put32(reply + 12, PROBE_HIL_ROUTE_PORT_LIMIT);
-        probe_put32(reply + 16, PROBE_HIL_ROUTE_CAP_DIGITAL | PROBE_HIL_ROUTE_CAP_WARM_REBIND);
+        probe_put32(reply + 16, PROBE_HIL_ROUTE_CAP_DIGITAL | PROBE_HIL_ROUTE_CAP_WARM_REBIND |
+                    PROBE_HIL_ROUTE_CAP_TRANSACTION);
         probe_put32(reply + 20, PROBE_HIL_ROUTE_QUAL_UNIT_TESTED);
         *size = 24;
         return 0;
@@ -1058,7 +1140,10 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
         *size = 13 + manifest[52];
         return 0;
     }
+    if (request->command == CMD_MODULE_ROUTE_PREPARE || request->command == CMD_MODULE_ROUTE_CONTROL)
+        return route_transaction(resources, request, reply, size);
     if (request->command == CMD_MODULE_REBIND) {
+        if (route_pending()) return STATUS_CONFLICT;
 #if PROBE_HIL_EXPERIMENTAL
         return probe_macro_hil_rebind(resources, data, request->size, reply, size);
 #else

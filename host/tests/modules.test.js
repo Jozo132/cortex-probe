@@ -485,3 +485,36 @@ test("Direct digital routing preserves every ordered distinct GPIO pair", () => 
     }
     assert.equal(checked,240);
 });
+
+test("Prepared routes use a run-scoped token and a 64-bit schedule", async () => {
+    const schema = {abi:4,name:"io",manifestCrc:42,endpoints:["input","output"],
+        endpointDirections:["input","output"],parameters:[]};
+    const probe = {macros:{},request:async(command,data)=>{
+        if (command === 0x662) return Buffer.from([8,0,0,0]);
+        if (command === 0x66a) {
+            const caps = Buffer.alloc(24);
+            [1,24,65535,8,7,1].forEach((v,i)=>caps.writeUInt32LE(v,i*4));
+            return caps;
+        }
+        const reply = Buffer.alloc(64);
+        reply.writeUInt32LE(27);
+        if (command === 0x66c) {
+            assert.deepEqual([...data],[8,0,0,0,0,0,0,0,2,4,5,1]);
+            reply.writeUInt32LE(1,4);
+        } else {
+            assert.equal(command,0x66d);
+            assert.equal(data.readUInt32LE(4),27);
+            assert.equal(data[9],1);
+            if (data[8]===1) assert.equal(data.readBigUInt64LE(10),2n**54n);
+            reply.writeUInt32LE(data[8]===1?2:4,4);
+        }
+        return reply;
+    }};
+    const run = await modules(probe).start({bindings:{input:0,output:2},periodUs:5000,parameters:{}},schema);
+    const tx = await run.prepareRebind({bindings:{input:4,output:5}});
+    assert.equal(tx.state,"prepared");
+    await assert.rejects(run.commitRebind(tx.token,{tick:1,atUs:2}),/tick or/);
+    assert.equal((await run.commitRebind(tx.token,{tick:2n**54n})).state,"scheduled");
+    assert.equal((await run.cancelRebind(tx.token)).state,"cancelled");
+    assert.equal(run.routeRevision,0);
+});

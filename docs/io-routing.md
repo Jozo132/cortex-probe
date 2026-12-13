@@ -304,9 +304,6 @@ lifecycle assertions. No firmware or physical behavior changed.
 
 ## Evidence and limits
 
-The host and native tests validate adjacent-pair planning, one permuted
-The host and native tests validate adjacent-pair planning, one permuted
-The host and native tests validate adjacent-pair planning, one permuted
 The host and native tests validate adjacent-pair planning, all 240 ordered
 distinct direct-digital pairs in the current D0-D15 envelope, one permuted
 Module route through logical input/output translation, a digital-only
@@ -322,3 +319,41 @@ electrical behavior. A bounded Profile A2 forward-capture repeat was run on
 2026-12-13; see the [carrier report](profile-a-center-carrier.md). It does not
 qualify the reusable backend architecture or the remaining acceptance
 scenarios.
+## Digital route transactions after b379b9c
+
+The cooperative ABI 4 digital backend advertises feature bit 4 through
+routeCapabilities(). Prepare copies the exact ordered pins and run revision
+into one private slot. It validates directions, pinout, exclusivity within
+the mapping and board limits. Hardware resource acquisition and receiver
+validation occur at activation. Preparation reserves the transaction slot
+only. The existing active grant must cover every requested output.
+
+```js
+const {token} = await run.prepareRebind({plan})
+const tick = (await run.metrics()).tick + 10n
+let tx = await run.commitRebind(token, {tick})
+while (tx.state === "scheduled") tx = await run.rebindStatus(token)
+if (tx.state !== "committed") throw Error(tx.state)
+```
+
+Omit the schedule for immediate switching between callbacks. Pass
+`{atUs}` for the first available boundary at or after a probe timestamp.
+A tick selects the boundary before that numbered step. End of run wins
+over a pending switch. Use cancelRebind(token) before activation or
+rebindStatus() to rediscover the latest token after transport loss.
+Transaction commands 0x66c and 0x66d use format version 1. Legacy 0x669
+is excluded while a transaction is pending. A failed activation rechecks
+the previous mapping or stops passively. Freeze shifts simulation time and
+finite duration by the measured release-to-activation gap. Wall deadlines
+remain in force. Physical transitions during the gap are unobserved.
+A new baseline suppresses SDK change flags. Application-owned edge history
+requires separate resynchronization if the physical level changes.
+
+With the A2 locked receiver and io-tx1, one installed digital image switched
+between D0/D2 and D1/D3 for 500 scheduled transactions at 5000 µs period.
+Parameter revision 1 survived, the run completed 1544 ticks with zero
+overruns and release succeeded. Reported gaps ranged from 776 to 808 µs
+on the probe timer. This did not measure wire skew. The campaign exposed
+CPU metrics counting accumulated frozen time, corrected by using wall
+time at both ends of the callback. Native tests exercise cancellation,
+a stale token, scheduling, rollback and exclusion of gaps from CPU time.

@@ -28,7 +28,7 @@ extern module_runtime instance;
 void module_prepare(uint32_t id, uint32_t period, uint32_t *parameters, uint32_t *results, bool tunnel,
                     const probe_hil_route *route);
 bool module_update(const uint8_t *manifest, const probe_hil_route *route, uint32_t inputs, uint32_t *outputs,
-                   uint64_t now, uint64_t scheduled, bool message, uint32_t value);
+                   uint64_t now, uint64_t scheduled, uint64_t wall_start, bool message, uint32_t value);
 bool module_rebind_baseline(const uint8_t *manifest, const probe_hil_route *route, uint32_t inputs);
 uint16_t module_capture_start(probe_session *session, const uint8_t *manifest, const probe_hil_route *route);
 uint8_t module_capture_service(void);

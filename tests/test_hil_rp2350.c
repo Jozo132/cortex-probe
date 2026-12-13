@@ -118,7 +118,7 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
     assert(size == 24 && probe_get32(reply) == 1 && probe_get32(reply + 4) == 24);
     assert(probe_get32(reply + 8) == 0xffff && probe_get32(reply + 12) == PROBE_HIL_ROUTE_PORT_LIMIT);
     assert(probe_get32(reply + 16) ==
-           (PROBE_HIL_ROUTE_CAP_DIGITAL | PROBE_HIL_ROUTE_CAP_WARM_REBIND));
+           (PROBE_HIL_ROUTE_CAP_DIGITAL | PROBE_HIL_ROUTE_CAP_WARM_REBIND | PROBE_HIL_ROUTE_CAP_TRANSACTION));
     assert(probe_get32(reply + 20) == PROBE_HIL_ROUTE_QUAL_UNIT_TESTED);
     assert(!macro_command(session, io, CMD_MACRO_V3_CAPS, NULL, 0, reply, &size));
     uint8_t *package = upload + 4;
@@ -255,8 +255,34 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
             assert(enabled == 0x600 && values == 0x600);
             assert(!macro_command(session, io, 0x066b, id, sizeof id, reply, &size));
             assert(size == 17 && probe_get32(reply + 8) == 1 && !memcmp(reply + 13, rebind + 9, 4));
+            uint8_t plan[14], ctl[26] = {0};
+            memcpy(plan, failed, sizeof failed);
+            plan[13] = 1;
+            memcpy(ctl, id, 4);
+            ctl[9] = 1;
+            for (unsigned attempt = 1; attempt <= 2; ++attempt) {
+                assert(!macro_command(session, io, CMD_MODULE_ROUTE_PREPARE, plan, sizeof plan, reply, &size));
+                assert(size == 64 && probe_get32(reply) == attempt && probe_get32(reply+4) == 1);
+                assert(macro_command(session, io, CMD_MODULE_REBIND, failed, sizeof failed, reply, &size) == STATUS_CONFLICT);
+                ctl[8] = 1;
+                probe_put32(ctl+10, 2);
+                assert(macro_command(session, io, CMD_MODULE_ROUTE_CONTROL, ctl, sizeof ctl, reply, &size) == STATUS_CONFLICT);
+                probe_put32(ctl+4, attempt);
+                assert(!macro_command(session, io, CMD_MODULE_ROUTE_CONTROL, ctl, sizeof ctl, reply, &size));
+                assert(probe_get32(reply+4) == 2 && enabled == 0x600);
+                if (attempt == 1) {
+                    ctl[8] = 2;
+                    assert(!macro_command(session, io, CMD_MODULE_ROUTE_CONTROL, ctl, sizeof ctl, reply, &size));
+                    assert(probe_get32(reply+4) == 4 && enabled == 0x600);
+                }
+            }
         } else if (i == 1) {
-            assert(enabled == 0x600 && values == 0x600);
+            uint8_t query[26] = {0};
+            memcpy(query, id, 4);
+            query[9] = 1;
+            assert(!macro_command(session, io, CMD_MODULE_ROUTE_CONTROL, query, sizeof query, reply, &size));
+            assert(probe_get32(reply+4) == 3 && probe_get32(reply+36) == 2);
+            assert(enabled == 0x104 && values == 0x104);
             assert(module_application_steps == 2 && module_last_changed == 0);
             assert(module_time_delta == 10);
         }
@@ -267,6 +293,7 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
     assert(size == 132 && probe_get32(reply + 32) == 3 && probe_get32(reply + 96) == 4);
     assert(probe_get32(reply + 56) == 1); // timestamp high word after rollover
     assert(!macro_command(session, io, CMD_MODULE_METRICS, id, 4, reply, &size));
+    assert(!probe_get32(reply + 16) && !probe_get32(reply + 24)); // frozen gaps are not CPU time
     assert(probe_get32(reply) == 3 && probe_get32(reply + 40) == 1 && probe_get32(reply + 56) == 1);
 }
 #include "hil/module_runtime.h"

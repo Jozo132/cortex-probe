@@ -77,6 +77,7 @@ function parseRouteCapabilities(data) {
     const qualification = data.readUInt32LE(20);
     return {version:1,gpioMask:data.readUInt32LE(8),maxPorts:data.readUInt32LE(12),
         digital:Boolean(features & 1),warmRebind:Boolean(features & 2),
+        ...(features & 4 ? {transactions:true} : {}),
         unitTested:Boolean(qualification & 1),siliconQualified:Boolean(qualification & 2)};
 }
 
@@ -181,7 +182,7 @@ class ModuleRun extends EventEmitter {
         this.revision = revision + 1;
         return this.revision;
     }
-    async rebind(options = {}) {
+    async routeRequest(options, prepare) {
         if (this.closed) throw Error("Module run is closed");
         if (this.schema.stream || this.schema.edges || this.schema.devices?.length)
             throw Error("Live rebind supports digital-only Modules");
@@ -189,8 +190,11 @@ class ModuleRun extends EventEmitter {
         if (routingPlan?.requiresRewiring && options.confirmRewiring !== true)
             throw Error("Route plan requires rewiring; confirmRewiring must be true after fixture changes");
         const bindings = routingPlan ? routePlanBindings(this.schema, routingPlan) : options.bindings ?? options;
-        if (routingPlan) validateFirmwareRoute(this.schema, bindings, await readRouteCapabilities(this.probe),
-            {warmRebind:true});
+        if (routingPlan || prepare) {
+            const caps = await readRouteCapabilities(this.probe);
+            validateFirmwareRoute(this.schema, bindings, caps, {warmRebind:true});
+            if (prepare && !caps.transactions) throw Error("Firmware lacks route transactions");
+        }
         const pins = this.schema.endpoints.map(name => word(bindings[name], 0, 31, name));
         if (new Set(pins).size !== pins.length || Object.keys(bindings).length !== pins.length)
             throw Error("Conflicting or unknown pin binding");
@@ -200,7 +204,45 @@ class ModuleRun extends EventEmitter {
         data.writeUInt32LE(word(this.routeRevision, 0, 0xffffffff, "route revision"), 4);
         data[8] = pins.length;
         data.set(pins, 9);
-        let reply;
+        return {bindings:{...bindings},routingPlan,pins,data};
+    }
+    async prepareRebind(options) {
+        const {data} = await this.routeRequest(options,true);
+        const packet = Buffer.alloc(data.length+1);
+        packet.set(data);
+        packet[data.length] = 1;
+        return this.decodeTransaction(await this.probe.request(0x66c,packet));
+    }
+    decodeTransaction(d, token = 0) {
+        if (d.length !== 64 || !d.readUInt32LE(0) || (token && token !== d.readUInt32LE(0)))
+            throw Error("Invalid route transaction reply");
+        const state = [null,"prepared","scheduled","committed","cancelled","failed"][d.readUInt32LE(4)];
+        if (!state) throw Error("Invalid route transaction state");
+        const result = {token:d.readUInt32LE(0),state,error:d.readUInt32LE(8),previousRevision:d.readUInt32LE(12),
+            requestedUs:d.readBigUInt64LE(16),boundaryUs:d.readBigUInt64LE(24)};
+        if (state === "committed") Object.assign(result,{routeRevision:d.readUInt32LE(36),
+            releasedAtUs:d.readBigUInt64LE(40),activatedAtUs:d.readBigUInt64LE(48),
+            acquisitionGapUs:d.readBigUInt64LE(56)});
+        return result;
+    }
+    async routeControl(token,op,{tick=0,atUs=0}={}) {
+        const packet = Buffer.alloc(26);
+        packet.set(this.key);
+        packet.writeUInt32LE(word(token,op ? 1 : 0,0xffffffff,"transaction"),4);
+        packet[8] = op;
+        packet[9] = 1;
+        if (tick && atUs) throw Error("Specify a tick or a probe timestamp");
+        packet.writeBigUInt64LE(counter(tick),10);
+        packet.writeBigUInt64LE(counter(atUs),18);
+        const result = this.decodeTransaction(await this.probe.request(0x66d,packet),token);
+        if (result.state === "committed" || result.state === "failed") await this.routeStatus();
+        return result;
+    }
+    rebindStatus(token=0) { return this.routeControl(token,0); }
+    commitRebind(token,options) { return this.routeControl(token,1,options); }
+    cancelRebind(token) { return this.routeControl(token,2); }
+    async rebind(options = {}) {
+        const {bindings,routingPlan,pins,data} = await this.routeRequest(options,false);
         try {
             const reply = await this.probe.request(0x669, data);
             if (reply.length !== 32 || reply.readUInt32LE(0) !== 1)
