@@ -309,3 +309,37 @@ uart, spi and pwm. These use the same locked PA2 and PA3 receivers.
   limits and timing under sustained load require further measurements.
   No I2C bus grant or verified external pull-up network exists on this
   fixture. No calibrated analog output is available.
+
+## Motion and control models
+
+Device support landed in 5b50e32. Run `node --test host/tests/module-emu.test.js`
+with GNU Arm and the pinned WASM build. All four models below also use
+the normal Module builder. Apply profiles using trace patches or scheduled
+live patches, waiting for each revision before submitting the next.
+
+- [x] encoder starts at initial counts. Signed speed is millicounts per tick,
+  accel is millicounts per tick squared. Index is high throughout count zero
+  modulo cpr. Reversal through zero and the index are covered in replay.
+- [x] stepper counts STEP rises with DIR high for positive travel. Angle is
+  millidegrees per full step. Travel and backlash are microsteps. The torque
+  budget is 1000 less friction and load, divided by inertia and capped by
+  accel in milli-microsteps per tick squared. The model stops at the goal,
+  rejects steps at stall or beyond travel and signals alarm. It approximates
+  missed steps without modeling rotor resonance or winding dynamics.
+- [x] motor samples PWM level and direction. The RL winding uses mV, mΩ, µH,
+  mA and a shared SI constant in mV per rad/s and mNm/A. Mechanical units
+  are µkg m² for inertia, µNm per rad/s for friction, µNm for load and
+  mrad/s for velocity. Current and velocity clip at ±100 A and ±1000 rad/s.
+  Choose a tick short enough to resolve PWM and electromechanical dynamics.
+  Tests cover RL rise, torque, back EMF and drive reversal.
+- [x] regulator accepts binary feedback or one normalized message per step.
+  Setpoint and PWM duty use 0–10000. Gains are hundredths per discrete step.
+  Set kd or both kd and ki to zero for PI or P. Filter weights the new
+  error difference in thousandths. Integral clamping and conditional
+  integration limit windup. Disturbance adds to error.
+- [x] Profile A2 operation regulator with fixed low feedback changed the
+  setpoint from 5000 to 2500 at tick 10. The target measured 250 high ticks
+  in 997, then 247 in 994 after correcting derivative decay. No overrun or release failure occurred in 70 steps.
+- [ ] Physical motion fidelity and absolute timing are unqualified. The
+  encoder outputs advance one edge per tick at most. Reject traces with
+  nonzero backlog when exact tracking is required.

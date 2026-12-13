@@ -1,0 +1,104 @@
+{
+  "abi": 4,
+  "name": "regulator",
+  "version": 1,
+  "sources": [
+    "regulator.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [
+    {
+      "name": "feedback",
+      "direction": "input"
+    },
+    {
+      "name": "drive",
+      "direction": "output"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "setpoint",
+      "type": "u32",
+      "min": 0,
+      "max": 10000
+    },
+    {
+      "name": "kp",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "ki",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "kd",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "imax",
+      "type": "u32",
+      "min": 0,
+      "max": 10000
+    },
+    {
+      "name": "filter",
+      "type": "u32",
+      "min": 1,
+      "max": 1000
+    },
+    {
+      "name": "limit",
+      "type": "u32",
+      "min": 1,
+      "max": 10000
+    },
+    {
+      "name": "disturbance",
+      "type": "i32",
+      "min": -10000,
+      "max": 10000
+    }
+  ],
+  "results": [
+    {
+      "name": "error",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "integral",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "derivative",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "duty",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    }
+  ],
+  "devices": [
+    {
+      "kind": "pwm",
+      "rate": 1000,
+      "out": "drive"
+    }
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "abi": 4,
+  "name": "stepper",
+  "version": 1,
+  "sources": [
+    "stepper.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [
+    {
+      "name": "step",
+      "direction": "input"
+    },
+    {
+      "name": "dir",
+      "direction": "input"
+    },
+    {
+      "name": "a",
+      "direction": "output"
+    },
+    {
+      "name": "b",
+      "direction": "output"
+    },
+    {
+      "name": "alarm",
+      "direction": "output"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "angle",
+      "type": "u32",
+      "min": 1,
+      "max": 90000
+    },
+    {
+      "name": "microsteps",
+      "type": "u32",
+      "min": 1,
+      "max": 256
+    },
+    {
+      "name": "accel",
+      "type": "u32",
+      "min": 1,
+      "max": 1000
+    },
+    {
+      "name": "inertia",
+      "type": "u32",
+      "min": 1,
+      "max": 1000
+    },
+    {
+      "name": "friction",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "load",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "backlash",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "travel",
+      "type": "u32",
+      "min": 1,
+      "max": 1000000
+    }
+  ],
+  "results": [
+    {
+      "name": "position",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "angle_mdeg",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "velocity",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "backlog",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "missed",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    },
+    {
+      "name": "alarm",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    }
+  ]
+}

@@ -95,3 +95,38 @@ test("Bus fixtures replay word batches, errors and PWM updates", {skip}, async (
     const pwm = await run("pwm",{duty:2500},[{}, {patch:{duty:5000}}]);
     assert.deepEqual(pwm.frames.map(f=>f.devices[0].duty),[2500,5000]);
 });
+
+test("Encoder ramps through zero and preserves the index during reversal", {skip}, async () => {
+    const {frames} = await run("encoder",{initial:0,speed:1000,accel:1000,cpr:4},
+        [{},{},{},{},{patch:{speed:-1000}},{}]);
+    assert.deepEqual(frames.map(f=>f.outputs),[1,3,2,4,4,2]);
+    assert.equal(frames.at(-1).results.position,3);
+});
+
+test("Stepper takes up backlash and reports travel and load faults", {skip}, async () => {
+    const {frames} = await run("stepper",{angle:1800,microsteps:2,accel:1000,inertia:1,
+        friction:0,load:0,backlash:1,travel:1},
+        [{inputs:3},{},{inputs:3},{},{inputs:1},{},{inputs:1},{},{inputs:1,patch:{load:1000}}]);
+    assert.equal(frames[0].results.angle_mdeg,900);
+    assert.equal(frames[2].outputs & 16,16);
+    assert.equal(frames[4].results.position,1);
+    assert.equal(frames[6].results.position,0);
+    assert.equal(frames[8].results.missed,2);
+});
+
+test("Motor RL rise, torque and counter-voltage use signed fixed point", {skip}, async () => {
+    const {frames} = await run("motor",{voltage:12000,resistance:1000,inductance:5000,constant:10,
+        inertia:100,friction:1,load:0,cpr:1000},[{inputs:3},{inputs:3},{inputs:1}]);
+    assert.equal(frames[0].results.current,6000);
+    assert.equal(frames[0].results.velocity,2999);
+    assert.equal(frames[1].results.current,8985);
+    assert.ok(frames[2].results.current<0);
+});
+
+test("Regulator prevents windup, filters derivative and applies live limits", {skip}, async () => {
+    const {frames} = await run("regulator",{setpoint:5000,kp:100,ki:50,kd:0,imax:5000,
+        filter:500,limit:6000,disturbance:0},[{}, {message:4000},{message:4000,patch:{imax:100,ki:0}}]);
+    assert.deepEqual(frames.map(f=>f.devices[0].duty),[6000,1500,1100]);
+    assert.deepEqual(frames.map(f=>f.results.integral),[0,500,100]);
+    assert.equal(frames[0].results.derivative,2500);
+});

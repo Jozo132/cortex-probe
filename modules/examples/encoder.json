@@ -1,0 +1,71 @@
+{
+  "abi": 4,
+  "name": "encoder",
+  "version": 1,
+  "sources": [
+    "encoder.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [
+    {
+      "name": "a",
+      "direction": "output"
+    },
+    {
+      "name": "b",
+      "direction": "output"
+    },
+    {
+      "name": "index",
+      "direction": "output"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "initial",
+      "type": "i32",
+      "min": -1000000,
+      "max": 1000000
+    },
+    {
+      "name": "speed",
+      "type": "i32",
+      "min": -100000,
+      "max": 100000
+    },
+    {
+      "name": "accel",
+      "type": "u32",
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "name": "cpr",
+      "type": "u32",
+      "min": 4,
+      "max": 1000000
+    }
+  ],
+  "results": [
+    {
+      "name": "position",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "velocity",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "backlog",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    }
+  ]
+}

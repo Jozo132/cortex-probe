@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 const [serial,uid,operation] = process.argv.slice(2);
 assert.match(serial,/^[a-f0-9]{16}$/i);
 assert.match(uid,/^[a-f0-9]{24}$/);
-assert(["capture","feedback","stop","fault","uart","spi","pwm"].includes(operation));
+assert(["capture","feedback","stop","fault","uart","spi","pwm","regulator"].includes(operation));
 const dir = mkdtempSync(resolve(tmpdir(),"module-"));
 const probe = await CortexProbe.connect({serial});
 const memory = new SwdMemory(probe);
@@ -129,6 +129,10 @@ try {
             await execute("uart",5,{bindings:{rx:1,tx:2},parameters:{xor:255},iterations:70});
         } else if (operation==="spi") {
             await execute("spi",6,{bindings:{rx:0,tx:3,sck:2},parameters:{tick:44,word:165},iterations:70});
+        } else if (operation==="regulator") {
+            await execute("regulator",7,{bindings:{feedback:0,drive:2},iterations:70,
+                parameters:{setpoint:5000,kp:100,ki:0,kd:0,imax:5000,filter:500,limit:6000,disturbance:0}},
+                {tick:10,values:{setpoint:2500}});
         } else if (operation==="pwm") {
             await execute("pwm",7,{bindings:{out:2},parameters:{duty:2500},iterations:70});
         } else if (operation==="stop" || operation==="fault") {

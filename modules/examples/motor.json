@@ -1,0 +1,105 @@
+{
+  "abi": 4,
+  "name": "motor",
+  "version": 1,
+  "sources": [
+    "motor.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [
+    {
+      "name": "pwm",
+      "direction": "input"
+    },
+    {
+      "name": "dir",
+      "direction": "input"
+    },
+    {
+      "name": "a",
+      "direction": "output"
+    },
+    {
+      "name": "b",
+      "direction": "output"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "voltage",
+      "type": "u32",
+      "min": 0,
+      "max": 48000
+    },
+    {
+      "name": "resistance",
+      "type": "u32",
+      "min": 1,
+      "max": 10000
+    },
+    {
+      "name": "inductance",
+      "type": "u32",
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "name": "constant",
+      "type": "u32",
+      "min": 1,
+      "max": 1000
+    },
+    {
+      "name": "inertia",
+      "type": "u32",
+      "min": 1,
+      "max": 1000000
+    },
+    {
+      "name": "friction",
+      "type": "u32",
+      "min": 0,
+      "max": 10000
+    },
+    {
+      "name": "load",
+      "type": "i32",
+      "min": -1000000,
+      "max": 1000000
+    },
+    {
+      "name": "cpr",
+      "type": "u32",
+      "min": 4,
+      "max": 10000
+    }
+  ],
+  "results": [
+    {
+      "name": "current",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "velocity",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "position",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "backlog",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    }
+  ]
+}
