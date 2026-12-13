@@ -210,3 +210,40 @@ test("DMA emits a whole 500 kHz burst between callbacks and reports delivered co
     }
     assert.equal(wave[81].cycle-wave[79].cycle,12n);
 });
+
+test("One M33 image migrates across recorded GPIO fixtures without resetting parameters", {skip},async()=>{
+    const directory = mkdtempSync(resolve(tmpdir(),"route-trace-"));
+    try {
+        const file = resolve(directory,"digital.module");
+        buildModule(resolve(import.meta.dirname,"../../modules/examples/digital.json"),file,0x20002000);
+        const profile = (name,input,output)=>({
+            boardProfile:{name:"board",version:1,revision:1,channels:{
+                sensor:{gpio:input,exposed:true,reserved:false,directions:["input"]},
+                relay:{gpio:output,exposed:true,reserved:false,directions:["output"]}}},
+            targetProfile:{name,version:1,revision:1,identity:name,family:"virtual",package:"QFN",
+                pads:{A:{directions:["output"]},B:{directions:["input"]}}},
+            fixture:{name,version:1,revision:1,board:"board",target:name,connections:{
+                sensor:{targetPad:"A",fixed:true,inverted:false},relay:{targetPad:"B",fixed:true,inverted:false}}},
+            routeCapabilities:{version:1,digital:true,maxPorts:8,gpioMask:0xffffffff}
+        });
+        const routing = profile("first",8,15), next = profile("second",17,31);
+        const backend = {wasm:readFileSync(path),image:readFileSync(file),periodUs:5000,parameters:{invert:0},routing};
+        const trace = [{gpioInputs:256},{gpioInputs:0,patch:{invert:1}},
+            {gpioInputs:0,rebind:{revision:0,routing:next}},{gpioInputs:131072}];
+        const {frames} = await replayModule({...backend,trace});
+        assert.deepEqual(frames.map(f=>f.gpioOutputs),[32768,32768,2147483648,0]);
+        assert.deepEqual(frames.map(f=>f.routeRevision),[0,0,1,1]);
+        assert.equal(frames.at(-1).revision,1);
+        assert.equal(frames.at(-1).results.edges,2);
+        assert.equal(frames.at(-1).fixture.name,"second");
+        await assert.rejects(replayModule({...backend,trace:[...trace,trace[2]]}),/Stale replay/);
+    } finally { rmSync(directory,{recursive:true,force:true}); }
+});
+
+test("M33 stream drains multiple timestamp batches and rejects a lapped input ring", {skip},async()=>{
+    const params={controller:0,load:0,width_us:1,trip:1000};
+    const edges=Array.from({length:640},(_,i)=>({port:0,level:1-(i%2),ticks:5+4*i}));
+    const {frames}=await run("mirror",params,[{edges}]);
+    assert.equal(frames[0].results.pulses,320);
+    await assert.rejects(run("mirror",params,[{edges:[...edges,...edges]}]),/overflow/);
+});

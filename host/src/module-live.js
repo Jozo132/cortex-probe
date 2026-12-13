@@ -23,6 +23,12 @@ export async function liveExperiment(model, scenario) {
     const timeoutMs = 3000 + Math.ceil(trace.length * periodUs / 1000);
     const start = performance.now();
     const options = {periodUs,parameters,bindings,iterations:trace.length,renewMs:500};
+    if (scenario.plan) options.plan = scenario.plan;
+    if (scenario.routing) {
+        if (sampledTrace) options.routing = scenario.routing;
+        else if (model.plan) options.plan = model.plan(scenario.routing);
+        else throw Error("Backend has no route planner");
+    }
     if (sampledTrace) options.trace = trace;
     const run = await model.start(options);
     const controller = new AbortController();

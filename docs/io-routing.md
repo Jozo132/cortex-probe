@@ -415,3 +415,16 @@ The CLI owns the run until verified stop. Browser live routing uses the
 active observe session. Plan a fixed replacement, prepare, commit or
 cancel, then read the current route and timing. For driving outputs use
 the SDK in a cooperative session with the receiver grant established.
+
+## Routed Cortex-emu replay after 74dff8
+
+Pass the same planIO configuration as routing to replayModule or use
+a prepared plan. A trace sample may use gpioInputs (an unsigned 32-bit
+physical mask) instead of logical inputs. Output observations include
+gpioOutputs, fixture and routeRevision. A sample with
+`rebind: {revision: 0, routing: replacement}` changes the mapping before
+that tick. Stale revisions fail. Replay models an instantaneous switch,
+without a physical gap or receiver approval. Edges may identify a GPIO
+instead of a logical port and supply ticks in quarter microseconds.
+A stream can drain multiple 512-entry batches within a callback. Replay
+rejects a per-input backlog of 1024 or more records.

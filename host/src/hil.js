@@ -66,7 +66,7 @@ export async function experiment(backend, scenario) {
     if (scenario.skip) return {verdict:"skipped",frames:[],events:[],checks:[]};
     if (!scenario.trace?.length || scenario.trace.length > 100000) throw Error("Trace must contain 1–100000 samples");
     const {frames,events} = await replayModule({...backend, periodUs:scenario.periodUs,
-        parameters:scenario.parameters, trace:scenario.trace});
+        parameters:scenario.parameters, trace:scenario.trace, routing:scenario.routing ?? backend.routing});
     const checks = evaluateAssertions({frames,events},scenario.assertions ?? []);
     const result = frames.length === scenario.trace.length ? verdict(checks) : "inconclusive";
     return {verdict:result, checks, frames, events};

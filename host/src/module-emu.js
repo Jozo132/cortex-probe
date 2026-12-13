@@ -1,11 +1,12 @@
-import { encodeModule } from "./modules.js";
+import { routePlanBindings } from "./io-routing.js";
+import { encodeModule, planModuleIO } from "./modules.js";
 import { Buffer } from "buffer";
 import { parseMacroV3 } from "./macro-v3.js";
 
 
 // Execute the original M33 package. Service traps are synthetic Thumb return
 // addresses. No host firmware addresses are imported into the image.
-export async function replayModule({wasm, image, periodUs, parameters = {}, trace, exchange, instructionLimit = 100000}) {
+export async function replayModule({wasm, image, periodUs, parameters = {}, trace, exchange, plan, routing, instructionLimit = 100000}) {
     const bytes = Buffer.from(image);
     const schema = parseMacroV3(bytes);
     const header = bytes.readUInt32LE(60);
@@ -14,6 +15,18 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
     const pins = Object.fromEntries(schema.endpoints.map((name, i) => [name, i]));
     const encode = values => encodeModule(schema, {bindings:pins, parameters:values, periodUs});
     encode(parameters);
+    if (routing && plan) throw Error("Provide either routing or a plan");
+    let activePlan = routing ? planModuleIO(schema,routing) : plan;
+    let routeRevision = 0;
+    function mapping(candidate) {
+        const bindings = routePlanBindings(schema,candidate);
+        const gpios = schema.endpoints.map(name=>bindings[name]);
+        if (gpios.some(pin=>!Number.isInteger(pin)||pin<0||pin>31) || new Set(gpios).size!==gpios.length)
+            throw Error("Invalid replay route");
+        return gpios;
+    }
+    let gpios = activePlan && mapping(activePlan);
+    const physical = levels => gpios.reduce((out,gpio,i)=>out | (((levels>>>i)&1)<<gpio),0)>>>0;
     const mod = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
     const {exports:e} = await WebAssembly.instantiate(mod, {env:{cortex_emu_custom_v1:() => 0}});
     const h = e.cortex_emu_create();
@@ -71,8 +84,27 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
             while (queue.length && nextCycle <= timeUs*6n) {
                 const word = queue.shift();
                 pairOutput = ((word&1)<<pairPins[0]) | (((word>>1)&1)<<pairPins[1]);
-                transitions.push({cycle:nextCycle,outputs:pairOutput});
+                transitions.push({cycle:nextCycle,outputs:pairOutput,
+                    ...(gpios ? {gpioOutputs:physical(pairOutput),routeRevision} : {})});
                 nextCycle += 6n + BigInt(word>>>2);
+            }
+        }
+        let edgeQueue = [], cursor = 0;
+        function drainEdges() {
+            const count = Math.min(edgeQueue.length-cursor,schema.stream ? 512 : 64);
+            write(ctx+80,ctx+512);
+            write(ctx+84,count);
+            for (let i=0;i<count;i++) {
+                const edge = edgeQueue[cursor++];
+                const port = edge.gpio === undefined ? edge.port : gpios?.indexOf(edge.gpio);
+                if (!Number.isInteger(port) || schema.endpointDirections[port] !== "input" ||
+                    ![0,1].includes(edge.level)) throw Error("Invalid edge");
+                const ticks = edge.ticks === undefined ? BigInt(edge.offsetUs)*4n : BigInt(edge.ticks);
+                if (ticks<0n) throw Error("Invalid edge timestamp");
+                wide(512+i*16,(ticks+2n)/4n);
+                if (schema.stream) write(ctx+8704+i*4,Number(BigInt.asUintN(32,ticks)));
+                write(ctx+520+i*16,port);
+                write(ctx+524+i*16,edge.level);
             }
         }
         function call(phase) {
@@ -121,7 +153,7 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
                             result = 0;
                             break;
                         case 11:
-                            write(ctx+84,0);
+                            drainEdges();
                             result = 1;
                             break;
                     }
@@ -136,15 +168,39 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
         let values = {...parameters};
         const outputMask = schema.endpointDirections.reduce((mask,dir,i) => dir === "output" ? mask | (1<<i) : mask,0);
         for (const sample of trace) {
-            const inputs = exchange ? exchange(frames.at(-1), sample, tick) : sample.inputs ?? 0;
-            if (!Number.isInteger(inputs) || inputs < 0 || inputs >= 2**schema.endpoints.length || (inputs & outputMask))
-                throw Error("Invalid logical inputs");
             timeUs = BigInt(tick)*BigInt(periodUs);
             if (schema.stream) {
                 wide(96,timeUs);
                 write(ctx+104,ctx+8704);
                 advanceWave();
             }
+            const change = sample.rebind;
+            let migrated = false;
+            if (change) {
+                if (!gpios || !tick || (schema.edges && !schema.stream) || schema.devices.length)
+                    throw Error("Unsupported replay migration");
+                if (change.revision !== routeRevision) throw Error("Stale replay routing revision");
+                const candidate = change.routing ? planModuleIO(schema,change.routing) : change.plan;
+                const pins = mapping(candidate);
+                if (pins.some((pin,i)=>pin!==gpios[i])) {
+                    if (schema.stream && (reserved || cancelled || pairOutput || queue.length ||
+                        nextCycle>timeUs*6n || cursor<edgeQueue.length)) throw Error("Stream is busy");
+                    gpios = pins;
+                    migrated = true;
+                    routeRevision++;
+                }
+                activePlan = candidate;
+            }
+            let inputs;
+            if (sample.gpioInputs !== undefined) {
+                const mask = sample.gpioInputs;
+                if (!gpios || exchange || sample.inputs!==undefined || !Number.isInteger(mask) ||
+                    mask<0 || mask>0xffffffff) throw Error("Invalid or ambiguous GPIO trace");
+                inputs = gpios.reduce((out,pin,i)=>out | (((mask>>>pin)&1)<<i),0) & ~outputMask;
+            } else inputs = exchange ? exchange(frames.at(-1),sample,tick) : sample.inputs ?? 0;
+            if (migrated && schema.stream && inputs!==previous) throw Error("Stream baseline changed");
+            if (!Number.isInteger(inputs) || inputs < 0 || inputs >= 2**schema.endpoints.length || (inputs & outputMask))
+                throw Error("Invalid logical inputs");
             wide(16, BigInt(tick)); wide(24,timeUs); wide(32,timeUs);
             if (sample.patch) {
                 values = {...values,...sample.patch};
@@ -154,21 +210,19 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
             const data = encode(values);
             schema.parameters.forEach((f,i) => write(params+4*i,data.readUInt32LE(12+schema.endpoints.length+4*i)));
             if (schema.edges) {
-                const edges = sample.edges ?? [];
-                if (edges.length > (schema.stream ? 512 : 64)) throw Error("Edge queue overflow");
-                write(ctx+80,ctx+512);
-                write(ctx+84,edges.length);
-                edges.forEach(({offsetUs,port,level},i) => {
-                    if (schema.endpointDirections[port] !== "input" || ![0,1].includes(level))
-                        throw Error("Invalid edge");
-                    wide(512+i*16,BigInt(offsetUs));
-                    if (schema.stream) write(ctx+8704+i*4,Number(BigInt.asUintN(32,BigInt(offsetUs)*4n)));
-                    write(ctx+520+i*16,port);
-                    write(ctx+524+i*16,level);
-                });
+                edgeQueue = edgeQueue.slice(cursor).concat(sample.edges ?? []);
+                cursor = 0;
+                const counts = new Map();
+                for (const edge of edgeQueue) {
+                    const port = edge.gpio===undefined ? edge.port : gpios?.indexOf(edge.gpio);
+                    counts.set(port,(counts.get(port)??0)+1);
+                    if (schema.stream ? counts.get(port)>=1024 : edgeQueue.length>64)
+                        throw Error("Edge queue overflow");
+                }
+                drainEdges();
             }
             write(ctx+56,inputs);
-            write(ctx+64,inputs ^ previous);
+            write(ctx+64,migrated ? 0 : inputs ^ previous);
             write(ctx+68,sample.message ?? 0);
             write(ctx+72,Number(sample.message !== undefined));
             connected = !!schema.tunnel && (sample.connected ?? true);
@@ -207,6 +261,7 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
                 return {tx,duty};
             });
             frames.push({tick,timeUs,revision,devices,inputs,outputs,results:snapshot,tx:tx.splice(0),
+                ...(gpios ? {gpioOutputs:physical(outputs),routeRevision,fixture:activePlan.fixture} : {}),
                 ...(schema.stream ? {transitions:transitions.splice(0)} : {})});
             previous = inputs;
             if (status) break;
@@ -248,9 +303,9 @@ export function createReplayModel({wasm,image,exchange,instructionLimit}) {
     return {
         executionContract:Object.freeze({kind:"cortex-emu-replay",direction:"logical-endpoints",
             ownership:"emulator-instance",timing:"emulated-instructions",sampledTrace:true}),
-        async start({periodUs,parameters,trace}) {
+        async start({periodUs,parameters,trace,plan,routing}) {
             if (!Array.isArray(trace)) throw Error("Replay model requires a sample trace");
-            const result = await replayModule({wasm,image,periodUs,parameters,trace,exchange,instructionLimit});
+            const result = await replayModule({wasm,image,periodUs,parameters,trace,plan,routing,exchange,instructionLimit});
             return new ReplayModuleRun(result,trace);
         }
     };
