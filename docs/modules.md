@@ -19,7 +19,7 @@ records in provisioned builds. The legacy store cannot save these images.
   169 us maximum scheduling delay and 229 dropped records. Revision 1 applied
   at tick 270. STOP reported release after 292 steps with zero overruns.
   These are observations of a single run. Physical timing uncertainty is unknown.
-- [ ] Qualify Tunnel routing, model equivalence, fault recovery and sweeps.
+- [ ] Extend Tunnel and differential tests to longer runs, faults and sweeps.
 - [ ] Hardware-timestamped drivers, bus peripherals and multi-resource planning.
 - [ ] Full parameter types, scheduled sequences, critical event retention,
   independent timing qualification, long soaks and target comparison.
@@ -95,3 +95,32 @@ run.events(). Sequence numbers wrap at 32 bits. Timestamps use 64-bit probe
 microseconds. The two 512-byte Tunnel FIFOs discard buffered bytes on
 disconnect. Tunnel ownership conflicts with loopback. Master disconnect
 ends the run. Use probe.modules.storage for the existing bench library.
+
+## Reference models and portable replay
+
+Checkpoint 8d4fd68 introduced the runtime. Use replayModule from
+host/src/module-emu.js with the pinned Cortex-emu WASM, image bytes,
+periodUs, parameters and a trace of logical inputs, patch, message or rx
+bytes per sample. It executes the packaged Thumb code on generic M33 with
+a synthetic clock and service calls, recording frames and events. It does
+not simulate RP2350 USB contention, queue overflow or interrupt timing.
+
+- [x] Run `node --test host/tests/module-emu.test.js` for sampled feedback,
+  axis edge backlog, fragmented serial commands and binary registers.
+  The axis model emits at most one Gray transition per sample, reports
+  backlog and uses Q10 position. No hardware interpolation is claimed.
+- [x] Scenario D and part of H. `node modules/tests/tunnel.mjs SERIAL`
+  observed a controlled module error and successful subsequent run on
+  RP2350. Master changed feed override from zero to 100 while the Tunnel
+  moved X and Y to 1 mm. Feed hold, reset, invalid command and virtual
+  homing passed. The controller accepts uppercase G0/G1, G20/G21, G90/G91,
+  XYZ, F, $H, ?, !, ~ and Ctrl-X. Its eight buffered moves use dominant-axis
+  feed and sample quantization. It has no junction acceleration model.
+- [x] Scenario G. `node modules/tests/differential.mjs SERIAL` ran the same
+  thermal PID image on M33 WASM and RP2350. All 21 records agreed exactly
+  on tick, revision, type and value over 200 steps at 5 ms including the
+  tick 100 disturbance. Final temperature 59092, sensor 59002 (millidegrees)
+  and power 620855 (millionths). No dropped records. Module SHA-256
+  f6ec44ca8f373d5708cb1657c96186b3752e4fda05839af7c0dfe1cd95448eeb.
+- [ ] Independent external target feedback for scenarios B and C, hardware
+  fault containment and serial disconnect stress still require qualification.

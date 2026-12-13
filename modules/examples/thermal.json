@@ -1,0 +1,82 @@
+{
+  "abi": 4,
+  "name": "thermal",
+  "version": 1,
+  "sources": [
+    "thermal.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [],
+  "parameters": [
+    {
+      "name": "ambient",
+      "type": "i32",
+      "min": -50000,
+      "max": 100000
+    },
+    {
+      "name": "setpoint",
+      "type": "u32",
+      "min": 0,
+      "max": 200000
+    },
+    {
+      "name": "kp",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "ki",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "kd",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "cooling",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "disturbance",
+      "type": "i32",
+      "min": -10000,
+      "max": 10000
+    },
+    {
+      "name": "sensor_rate",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    }
+  ],
+  "results": [
+    {
+      "name": "temperature",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "sensor",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "power",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    }
+  ]
+}

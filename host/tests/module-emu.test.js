@@ -1,0 +1,40 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { buildModule } from "../tools/build-module.mjs";
+import { replayModule } from "../src/module-emu.js";
+
+const path = resolve(import.meta.dirname,"../../tools/cortex-emu/wasm/dist/cortex_emu.wasm");
+const skip = !existsSync(path) && "Build Cortex-emu WASM first";
+async function run(name, parameters, trace) {
+    const dir = mkdtempSync(resolve(tmpdir(), "replay-"));
+    try {
+        const image = resolve(dir,"module");
+        buildModule(resolve(import.meta.dirname,"../../modules/examples",name+".json"), image, 0x20002000);
+        return await replayModule({wasm:readFileSync(path), image:readFileSync(image), periodUs:5000, parameters,trace});
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+}
+
+test("Thumb GPIO feedback uses logical bit indices and measures widths", {skip}, async () => {
+    const {frames} = await run("digital",{invert:0},[{inputs:1},{},{inputs:1,patch:{invert:1}}]);
+    assert.deepEqual(frames.map(f => f.outputs),[2,0,0]);
+    assert.deepEqual(frames.at(-1).results,{edges:2,high_us:5000,period_us:10000});
+});
+
+test("C++ serial controller and register protocol preserve fragmented requests", {skip}, async () => {
+    const {frames} = await run("controller",{override:100},[{rx:Buffer.from("G1 X")},{rx:Buffer.from("1 F600\n")},
+        ...Array(25).fill({}),{rx:[63]}]);
+    assert.equal(Buffer.from(frames.at(-1).tx).toString(),"<Idle|MPos:1.000,0.000,0.000>\r\n");
+    const registers = await run("registers",{identity:42},[{rx:[129]},{rx:[99,1,0,128,55]}]);
+    assert.deepEqual(registers.frames[1].tx,[0,99,0,99,1,42]);
+});
+
+test("Axis changes quadrature by at most one edge and retains backlog", {skip}, async () => {
+    const {frames} = await run("axis",{kp:4,kd:0,friction:1,load:0,inertia:1,min_width:1,min_setup:1,min_hold:1},
+        [{inputs:2},{inputs:3},{inputs:2},{inputs:2, patch:{load:500}}]);
+    assert.equal(frames[1].results.backlog,3);
+    for (let i=1;i<frames.length;++i) assert.notEqual(frames[i].outputs ^ frames[i-1].outputs,12);
+    assert.equal(frames.at(-1).results.invalid,0);
+});

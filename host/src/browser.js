@@ -1,3 +1,4 @@
+export { replayModule } from "./module-emu.js";
 import { CortexProbe as Probe } from "./probe.js";
 
 export { ProbeError, stepDirQuadrature } from "./probe.js";

@@ -1,0 +1,7 @@
+{
+    "abi":4, "name":"controller", "version":1, "sources":["controller.cpp"],
+    "stackBytes":1024, "capture":"hil", "endpoints":[], "tunnel":true,
+    "parameters":[{"name":"override","type":"u32","min":0,"max":200}],
+    "results":[{"name":"x_um","type":"i32","min":-100000000,"max":100000000},
+               {"name":"queued","type":"u32","min":0,"max":8}]
+}

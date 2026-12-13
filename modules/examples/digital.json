@@ -1,0 +1,49 @@
+{
+  "abi": 4,
+  "name": "digital",
+  "version": 1,
+  "sources": [
+    "digital.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [
+    {
+      "name": "input",
+      "direction": "input"
+    },
+    {
+      "name": "output",
+      "direction": "output"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "invert",
+      "type": "u32",
+      "min": 0,
+      "max": 1
+    }
+  ],
+  "results": [
+    {
+      "name": "edges",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    },
+    {
+      "name": "high_us",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    },
+    {
+      "name": "period_us",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    }
+  ]
+}

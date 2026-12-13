@@ -1,0 +1,21 @@
+{
+  "abi": 4,
+  "name": "registers",
+  "version": 1,
+  "sources": [
+    "registers.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": true,
+  "endpoints": [],
+  "parameters": [
+    {
+      "name": "identity",
+      "type": "u32",
+      "min": 0,
+      "max": 255
+    }
+  ],
+  "results": []
+}

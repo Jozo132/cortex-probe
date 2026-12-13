@@ -1,0 +1,105 @@
+{
+  "abi": 4,
+  "name": "axis",
+  "version": 1,
+  "sources": [
+    "axis.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [
+    {
+      "name": "step",
+      "direction": "input"
+    },
+    {
+      "name": "direction",
+      "direction": "input"
+    },
+    {
+      "name": "a",
+      "direction": "output"
+    },
+    {
+      "name": "b",
+      "direction": "output"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "kp",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "kd",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "friction",
+      "type": "u32",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "name": "load",
+      "type": "i32",
+      "min": -100000,
+      "max": 100000
+    },
+    {
+      "name": "inertia",
+      "type": "u32",
+      "min": 1,
+      "max": 10000
+    },
+    {
+      "name": "min_width",
+      "type": "u32",
+      "min": 0,
+      "max": 100000
+    },
+    {
+      "name": "min_setup",
+      "type": "u32",
+      "min": 0,
+      "max": 100000
+    },
+    {
+      "name": "min_hold",
+      "type": "u32",
+      "min": 0,
+      "max": 100000
+    }
+  ],
+  "results": [
+    {
+      "name": "feedback",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "error",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "backlog",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "invalid",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    }
+  ]
+}
