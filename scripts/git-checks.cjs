@@ -80,7 +80,7 @@ function validateTip(tip) {
         console.error(`Local CI: ${tip.slice(0, 12)}`);
         run('git', [...noHooks, 'clone', '--quiet', '--shared', '--no-checkout', '--', root, checkout], { env });
         run('git', [...noHooks, 'checkout', '--quiet', '--detach', tip], { cwd: checkout, env });
-        for (const submodule of ['tools/cortex-emu', 'tools/pinout_tool']) {
+        for (const submodule of ['tools/cortex-emu', 'tools/pinout_tool', 'tools/mcu_data_generated']) {
             const source = path.join(root, submodule);
             const pin = execFileSync('git', ['rev-parse', `HEAD:${submodule}`], { cwd: checkout, env, encoding: 'utf8' }).trim();
             const cached = spawnSync('git', ['cat-file', '-e', `${pin}^{commit}`], { cwd: source, env, stdio: 'ignore' });
