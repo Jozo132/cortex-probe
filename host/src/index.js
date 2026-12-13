@@ -1,3 +1,4 @@
+export { closedLoop } from "./module-loop.js";
 export { replayModule } from "./module-emu.js";
 export { JtagTransport } from "./jtag.js";
 // @ts-check

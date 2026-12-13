@@ -4,7 +4,7 @@ import { planModule } from "./modules.js";
 
 // Execute the original M33 package. Service traps are synthetic Thumb return
 // addresses. No host firmware addresses are imported into the image.
-export async function replayModule({wasm, image, periodUs, parameters = {}, trace, instructionLimit = 100000}) {
+export async function replayModule({wasm, image, periodUs, parameters = {}, trace, exchange, instructionLimit = 100000}) {
     const bytes = Buffer.from(image);
     const schema = parseMacroV3(bytes);
     const header = bytes.readUInt32LE(60);
@@ -80,7 +80,7 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
         let values = {...parameters};
         const outputMask = schema.endpointDirections.reduce((mask,dir,i) => dir === "output" ? mask | (1<<i) : mask,0);
         for (const sample of trace) {
-            const inputs = sample.inputs ?? 0;
+            const inputs = exchange ? exchange(frames.at(-1), sample, tick) : sample.inputs ?? 0;
             if (!Number.isInteger(inputs) || inputs < 0 || inputs >= 2**schema.endpoints.length || (inputs & outputMask))
                 throw Error("Invalid logical inputs");
             timeUs = BigInt(tick)*BigInt(periodUs);
@@ -110,7 +110,7 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
                 const v = read(results+4*i);
                 return [field.name,field.type === "i32" ? v|0 : v];
             }));
-            frames.push({tick,timeUs,revision,outputs,results:snapshot,tx:tx.splice(0)});
+            frames.push({tick,timeUs,revision,inputs,outputs,results:snapshot,tx:tx.splice(0)});
             previous = inputs;
             if (status) break;
             ++tick;

@@ -38,3 +38,43 @@ test("Axis changes quadrature by at most one edge and retains backlog", {skip}, 
     for (let i=1;i<frames.length;++i) assert.notEqual(frames[i].outputs ^ frames[i-1].outputs,12);
     assert.equal(frames.at(-1).results.invalid,0);
 });
+
+import { execFileSync } from "node:child_process";
+import { closedLoop } from "../src/module-loop.js";
+import { stm32f103c8 } from "../src/firmware-profile.js";
+
+async function loop(name,parameters,trace) {
+    const dir = mkdtempSync(resolve(tmpdir(),"feedback-"));
+    const root = resolve(import.meta.dirname,"../..");
+    try {
+        const image = resolve(dir,"model.module"), elf = resolve(dir,"target.elf");
+        const schema = buildModule(resolve(root,"modules/examples",name+".json"),image,0x20002000);
+        execFileSync("arm-none-eabi-gcc",["-mcpu=cortex-m3","-mthumb","-Os","-ffreestanding","-nostdlib",
+            "-Wl,--build-id=none","-T","targets/stm32f103c8/experiments/adc1-publication.ld",
+            ...(name==="heater"?["-DHEATER"]:[]),"modules/tests/feedback.c","-o",elf],{cwd:root});
+        const bindings = Object.fromEntries(schema.endpoints.map((key,i) => [key,{port:0,pin:key==="sensor"?2:i}]));
+        return await closedLoop({wasm:readFileSync(path),elf:readFileSync(elf),profile:stm32f103c8,
+            bindings,image:readFileSync(image),periodUs:100,parameters,trace,
+            beforeSample:({emu,handle,tick}) => emu.cortex_emu_write32(handle,stm32f103c8.mailbox,tick+1)});
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+}
+
+test("Cortex-M3 waits for encoder feedback from M33 across load change", {skip}, async () => {
+    const trace = Array.from({length:60},(_,i)=>i===4?{patch:{load:10}}:i===12?{patch:{load:0}}:{});
+    const {frames} = await loop("axis",{kp:1,kd:0,friction:1,load:0,inertia:1,min_width:1,min_setup:1,min_hold:1},trace);
+    const steps = frames.filter(f=>f.inputs&1);
+    assert.equal(steps.length,8);
+    assert(steps.some((f,i)=>i && f.tick-steps[i-1].tick>2));
+    assert.equal(frames.at(-1).results.feedback,8);
+    assert.equal(frames.at(-1).results.error,0);
+    assert.equal(frames.at(-1).revision,2);
+});
+
+test("Cortex-M3 gates PWM in response to virtual heater sensor", {skip}, async () => {
+    const trace = Array.from({length:200},(_,i)=>i===100?{patch:{disturbance:-200}}:{});
+    const {frames} = await loop("heater",{ambient:20000,power:2000,cooling:20,disturbance:0,trip:50000,hysteresis:3000},trace);
+    assert(frames.some(f=>f.outputs===2));
+    for (let i=1;i<frames.length;++i) if (frames[i-1].outputs) assert.equal(frames[i].inputs,0);
+    assert(frames.slice(120).every(f=>f.results.temperature>=45000 && f.results.temperature<=52000));
+    assert(frames.slice(120).some(f=>f.inputs));
+});

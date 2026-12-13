@@ -1,0 +1,79 @@
+{
+  "abi": 4,
+  "name": "heater",
+  "version": 1,
+  "sources": [
+    "heater.c"
+  ],
+  "stackBytes": 1024,
+  "capture": "hil",
+  "tunnel": false,
+  "endpoints": [
+    {
+      "name": "heater",
+      "direction": "input"
+    },
+    {
+      "name": "sensor",
+      "direction": "output"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "ambient",
+      "type": "u32",
+      "min": 0,
+      "max": 100000
+    },
+    {
+      "name": "power",
+      "type": "u32",
+      "min": 1,
+      "max": 10000
+    },
+    {
+      "name": "cooling",
+      "type": "u32",
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "name": "disturbance",
+      "type": "i32",
+      "min": -10000,
+      "max": 10000
+    },
+    {
+      "name": "trip",
+      "type": "u32",
+      "min": 1000,
+      "max": 200000
+    },
+    {
+      "name": "hysteresis",
+      "type": "u32",
+      "min": 1,
+      "max": 10000
+    }
+  ],
+  "results": [
+    {
+      "name": "temperature",
+      "type": "i32",
+      "min": -2147483648,
+      "max": 2147483647
+    },
+    {
+      "name": "width",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    },
+    {
+      "name": "period",
+      "type": "u32",
+      "min": 0,
+      "max": 4294967295
+    }
+  ]
+}

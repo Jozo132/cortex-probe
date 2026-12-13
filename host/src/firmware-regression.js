@@ -3,6 +3,26 @@ import { isDeepStrictEqual } from "node:util";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
+export function loadFirmware(emu, handle, elf, profile) {
+    const { core, flashBase, flashSize, sramBase, sramSize, clockHz } = profile.memory;
+    if (emu.cortex_emu_configure_memory(handle, core, flashBase, flashSize, sramBase, sramSize, clockHz) !== 0) {
+        return { verdict: "unsupported", reason: "ELF staging memory setup failed" };
+    }
+    const pointer = emu.cortex_emu_image_scratch(elf.length);
+    if (!pointer) return { verdict: "invalid-elf", reason: "ELF exceeds emulator staging space" };
+    new Uint8Array(emu.memory.buffer, pointer, elf.length).set(elf);
+    if (emu.cortex_emu_load_elf_flash(handle, pointer, elf.length) !== 0) return { verdict: "invalid-elf" };
+    const flash = new Uint32Array(flashSize / 4);
+    for (let index = 0; index < flash.length; ++index) {
+        flash[index] = emu.cortex_emu_read32(handle, flashBase + index * 4);
+    }
+    if (!profile.configure(emu, handle)) return { verdict: "unsupported", reason: "Device profile setup failed" };
+    for (let index = 0; index < flash.length; ++index) {
+        if (flash[index] !== 0xffffffff) emu.cortex_emu_load_flash(handle, index * 4, flash[index]);
+    }
+    emu.cortex_emu_reset(handle);
+}
+
 async function runImage(module, elf, profile, scenario) {
     const missing = scenario.capabilities.filter(capability => !profile.capabilities.includes(capability));
     if (missing.length) return { verdict: "unsupported", missing };
@@ -11,23 +31,8 @@ async function runImage(module, elf, profile, scenario) {
     const handle = emu.cortex_emu_create();
     if (!handle) throw new Error("Could not create emulator");
     try {
-        const { core, flashBase, flashSize, sramBase, sramSize, clockHz } = profile.memory;
-        if (emu.cortex_emu_configure_memory(handle, core, flashBase, flashSize, sramBase, sramSize, clockHz) !== 0) {
-            return { verdict: "unsupported", reason: "ELF staging memory setup failed" };
-        }
-        const pointer = emu.cortex_emu_image_scratch(elf.length);
-        if (!pointer) return { verdict: "invalid-elf", reason: "ELF exceeds emulator staging space" };
-        new Uint8Array(emu.memory.buffer, pointer, elf.length).set(elf);
-        if (emu.cortex_emu_load_elf_flash(handle, pointer, elf.length) !== 0) return { verdict: "invalid-elf" };
-        const flash = new Uint32Array(flashSize / 4);
-        for (let index = 0; index < flash.length; ++index) {
-            flash[index] = emu.cortex_emu_read32(handle, flashBase + index * 4);
-        }
-        if (!profile.configure(emu, handle)) return { verdict: "unsupported", reason: "Device profile setup failed" };
-        for (let index = 0; index < flash.length; ++index) {
-            if (flash[index] !== 0xffffffff) emu.cortex_emu_load_flash(handle, index * 4, flash[index]);
-        }
-        emu.cortex_emu_reset(handle);
+        const failure = loadFirmware(emu, handle, elf, profile);
+        if (failure) return failure;
         profile.applyStimulus(emu, handle, scenario.stimulus);
 
         const readWord = index => emu.cortex_emu_read32(handle, profile.mailbox + index * 4) >>> 0;

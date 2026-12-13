@@ -122,7 +122,7 @@ not simulate RP2350 USB contention, queue overflow or interrupt timing.
   tick 100 disturbance. Final temperature 59092, sensor 59002 (millidegrees)
   and power 620855 (millionths). No dropped records. Module SHA-256
   f6ec44ca8f373d5708cb1657c96186b3752e4fda05839af7c0dfe1cd95448eeb.
-- [ ] Independent external target feedback for scenarios B and C, hardware
+- [ ] Physical target feedback for scenarios B and C, hardware
   fault containment and serial disconnect stress still require qualification.
 
 ## Experiments and operator interfaces
@@ -183,3 +183,26 @@ These modes compare images offline without flashing targets.
   distinguished expected 1501 from 701 in the regressed candidate.
 - [x] 168 host tests passed. Browser startup checked at 400 and 1280 px.
   Physical Web Serial use and wired target campaigns remain untested.
+
+## Closed loops and recovery
+
+Checkpoint 83ee120 added campaigns and the operator interfaces.
+The closedLoop adapter in host/src/module-loop.js accepts a target ELF,
+profile and logical port bindings. It advances the target from reset by
+one sample interval using the previous Module output, then samples target
+GPIO and executes the M33 Module. The fixture uses a mailbox to pace
+target polling. Digital net resolution is sampled and assumes correctly
+configured I/O. There is no electrical or sub-period timing model.
+
+- [x] Scenario B in Cortex-emu. STM32F103 firmware waited for A/B feedback,
+  delayed its next STEP under load, then reached eight counts with zero
+  final tracking error after load removal.
+- [x] Scenario C in Cortex-emu. STM32F103 gated sampled PWM using a
+  hysteretic digital sensor. With a cooling disturbance at tick 100,
+  temperature stayed in 45000–52000 millidegrees from tick 120 to 199.
+  Run both with `node --test host/tests/module-emu.test.js`.
+- [x] `node modules/tests/recovery.mjs SERIAL` reached 6401 steps across
+  32 seconds at 5 ms, including 6337 dropped records and 64 retained.
+  Expiry stopped the next run after 50 steps. Emergency STOP, Master close
+  and a fresh ten-step counter passed on the RP2350 without external pins.
+  No physical output or forced watchdog reset was tested.
