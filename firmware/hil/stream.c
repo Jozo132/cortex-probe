@@ -23,7 +23,8 @@ typedef struct {
 
 static struct {
     probe_pio_dma tx, rx;
-    uint64_t epoch;
+    uint64_t epoch, base;
+    uint32_t entry, last_pair;
     uint32_t issued, mask;
     source inputs[4];
     bool reserved, cancelled, lost;
@@ -49,6 +50,7 @@ static uint32_t *reserve(void) {
 static bool submit(uint32_t count) {
     if (!stream.reserved || !count || count > MODULE_STREAM_WORDS || stream.cancelled) return false;
     stream.reserved = false;
+    stream.last_pair = words[count-1] & 3;
     stream.issued += count;
     __dmb();
     dma_channel_transfer_from_buffer_now(stream.tx.channels[0], words, count);
@@ -135,6 +137,7 @@ uint16_t module_stream_start(probe_session *session, const uint8_t *manifest, co
         sm_config_set_clkdiv_int_frac8(&cfg, hz / 6000000, 0);
     }
     sm_config_set_out_shift(&cfg, true, false, 32);
+    stream.entry = entry;
     if (pio_sm_init(pio, sm, entry, &cfg)) goto fail;
     pio_sm_set_pins_with_mask(pio, sm, 0, mask);
     pio_sm_set_pindirs_with_mask(pio, sm, mask, mask);
@@ -187,12 +190,50 @@ void module_stream_route(void) {
     pio_sm_set_enabled(stream.tx.pio, stream.tx.sms[0], true);
 }
 
+// Inspect without consuming input. A rejected request leaves all cursors intact.
+bool module_stream_idle(module_stream_checkpoint *point) {
+    if (!module_stream_active() || stream.cancelled || stream.lost || stream.reserved ||
+        stream.last_pair || pending() || dma_channel_is_busy(stream.tx.channels[0]) ||
+        pio_sm_get_pc(stream.tx.pio, stream.tx.sms[0]) != stream.entry) return false;
+    point->levels = 0;
+    for (unsigned i = 0; i < stream.rx.sm_count; ++i) {
+        source *s = &stream.inputs[i];
+        if (!s->known || s->read != progress(stream.rx.channels[i]) ||
+            (stream.rx.pio->fdebug & (1u << (PIO_FDEBUG_RXSTALL_LSB + stream.rx.sms[i])))) return false;
+        if (s->level) point->levels |= 1u << s->port;
+    }
+    point->elapsed = stream.base + (time_us_64() - stream.epoch);
+    return true;
+}
+
+bool module_stream_resume(probe_session *session, const uint8_t *manifest, const probe_hil_route *route,
+                          const module_stream_checkpoint *point) {
+    if (module_stream_start(session, manifest, route)) return false;
+    stream.base = point->elapsed;
+    // The first DMA word is a level, never an edge. Require continuity
+    // with the last delivered sample before enabling the output mux.
+    uint64_t start = time_us_64();
+    for (unsigned i = 0; i < stream.rx.sm_count; ++i) {
+        source *s = &stream.inputs[i];
+        while (!progress(stream.rx.channels[i])) {
+            if (time_us_64() - start >= 20) return false;
+        }
+        __dmb();
+        unsigned expected = (point->levels >> s->port) & 1;
+        if (samples[i][0] != expected) return false;
+        s->known = true;
+        s->level = expected;
+        s->read = 1;
+    }
+    return true;
+}
+
 static bool snapshot(void) {
     probe_pio_dma *rx = &stream.rx;
     instance.context.edge_count = 0;
     if (!rx->pio) return true;
     uint64_t elapsed = time_us_64() - stream.epoch;
-    instance.context.stream_us = elapsed;
+    instance.context.stream_us = stream.base + elapsed;
     unsigned total = 0, active = 0, only = 0;
     for (unsigned i = 0; i < rx->sm_count; ++i) {
         source *s = &stream.inputs[i];
@@ -220,9 +261,9 @@ static bool snapshot(void) {
         for (; j < total; ++j) {
             uint32_t tick = 1u - samples[only][(read+j) & (RING-1)];
             uint64_t stamp = ticks + (int32_t)(tick - (uint32_t)ticks);
-            quarter_ticks[j] = tick;
+            quarter_ticks[j] = tick + (uint32_t)stream.base * 4u;
             level ^= 1;
-            instance.edges[j] = (module_edge){(stamp + 2) >> 2, port, level};
+            instance.edges[j] = (module_edge){stream.base + ((stamp + 2) >> 2), port, level};
         }
         s->level = level;
         s->read = (read + total) & (RELOAD-1);
@@ -252,8 +293,8 @@ static bool snapshot(void) {
         if (selected->known) selected->level = !selected->level;
         selected->known = true;
         selected->read = (selected->read + 1) & (RELOAD - 1);
-        quarter_ticks[j] = best;
-        instance.edges[j] = (module_edge){(stamp + 2) >> 2, selected->port, selected->level};
+        quarter_ticks[j] = best + (uint32_t)stream.base * 4u;
+        instance.edges[j] = (module_edge){stream.base + ((stamp + 2) >> 2), selected->port, selected->level};
     }
     // A producer can lap the consumer during the merge. Refuse the
     // snapshot if any word might have been overwritten before copying.

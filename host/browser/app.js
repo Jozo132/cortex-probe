@@ -6,7 +6,7 @@ const supported = Boolean(navigator.serial);
 let probe;
 let busy = false;
 let schema, active, pollTimer;
-let routeSchema, routeConfig, routePlan;
+let routeSchema, routeConfig, routePlan, transaction;
 const controls = new Map();
 
 function render(message) {
@@ -31,6 +31,12 @@ function render(message) {
     get("module-rewire-ack").hidden = !rewiringRequired;
     get("module-start").disabled = !ready || !schema || !!active || !planMatches ||
         (rewiringRequired && !rewiringConfirmed);
+    if (!active) transaction = undefined;
+    const pending = ["prepared","scheduled"].includes(transaction?.state);
+    get("route-prepare").disabled = !ready || !active || !routePlan || !planMatches || pending || rewiringRequired;
+    get("route-commit").disabled = !ready || !active || transaction?.state !== "prepared";
+    get("route-cancel").disabled = !ready || !active || !pending;
+    get("route-status").disabled = !ready || !active;
     get("module-params").disabled = !ready || !schema;
     get("module-patch").disabled = !ready || !active || !controls.size;
     get("module-stop").disabled = !ready || !active;
@@ -165,7 +171,8 @@ get("module-plan").onclick = () => action(async () => {
     if (selected && selected !== selects.length)
         throw Error("Select every endpoint or clear selections for automatic assignment");
     try {
-        routePlan = planModuleIO(routeSchema,{...routeConfig,bindings:selected ? bindings : undefined});
+        const routeCapabilities = active ? await probe.modules.routeCapabilities() : routeConfig.routeCapabilities;
+        routePlan = planModuleIO(routeSchema,{...routeConfig,routeCapabilities,bindings:selected ? bindings : undefined});
     } catch (error) {
         routePlan = undefined;
         get("module-route-plan").textContent = error?.alternatives
@@ -222,6 +229,29 @@ get("module-start").onclick = () => action(async () => {
     if (get("module-rewiring-confirmed").checked) options.confirmRewiring = true;
     active = await probe.modules.start(options,schema);
     void monitor(active);
+});
+const routeLog = value => {
+    get("route-live").textContent = JSON.stringify(value,(_,v)=>typeof v==="bigint"?String(v):v,2);
+};
+get("route-prepare").onclick = () => action(async () => {
+    transaction = await active.prepareRebind({plan:routePlan});
+    routeLog({transaction,prepared:routePlan.routes});
+});
+get("route-commit").onclick = () => action(async () => {
+    const raw = get("route-tick").value.trim();
+    if (raw && !/^[0-9]+$/.test(raw)) throw Error("Enter an unsigned simulation tick");
+    transaction = await active.commitRebind(transaction.token,{tick:BigInt(raw || "0")});
+    routeLog(transaction);
+});
+get("route-cancel").onclick = () => action(async () => {
+    transaction = await active.cancelRebind(transaction.token);
+    routeLog(transaction);
+});
+get("route-status").onclick = () => action(async () => {
+    const current = await active.routeStatus();
+    try { transaction = await active.rebindStatus(); }
+    catch (error) { if (error.status !== 5) throw error; }
+    routeLog({current,transaction});
 });
 get("module-patch").onclick = () => action(()=>active.patch({values:values()}));
 get("module-stop").onclick = () => action(async () => {

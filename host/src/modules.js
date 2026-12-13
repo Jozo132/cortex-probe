@@ -90,6 +90,7 @@ function parseRouteCapabilities(data) {
         digital:Boolean(features & 1),warmRebind:Boolean(features & 2),
         ...(features & 4 ? {transactions:true} : {}),
         ...(features & 8 ? {splitPair:true} : {}),
+        ...(features & 16 ? {idleStream:true} : {}),
         unitTested:Boolean(qualification & 1),siliconQualified:Boolean(qualification & 2)};
 }
 
@@ -139,6 +140,7 @@ class ModuleRun extends EventEmitter {
         this.probe = probe;
         this.schema = schema;
         this.id = id;
+        this.startOptions = {...options};
         this.values = {...options.parameters};
         this.bindings = {...(options.bindings ?? {})};
         this.routingPlan = options.routingPlan ?? null;
@@ -196,21 +198,24 @@ class ModuleRun extends EventEmitter {
     }
     async routeRequest(options, prepare) {
         if (this.closed) throw Error("Module run is closed");
-        if (this.schema.stream || this.schema.edges || this.schema.devices?.length)
-            throw Error("Live rebind supports digital-only Modules");
+        if ((this.schema.edges && !this.schema.stream) || this.schema.devices?.length)
+            throw Error("Live rebind requires digital GPIO or an idle pair stream");
         const routingPlan = options.plan ?? null;
         if (routingPlan?.requiresRewiring && options.confirmRewiring !== true)
             throw Error("Route plan requires rewiring; confirmRewiring must be true after fixture changes");
-        const bindings = routingPlan ? routePlanBindings(this.schema, routingPlan) : options.bindings ?? options;
-        if (routingPlan || prepare) {
-            const caps = await readRouteCapabilities(this.probe);
+        const bindings = routingPlan ? routePlanBindings(this.schema, routingPlan) : options.bindings ?
+            {...this.bindings,...options.bindings} : options;
+        let caps;
+        if (routingPlan || prepare || this.schema.stream) {
+            caps = await readRouteCapabilities(this.probe);
+            if (this.schema.stream && !caps.idleStream) throw Error("Firmware lacks idle stream migration");
             validateFirmwareRoute(this.schema, bindings, caps, {warmRebind:true});
             if (prepare && !caps.transactions) throw Error("Firmware lacks route transactions");
         }
         const pins = this.schema.endpoints.map(name => word(bindings[name], 0, 31, name));
         if (new Set(pins).size !== pins.length || Object.keys(bindings).length !== pins.length)
             throw Error("Conflicting or unknown pin binding");
-        validateModuleRoutes(this.schema, bindings);
+        validateModuleRoutes(this.schema, bindings,caps);
         const data = Buffer.alloc(9 + pins.length);
         data.set(this.key);
         data.writeUInt32LE(word(this.routeRevision, 0, 0xffffffff, "route revision"), 4);
@@ -253,7 +258,36 @@ class ModuleRun extends EventEmitter {
     rebindStatus(token=0) { return this.routeControl(token,0); }
     commitRebind(token,options) { return this.routeControl(token,1,options); }
     cancelRebind(token) { return this.routeControl(token,2); }
+    async coldRebind(options) {
+        if (this.closed) throw Error("Module run is closed");
+        if (options.applyAtTick !== undefined || options.applyAtUs !== undefined)
+            throw Error("Cold restart does not support a scheduled switch");
+        const caps = await readRouteCapabilities(this.probe);
+        const plan = options.plan;
+        if (plan?.requiresRewiring && !options.confirmRewiring) throw Error("Route plan requires rewiring");
+        const bindings = plan ? routePlanBindings(this.schema,plan) : {...this.bindings,...options.bindings};
+        validateFirmwareRoute(this.schema,bindings,caps);
+        const next = {...this.startOptions,bindings,parameters:{...this.values},plan,
+            confirmRewiring:options.confirmRewiring,routeCapabilities:caps};
+        planModule(this.schema,next);
+        await this.stopAndVerifyRelease();
+        return modules(this.probe).start(next,this.schema);
+    }
     async rebind(options = {}) {
+        if (options.preserveState === false) return this.coldRebind(options);
+        if (options.timePolicy !== undefined && options.timePolicy !== "freeze")
+            throw Error("Only freeze time is supported by this backend");
+        if (options.applyAtTick !== undefined || options.applyAtUs !== undefined) {
+            const tick = counter(options.applyAtTick ?? 0), atUs = counter(options.applyAtUs ?? 0);
+            if (tick && atUs) throw Error("Specify a tick or a probe timestamp");
+            const tx = await this.prepareRebind(options);
+            try { return await this.commitRebind(tx.token,{tick,atUs}); }
+            catch (error) {
+                const state = await this.rebindStatus(tx.token).catch(()=>null);
+                if (state?.state === "prepared") await this.cancelRebind(tx.token);
+                throw error;
+            }
+        }
         const {bindings,routingPlan,pins,data} = await this.routeRequest(options,false);
         try {
             const reply = await this.probe.request(0x669, data);

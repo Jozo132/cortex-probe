@@ -534,3 +534,29 @@ test("Split pair capability admits all 240 permutations with a fixed DMA budget"
         else assert.deepEqual([...planModule(schema,options).subarray(12,14)],[a,b]);
     }
 });
+
+test("Idle stream migration preserves unspecified bindings and negotiates firmware features",async()=>{
+    const schema = {abi:4,name:"pair",manifestCrc:42,endpoints:["in","a","b"],
+        endpointDirections:["input","output","output"],parameters:[],stream:true,edges:true};
+    let features=15;
+    const probe={macros:{},request:async(command,data)=>{
+        if (command===0x66a) {
+            const d=Buffer.alloc(24);
+            [1,24,65535,8,features,1].forEach((v,i)=>d.writeUInt32LE(v,4*i));
+            return d;
+        }
+        if (command===0x662) return Buffer.from([1,0,0,0]);
+        assert.equal(command,0x669);
+        assert.deepEqual([...data.subarray(9)],[0,6,3]);
+        const out=Buffer.alloc(32);
+        out.writeUInt32LE(1);
+        out.writeUInt32LE(1,4);
+        return out;
+    }};
+    const run=await modules(probe).start({bindings:{in:0,a:2,b:3},parameters:{},periodUs:3000},schema);
+    await assert.rejects(run.rebind({bindings:{a:6}}),/idle stream/);
+    features=31;
+    await run.rebind({bindings:{a:6}});
+    assert.deepEqual(run.bindings,{in:0,a:6,b:3});
+    await assert.rejects(run.rebind({timePolicy:"continue",bindings:{b:1}}),/freeze/);
+});

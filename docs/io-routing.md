@@ -385,3 +385,33 @@ Nonadjacent physical testing requires moving the probe end of the PA3
 series connection from D3 to a free channel such as D6 after disconnecting
 its original signal. Update the fixture, pinout and receiver checks for
 that connection and verify continuity before granting outputs.
+
+## Idle stream migration after 8592e15
+
+Feature bit 16 permits a stream change only after the final low pair has
+completed its hold and PIO has returned to the pull instruction. Firmware
+rejects outstanding reservations, queued words, unconsumed observations,
+cancellation and capture loss. Replacement capture must report the same
+initial levels before publication. Its baseline records are consumed
+internally and elapsed capture time carries across the restart. There is
+no observation during hardware teardown and reacquisition. The reported
+release-to-activation interval excludes teardown. A changed initial level
+can also prevent rollback, leaving the outputs passive.
+
+The io-tx3 A2 run used a 3000 µs period. A change during an F500 block
+returned conflict. After settling at −80 counts the same run switched
+D2/D3 to D3/D2 and back, retaining parameter revision 1. The first
+release-to-activation interval measured 867 µs. A second move finished
+at −160 command and feedback with 160 pulses, no invalid transitions,
+no overruns and verified release. Continuous nonzero velocity migration
+remains unqualified.
+
+Use `node host/cli/cortex-probe.js io capabilities --serial SERIAL` to
+inspect a connected probe. For a trusted installed input-only Module use
+`io rebind CAMPAIGN.json --serial SERIAL`. Supply settings (periodUs and
+parameters), initial (a planIO configuration), and changes (an array of
+objects with profile and optional tick or atUs). All routes must be fixed.
+The CLI owns the run until verified stop. Browser live routing uses the
+active observe session. Plan a fixed replacement, prepare, commit or
+cancel, then read the current route and timing. For driving outputs use
+the SDK in a cooperative session with the receiver grant established.

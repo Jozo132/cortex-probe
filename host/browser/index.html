@@ -71,6 +71,15 @@
         <button id="module-patch" disabled>Apply parameters</button>
         <button id="module-stop" disabled>Stop and verify release</button>
       </nav>
+      <h3>Live routing</h3>
+      <label>Switch before tick (blank for next boundary)<input id="route-tick" type="text" inputmode="numeric"></label>
+      <nav aria-label="Live routing">
+        <button id="route-prepare" disabled>Prepare selected routes</button>
+        <button id="route-commit" disabled>Commit</button>
+        <button id="route-cancel" disabled>Cancel</button>
+        <button id="route-status" disabled>Read active routes</button>
+      </nav>
+      <pre id="route-live" aria-live="polite">No transaction</pre>
       <h3>Results and timing</h3>
       <pre id="module-log" aria-label="Module telemetry">No run</pre>
     </section>

@@ -103,7 +103,7 @@ microseconds. The two 512-byte Tunnel FIFOs discard buffered bytes on
 disconnect. Tunnel ownership conflicts with loopback. Master disconnect
 ends the run. Use probe.modules.storage for the existing bench library.
 
-An active digital-only run can change physical GPIO bindings with
+An active digital run can change physical GPIO bindings with
 `await run.rebind({bindings: {sense: 4, drive: 6}})`, or with a new planner
 result via `run.rebind({plan})`. The per-run route generation rejects stale
 updates. Firmware acquires and validates the replacement route before
@@ -121,9 +121,19 @@ no gapless or physical timing guarantee.
 GPIO bindings. If the rebind reply is lost, the SDK attempts this readback to
 reconcile its local route before rethrowing the transport error.
 
-This operation is limited to GPIO 0–15 and digital-only Modules. Edge capture,
-streaming, and peripheral-device Modules are rejected because their drivers
-do not yet have migration hooks. Firmware still enforces the active runtime
+Use partial numeric bindings to move only selected endpoints. To restart,
+`const next = await run.rebind({bindings, preserveState:false})` preflights
+the new route, stops and verifies release, then starts the installed Module
+again using current SDK parameter values and the original run limits.
+A failed cold start leaves the old run stopped. Warm switching preserves
+application memory and supports `applyAtTick` or `applyAtUs` with
+`timePolicy:"freeze"`. Poll rebindStatus(token) for scheduled results.
+
+GPIO 0–15 are available under the current board envelope. Firmware with
+idleStream can migrate a quiescent pair and associated input capture.
+Standalone edge capture and peripheral devices reject warm migration.
+See [transaction details](io-routing.md#digital-route-transactions-after-b379b9c).
+Firmware still enforces the active runtime
 pinout, receiver policy, GPIO lease, watchdog, and cutoff. Host board/target/
 fixture profiles are not yet approved or identified by the firmware.
 `probe.modules.routeCapabilities()` reports this firmware route envelope;
