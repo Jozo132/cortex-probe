@@ -48,3 +48,27 @@ test("Comparison reports the earliest event, device or length divergence", async
     assert.equal(firstDivergence(a,b),0);
     assert.match(reportArtifacts({verdict:"skipped"},{}).junit,/<skipped/);
 });
+
+test("Physical scenarios require complete observations and release after a transport failure", async () => {
+    const {liveExperiment} = await import("../src/module-live.js");
+    const scenario = {trace:[{}],periodUs:5000,assertions:[{field:"count",min:1}]};
+    let stopped = 0, dropped = 0;
+    const run = {
+        on(){},sequence:async()=>[],status:async()=>({state:"done"}),drain:async()=>({events:[]}),
+        stopAndVerifyRelease:async()=>{ ++stopped; return {state:"done"}; },
+        metrics:async()=>({tick:1n,dropped,revision:0,queued:0,maxStepUs:10n}),snapshot:async()=>({count:2})
+    };
+    const model = {start:async()=>run};
+    assert.equal((await liveExperiment(model,scenario)).verdict,"pass");
+    dropped = 1;
+    assert.equal((await liveExperiment(model,scenario)).verdict,"inconclusive");
+    dropped = 0;
+    assert.equal((await liveExperiment(model,{...scenario,assertions:[{field:"absent",min:1}]})).verdict,"inconclusive");
+    assert.equal((await liveExperiment(model,{...scenario,trace:[{inputs:1}]})).verdict,"unsupported");
+    const timing = {field:"maxStepUs",stat:"metric",max:12};
+    for (const [uncertainty,expected] of [[undefined,"inconclusive"],[3,"inconclusive"],[1,"pass"]])
+        assert.equal((await liveExperiment(model,{...scenario,assertions:[{...timing,uncertainty}]})).verdict,expected);
+    run.drain = async()=>{ throw Error("offline"); };
+    await assert.rejects(liveExperiment(model,scenario),/offline/);
+    assert.equal(stopped,7);
+});

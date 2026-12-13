@@ -1,3 +1,4 @@
+export { liveExperiment } from "./module-live.js";
 export { closedLoop } from "./module-loop.js";
 export { replayModule } from "./module-emu.js";
 export { JtagTransport } from "./jtag.js";

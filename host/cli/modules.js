@@ -2,11 +2,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolve, dirname } from "node:path";
-import { CortexProbe } from "../src/index.js";
+import { CortexProbe, liveExperiment } from "../src/index.js";
 import { parseMacroV3 } from "../src/macro-v3.js";
 import { planModule } from "../src/modules.js";
 import { buildModule } from "../tools/build-module.mjs";
-import { firstDivergence, experiment, sweep, discover, reportArtifacts } from "../src/hil.js";
+import { verdict, firstDivergence, experiment, sweep, discover, reportArtifacts } from "../src/hil.js";
 
 import { compareFirmware } from "../src/firmware-regression.js";
 import { stm32f103c8 } from "../src/firmware-profile.js";
@@ -15,8 +15,49 @@ const json = async path => JSON.parse(await readFile(path,"utf8"));
 const print = result => console.log(JSON.stringify(result,(_,v)=>typeof v === "bigint" ? String(v) : v,2));
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
-export async function hilCommand(action,[file,prefix]) {
+async function physical(action,file,scenario,{serial}) {
+    if (!serial || !/^[0-9a-f]{16}$/i.test(serial)) throw Error("Specify --serial for a physical run");
+    if (scenario.skip) return {verdict:"skipped"};
+    const image = await readFile(resolve(dirname(file),scenario.image));
+    const imageSha256 = sha(image);
+    if (scenario.imageSha256 && scenario.imageSha256 !== imageSha256) throw Error("Module changed");
+    const schema = parseMacroV3(image);
+    if (schema.endpointDirections?.includes("output") || schema.tunnel)
+        return {verdict:"unsupported",reason:"CLI live campaigns require observe-only Modules"};
+    const probe = await CortexProbe.connect({serial});
+    let acquired = false;
+    try {
+        const identity = {serial,imageSha256,probe:await probe.system.info()};
+        await probe.safety.observe(5000);
+        acquired = true;
+        const model = await probe.modules.install(image);
+        try {
+            const run = s=>liveExperiment(model,s);
+            if (action === "live-sweep") {
+                const result = await sweep(run,scenario,scenario.axes,scenario);
+                return {...identity,...result,verdict:result.truncated?"inconclusive":verdict(result.cases)};
+            }
+            if (action === "live-discover") {
+                const result = await discover(run,scenario,scenario.search);
+                result.reproduction.imageSha256 = imageSha256;
+                return {...identity,...result,verdict:"fail"};
+            }
+            return {...identity,...await run(scenario)};
+        } finally { await probe.modules.remove(); }
+    } finally {
+        try { if (acquired) await probe.safety.release(); }
+        finally { await probe.close(); }
+    }
+}
+
+export async function hilCommand(action,[file,prefix],options) {
     const scenario = await json(file);
+    if (["live","live-sweep","live-discover"].includes(action)) {
+        const result = await physical(action,file,scenario,options)
+            .catch(error=>({verdict:"infrastructure-error",reason:error.message}));
+        if (result.verdict !== "pass") process.exitCode = result.verdict === "fail" ? 1 : 2;
+        return print(result);
+    }
     const wasm = await readFile(new URL("../../tools/cortex-emu/wasm/dist/cortex_emu.wasm",import.meta.url));
     if (action === "compare" && scenario.firmware) {
         const {baseline,candidate,profile,experiment} = scenario.firmware;

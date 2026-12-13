@@ -366,3 +366,45 @@ batches, outputs, serial data, results, events and differences in length.
 - [ ] Next priorities include critical event retention, richer parameter
   types, physical campaign automation and an independently clocked timing
   fixture. The wire queue still accepts one pending patch at a time.
+
+## Physical scenario adapter
+
+Checkpoint c062c10 added scheduled revisions and event gaps. Build the
+counter for the attached address and use the offline scenario above.
+The following commands replace the inactive RAM package, run in observe
+mode and remove the test package. Use only a free probe and trusted code.
+
+```sh
+node host/cli/cortex-probe.js --serial SERIAL hil live scenario.json
+node host/cli/cortex-probe.js --serial SERIAL hil live-sweep scenario.json
+node host/cli/cortex-probe.js --serial SERIAL hil live-discover scenario.json
+```
+
+The example axes include a failing 6. With axes [1,4,5] all passed on
+Profile A2. Physical discovery reproduced the offline boundary at 5/6
+with four samples and max count 30. A reproduced failure exits 1.
+Unsupported, skipped, infrastructure errors and inconclusive runs exit 2.
+Use the reproduction object with hil live to replay against the image hash.
+
+Each trace entry requests one iteration. Only patch is supported after
+tick zero. Use parameters for initial values. The physical adapter checks
+final results, event counts and named metrics with stat metric. Missing
+fields, incomplete traces, overruns or lost events prevent a pass. Timing
+bounds require a supplied uncertainty based on the measurement source.
+The CLI accepts pin-free and input-only images without Tunnel. It does
+not reconfigure the fixture or target. For cooperative tests use the
+profile-specific runner with its receiver checks. The Node liveExperiment
+function accepts an installed model and scenario in a caller-owned session.
+Each case is bounded to five minutes, 100000 samples and 100000 events.
+
+## Verification rollup
+
+- [x] 180 host tests including browser build and 26 native tests passed.
+  The Profile A2 probe retains modules4-rx and the STM32 retains the
+  qualification image. No persistent Module store was provisioned.
+- [ ] Remaining platform work includes independent callback preemption,
+  additional parameter representations, prioritized telemetry, hardware
+  scheduled quadrature, I2C and analog adapters, browser parity, richer
+  controller and plant models, cross-target physical comparisons and
+  calibrated latency and endurance testing. The standalone design proposal
+  referenced by the task was unavailable for a compatibility review.
