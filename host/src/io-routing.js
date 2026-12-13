@@ -6,6 +6,14 @@ function gpioAvailable(capabilities, gpio) {
     return gpio < 32 && Boolean((capabilities.gpioMask >>> gpio) & 1);
 }
 
+function availableOnFixture(caps, channel, pad, direction) {
+    const env = caps.environment;
+    if (!env) return true;
+    const mask = 1 << channel.gpio;
+    return !!(mask & env.pinoutMask) && (direction !== "output" || (env.cooperative && !!(mask & env.outputMask))) &&
+        (pad.position === undefined || env.pads[channel.gpio]===pad.position);
+}
+
 function planningError(message, code, reasons, alternatives) {
     return Object.assign(Error(message), {code, reasons:Object.freeze(reasons), alternatives});
 }
@@ -66,6 +74,8 @@ function validateTarget(profile) {
     for (const [padId, pad] of Object.entries(profile.pads)) {
         name(padId, "target package pad");
         if (!record(pad)) throw Error("Invalid target pad " + padId);
+        if (pad.position!==undefined && (!Number.isInteger(pad.position) || pad.position<1 || pad.position>65535))
+            throw Error("Invalid target package position");
         directions(pad.directions, "target pad " + padId);
     }
 }
@@ -100,7 +110,7 @@ function autoBindings(schema, board, target, fixture, capabilities, assignmentVa
             if (!connection || connection.inverted) return [];
             const targetPad = target.pads[connection.targetPad];
             const targetDirection = direction === "input" ? "output" : "input";
-            return targetPad.directions.includes(targetDirection) ? [{channelId, targetPad: connection.targetPad}] : [];
+            return targetPad.directions.includes(targetDirection) && availableOnFixture(capabilities,channel,targetPad,direction) ? [{channelId, targetPad: connection.targetPad}] : [];
         }).sort((left, right) => left.channelId < right.channelId ? -1 : left.channelId > right.channelId ? 1 : 0);
     });
     const order = candidates.map((choices, index) => ({choices, index}))
@@ -193,10 +203,12 @@ export function resolveModuleIO(schema, {boardProfile, targetProfile, fixture, b
         const targetDirection = direction === "input" ? "output" : "input";
         if (!targetPad.directions.includes(targetDirection))
             throw Error("Target pad direction mismatch " + connection.targetPad);
+        if (!availableOnFixture(capabilities,channel,targetPad,direction))
+            throw Error("Route conflicts with active pinout, package position or receiver grant");
         if (usedPads.has(connection.targetPad)) throw Error("Duplicate target pad binding " + connection.targetPad);
         usedPads.add(connection.targetPad);
         return Object.freeze({endpoint, direction, channel: channelId, gpio: channel.gpio,
-            targetPad: connection.targetPad, fixed: connection.fixed});
+            targetPad: connection.targetPad, ...(targetPad.position ? {position:targetPad.position} : {}), fixed: connection.fixed});
     });
 
     const gpioBindings = Object.freeze(Object.fromEntries(routes.map(route => [route.endpoint, route.gpio])));
@@ -205,6 +217,7 @@ export function resolveModuleIO(schema, {boardProfile, targetProfile, fixture, b
         target: Object.freeze({name: targetProfile.name, identity: targetProfile.identity,
             family: targetProfile.family, package: targetProfile.package, revision: targetProfile.revision}),
         fixture: Object.freeze({name: fixture.name, revision: fixture.revision}),
+        ...(capabilities.environment ? {environment:capabilities.environment} : {}),
         gpioBindings, routes: Object.freeze(routes), requiresRewiring: routes.some(route => !route.fixed),
         firmwareValidationRequired: true,
         electricalValidation: "not-described-by-version-1-profiles"});

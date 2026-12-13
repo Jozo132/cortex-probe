@@ -477,3 +477,25 @@ run. Ten repeat pairs passed with release-to-activation gaps of 892–939 µs.
 TIM2 observed only D2. Inter-pin skew and absolute phase are unqualified.
 Both mirrored 640-count bursts still reached position with measured central
 rates of 500000 and 498054 Hz.
+
+## Live environment binding after 074949
+
+Connected HIL firmware with feature bit 128 exposes a versioned snapshot
+through 0x66e. It includes the pinout bytes, package positions, debug
+assignments, grant mask, session class, build CRC and receiver checks.
+Successful pinout and receiver changes advance their respective revisions.
+A planned start, immediate plan switch or prepared transaction uses
+0x66f to compare the snapshot byte for byte before normal dispatch.
+This prevents use of stale configurations, including replacement with
+identical policy data during the same boot. The snapshot grants no rights.
+Hardware receiver validation and lease enforcement still apply. Legacy
+numeric commands retain their existing checks. Configuration changes
+remain excluded while a Module owns hardware.
+
+Supply target pad position as a positive numeric package ID for comparison
+with the firmware pinout. Use fresh routeCapabilities() in planIO to
+filter candidates against the current session and output grant. Names
+and fixture revision labels remain host metadata. A firmware snapshot
+does not authenticate a named fixture or establish physical continuity.
+The io-tx7 A2 run passed ten capture changes, 30 digital changes, an idle
+stream round trip and both 640-count burst roles.

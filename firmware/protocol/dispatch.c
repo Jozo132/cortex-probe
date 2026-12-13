@@ -158,6 +158,25 @@ static bool allowed_in_recovery(uint16_t command) {
     }
 }
 
+// Exact snapshot for compare-and-apply. Revisions detect replacement with
+// identical data. This is a freshness check, never an output grant.
+static uint32_t route_environment(const probe_state *s, uint8_t *out) {
+    probe_put16(out, 1);
+    probe_put16(out+2, s->receiver_policy_size);
+    probe_put32(out+4, s->pinout_revision);
+    probe_put32(out+8, s->receiver_revision);
+    probe_put32(out+12, probe_crc32((const uint8_t *)info, sizeof info-1));
+    probe_put16(out+16, s->pinout_mask);
+    probe_put16(out+18, s->pinout_outputs);
+    out[20] = s->pinout_swdio;
+    out[21] = s->pinout_swclk;
+    out[22] = s->session.mode == PROBE_COOPERATIVE;
+    out[23] = 0;
+    memcpy(out+24, s->pinout, PINOUT_BYTES);
+    memcpy(out+24+PINOUT_BYTES, s->receiver_policy, s->receiver_policy_size);
+    return 24 + PINOUT_BYTES + s->receiver_policy_size;
+}
+
 void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply *reply,
                     uint64_t now) {
     _Static_assert(sizeof(info) - 1 <= PROBE_MAX_PAYLOAD, "info exceeds protocol payload");
@@ -168,7 +187,26 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
     reply->self_test = false;
     reply->enter_bootsel = false;
     uint16_t status = 0;
-    if (request->flags || !request->id || request->size > PROBE_MAX_PAYLOAD || (request->size && !request->payload)) {
+    probe_packet inner;
+    if (request->command == CMD_MODULE_ROUTE_BOUND && request->payload &&
+        request->size >= 2 && request->size <= PROBE_MAX_PAYLOAD) {
+        uint16_t command = probe_get16(request->payload);
+        uint32_t bytes = route_environment(state,reply->data);
+        if (!state->runtime_pinout || request->size <= bytes + 2 ||
+            (command != CMD_MACRO_V3_START && command != CMD_MODULE_REBIND &&
+             command != CMD_MODULE_ROUTE_PREPARE)) status = STATUS_INVALID;
+        else if (memcmp(reply->data,request->payload+2,bytes)) status = STATUS_CONFLICT;
+        else {
+            inner = *request;
+            inner.command = command;
+            inner.size -= bytes+2;
+            inner.payload += bytes+2;
+            request = &inner;
+        }
+    }
+    if (status) {
+        // A stale or malformed envelope must never reach normal dispatch.
+    } else if (request->flags || !request->id || request->size > PROBE_MAX_PAYLOAD || (request->size && !request->payload)) {
         status = STATUS_INVALID;
     } else if (request->version != PROBE_VERSION) {
         status = STATUS_VERSION;
@@ -189,7 +227,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
         status = STATUS_CONFLICT;
     } else if (state->macro_active && state->macro_active() &&
                (request->command < CMD_MACRO_INFO || request->command > CMD_MACRO_UNLOAD) &&
-               (request->command < CMD_MACRO_V3_CAPS || request->command > CMD_MODULE_ROUTE_CONTROL) &&
+               (request->command < CMD_MACRO_V3_CAPS || request->command > CMD_MODULE_ROUTE_ENV) &&
                request->command != CMD_INFO && request->command != CMD_CAPABILITIES &&
                request->command != CMD_STOP && request->command != CMD_RELEASE && request->command != CMD_KEEPALIVE) {
         status = STATUS_CONFLICT;
@@ -205,6 +243,13 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     reply->data[8] = state->recovery_only;
                     reply->packet.size = 9;
                 }
+                break;
+            case CMD_MODULE_ROUTE_ENV:
+                if (!state->runtime_pinout || !state->macro_command) status = STATUS_UNSUPPORTED;
+                else if (request->size) status = STATUS_INVALID;
+                else if (session->stopped || session->dap_owned ||
+                         (session->mode != PROBE_OBSERVE && session->mode != PROBE_COOPERATIVE)) status = STATUS_DENIED;
+                else reply->packet.size = route_environment(state,reply->data);
                 break;
             case CMD_PINOUT_SET:
             case CMD_PINOUT_GET:
@@ -244,6 +289,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     } else {
                         if (request->size) memcpy(state->receiver_policy, request->payload, request->size);
                         state->receiver_policy_size = request->size;
+                        ++state->receiver_revision;
                     }
                 } else if (request->command == CMD_PINOUT_ROUTES_SET) {
                     if (request->size != 4 || request->payload[0] > 17 || request->payload[1] > 17 ||
@@ -259,6 +305,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                             state->pinout_swdio = dio;
                             state->pinout_swclk = clock;
                             state->pinout_outputs = outputs;
+                            ++state->pinout_revision;
                         }
                     }
                 } else if (request->size != PINOUT_BYTES) {
@@ -272,6 +319,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     else {
                         if (state->set_receiver_policy) state->set_receiver_policy(NULL, 0, NULL);
                         state->receiver_policy_size = 0;
+                        ++state->pinout_revision;
+                        ++state->receiver_revision;
                         memcpy(state->pinout, request->payload, PINOUT_BYTES);
                         state->pinout_mask = mask;
                         state->pinout_outputs = 0;

@@ -560,3 +560,47 @@ test("Idle stream migration preserves unspecified bindings and negotiates firmwa
     assert.deepEqual(run.bindings,{in:0,a:6,b:3});
     await assert.rejects(run.rebind({timePolicy:"continue",bindings:{b:1}}),/freeze/);
 });
+
+test("Live plan filters by active grant, checks target package and binds exact configuration",async()=>{
+    const schema = {abi:4,name:"io",manifestCrc:42,endpoints:["out"],
+        endpointDirections:["output"],parameters:[]};
+    const env=Buffer.alloc(88);
+    env.writeUInt16LE(1);
+    env.writeUInt16LE(12,16);
+    env.writeUInt16LE(8,18);
+    env.writeUInt16LE(12,60);
+    env.writeUInt16LE(13,62);
+    env[22]=1;
+    let sent=0;
+    const api=modules({macros:{},request:async(command,data)=>{
+        if (command===0x66e) return env;
+        if (command===0x66a) {
+            const d=Buffer.alloc(24);
+            [1,24,65535,8,131,1].forEach((v,i)=>d.writeUInt32LE(v,4*i));
+            return d;
+        }
+        assert.equal(command,0x66f);
+        assert.equal(data.readUInt16LE(0),0x662);
+        assert.deepEqual(data.subarray(2,90),env);
+        assert.equal(data[102],3);
+        sent++;
+        return Buffer.from([1,0,0,0]);
+    }});
+    const output=gpio=>({gpio,exposed:true,reserved:false,directions:["output"]});
+    const input=position=>({position,directions:["input"]});
+    const link=targetPad=>({targetPad,fixed:true,inverted:false});
+    const config={boardProfile:{name:"board",version:1,revision:1,channels:{left:output(2),right:output(3)}},
+        targetProfile:{name:"chip",version:1,revision:1,identity:"chip",family:"virtual",package:"QFN",
+            pads:{A:input(12),B:input(13)}},
+        fixture:{name:"fixture",version:1,revision:1,board:"board",target:"chip",connections:{left:link("A"),right:link("B")}},
+        routeCapabilities:await api.routeCapabilities()};
+    const plan=api.planIO(schema,config);
+    assert.deepEqual(plan.gpioBindings,{out:3});
+    config.targetProfile.pads.B.position=14;
+    assert.throws(()=>api.planIO(schema,config),/No compatible/);
+    const settings={plan,parameters:{},periodUs:5000};
+    await api.start(settings,schema);
+    env.writeUInt32LE(1,8);
+    await assert.rejects(api.start(settings,schema),/Stale pinout/);
+    assert.equal(sent,1);
+});

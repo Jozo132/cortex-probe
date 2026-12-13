@@ -95,11 +95,47 @@ function parseRouteCapabilities(data) {
         ...(features & 16 ? {idleStream:true} : {}),
         ...(features & 32 ? {captureMigration:true} : {}),
         ...(features & 64 ? {idleDevices:true} : {}),
+        ...(features & 128 ? {environmentBinding:true} : {}),
         unitTested:Boolean(qualification & 1),siliconQualified:Boolean(qualification & 2)};
 }
 
 async function readRouteCapabilities(probe) {
-    return parseRouteCapabilities(await probe.request(0x66a));
+    const caps = parseRouteCapabilities(await probe.request(0x66a));
+    if (!caps.environmentBinding) return caps;
+    const d = await probe.request(0x66e);
+    if (d.length < 88 || d.readUInt16LE(0)!==1 || d.length!==88+d.readUInt16LE(2))
+        throw Error("Invalid route environment");
+    const environment = Object.freeze({pinoutRevision:d.readUInt32LE(4),receiverRevision:d.readUInt32LE(8),
+        build:d.readUInt32LE(12),pinoutMask:d.readUInt16LE(16),outputMask:d.readUInt16LE(18),
+        swdio:d[20],swclk:d[21],cooperative:!!d[22],receiverConfigured:d.length>88,
+        pads:Object.freeze(Array.from({length:16},(_,i)=>d.readUInt16LE(56+2*i))),
+        snapshot:d.toString("hex")});
+    return {...caps,environment};
+}
+
+function boundRequest(probe, command, data, environment) {
+    if (!environment) return probe.request(command,data);
+    const snapshot = Buffer.from(environment.snapshot,"hex");
+    const packet = Buffer.alloc(2+snapshot.length+data.length);
+    packet.writeUInt16LE(command);
+    packet.set(snapshot,2);
+    packet.set(data,2+snapshot.length);
+    return probe.request(0x66f,packet);
+}
+
+function checkEnvironment(schema,bindings,caps,plan) {
+    const env = caps.environment;
+    if (plan?.environment && plan.environment.snapshot !== env?.snapshot)
+        throw Error("Stale pinout or receiver configuration");
+    if (!env) return;
+    schema.endpoints.forEach((name,i)=>{
+        const pin = bindings[name];
+        if (!(env.pinoutMask & (1<<pin))) throw Error("Outside active pinout: "+name);
+        const position = plan?.routes[i]?.position;
+        if (position!==undefined && env.pads[pin]!==position) throw Error("Target package position mismatch: "+name);
+        if (schema.endpointDirections[i]==="output" && (!env.cooperative || !(env.outputMask & (1<<pin)) ||
+            (schema.stream && !env.receiverConfigured))) throw Error("No receiver grant for "+name);
+    });
 }
 
 function validateFirmwareRoute(schema, bindings, capabilities, {warmRebind = false} = {}) {
@@ -218,6 +254,7 @@ class ModuleRun extends EventEmitter {
                 throw Error("Firmware lacks capture migration");
             if (this.schema.stream && !caps.idleStream) throw Error("Firmware lacks idle stream migration");
             validateFirmwareRoute(this.schema, bindings, caps, {warmRebind:true});
+            checkEnvironment(this.schema,bindings,caps,routingPlan);
             if (prepare && !caps.transactions) throw Error("Firmware lacks route transactions");
         }
         const pins = this.schema.endpoints.map(name => word(bindings[name], 0, 31, name));
@@ -229,14 +266,14 @@ class ModuleRun extends EventEmitter {
         data.writeUInt32LE(word(this.routeRevision, 0, 0xffffffff, "route revision"), 4);
         data[8] = pins.length;
         data.set(pins, 9);
-        return {bindings:{...bindings},routingPlan,pins,data};
+        return {bindings:{...bindings},routingPlan,pins,data,environment:caps?.environment};
     }
     async prepareRebind(options) {
-        const {data} = await this.routeRequest(options,true);
+        const {data,environment} = await this.routeRequest(options,true);
         const packet = Buffer.alloc(data.length+1);
         packet.set(data);
         packet[data.length] = 1;
-        return this.decodeTransaction(await this.probe.request(0x66c,packet));
+        return this.decodeTransaction(await boundRequest(this.probe,0x66c,packet,environment));
     }
     decodeTransaction(d, token = 0) {
         if (d.length !== 64 || !d.readUInt32LE(0) || (token && token !== d.readUInt32LE(0)))
@@ -275,6 +312,7 @@ class ModuleRun extends EventEmitter {
         if (plan?.requiresRewiring && !options.confirmRewiring) throw Error("Route plan requires rewiring");
         const bindings = plan ? routePlanBindings(this.schema,plan) : {...this.bindings,...options.bindings};
         validateFirmwareRoute(this.schema,bindings,caps);
+        checkEnvironment(this.schema,bindings,caps,plan);
         const next = {...this.startOptions,bindings,parameters:{...this.values},plan,
             confirmRewiring:options.confirmRewiring,routeCapabilities:caps};
         planModule(this.schema,next);
@@ -296,9 +334,9 @@ class ModuleRun extends EventEmitter {
                 throw error;
             }
         }
-        const {bindings,routingPlan,pins,data} = await this.routeRequest(options,false);
+        const {bindings,routingPlan,pins,data,environment} = await this.routeRequest(options,false);
         try {
-            const reply = await this.probe.request(0x669, data);
+            const reply = await boundRequest(this.probe,0x669,data,environment);
             if (reply.length !== 32 || reply.readUInt32LE(0) !== 1)
                 throw Error("Invalid Module rebind result");
             const generation = reply.readUInt32LE(4);
@@ -422,9 +460,10 @@ export function modules(probe) {
             const bindings = routingPlan ? routePlanBindings(schema, routingPlan) : options.bindings;
             const routeCapabilities = routingPlan || schema.stream ? await readRouteCapabilities(probe) : undefined;
             if (routeCapabilities) validateFirmwareRoute(schema, bindings, routeCapabilities);
+            if (routeCapabilities) checkEnvironment(schema,bindings,routeCapabilities,routingPlan);
             const runOptions = routingPlan ? {...options, bindings, routingPlan} : options;
             if (options.renewMs !== undefined) word(options.renewMs, 0, 29999, "renewal interval");
-            const d = await probe.request(0x662, planModule(schema, {...runOptions,routeCapabilities}));
+            const d = await boundRequest(probe,0x662,planModule(schema, {...runOptions,routeCapabilities}),routeCapabilities?.environment);
             if (d.length !== 4 || !d.readUInt32LE(0)) throw Error("Invalid Module run");
             return new ModuleRun(probe, schema, d.readUInt32LE(0), runOptions);
         }
