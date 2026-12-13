@@ -1,6 +1,7 @@
 #include "hil/module_runtime.h"
 #include "macro/module.h"
 #include "hil/rp2350.h"
+#include "scheduler/edge_capture.h"
 #include <string.h>
 
 module_runtime instance;
@@ -58,7 +59,47 @@ void module_prepare(uint32_t id, uint32_t period, uint32_t *parameters, uint32_t
         .run_id = id, .period_us = period, .parameters = parameters, .results = results};
 }
 
+uint16_t module_capture_start(probe_session *session, const uint8_t *manifest, const uint8_t *pins) {
+    uint8_t channels[EDGE_CAPTURE_LIMIT];
+    for (unsigned i = 0; i < manifest[52]; ++i) {
+        if (probe_get32(manifest + 80 + i * 20) != MACRO_V3_CAPTURE) continue;
+        if (m->edge_ports >= EDGE_CAPTURE_LIMIT) return STATUS_INVALID;
+        m->ports[m->edge_ports] = (uint8_t)i;
+        channels[m->edge_ports++] = pins[i];
+    }
+    uint16_t status = probe_edge_stream_start(session, channels, m->edge_ports);
+    if (status) return status;
+    m->capturing = true;
+    m->services.features |= MODULE_EDGES;
+    m->context.edges = m->edges;
+    return 0;
+}
+
+uint8_t module_capture_service(void) {
+    for (unsigned i = 0; i < 32; ++i) {
+        uint32_t endpoint, level;
+        uint64_t stamp;
+        uint8_t state = probe_edge_stream_next(&endpoint, &level, &stamp);
+        if (state != EDGE_CAPTURE_INITIAL && state != EDGE_CAPTURE_EDGE) return state;
+        if (!endpoint || endpoint > m->edge_ports || m->context.edge_count == 64) return EDGE_CAPTURE_OVERFLOW;
+        // Order observations within this batch, breaking ties by logical port.
+        module_edge item = {stamp, m->ports[endpoint - 1], level};
+        unsigned n = m->context.edge_count++;
+        while (n && (m->edges[n-1].offset_us > stamp ||
+               (m->edges[n-1].offset_us == stamp && m->edges[n-1].port > item.port))) {
+            m->edges[n] = m->edges[n-1];
+            --n;
+        }
+        m->edges[n] = item;
+    }
+    return EDGE_CAPTURE_EMPTY;
+}
+
 void module_cleanup(void) {
+    if (m->capturing) {
+        probe_edge_capture_stop();
+        m->capturing = false;
+    }
     if (!m->initialized) return;
     m->initialized = false;
     module_invoke(MODULE_STOP);
@@ -95,7 +136,7 @@ bool module_update(const uint8_t *manifest, const uint8_t *pins, uint16_t inputs
         m->initialized = true;
         if (module_invoke(MODULE_INIT) || module_invoke(MODULE_START)) return false;
     }
-    if (!m->event_only || !c->tick || c->changed || patch || message || available()) {
+    if (!m->event_only || !c->tick || c->changed || c->edge_count || patch || message || available()) {
         uint32_t status = module_invoke(MODULE_STEP);
         if (status > MODULE_DONE || (c->outputs & ~allowed)) return false;
         m->done = status == MODULE_DONE;
@@ -107,6 +148,7 @@ bool module_update(const uint8_t *manifest, const uint8_t *pins, uint16_t inputs
     m->elapsed += end - now;
     if (end - now > m->maximum) m->maximum = end - now;
     if (now - scheduled > m->jitter) m->jitter = now - scheduled;
+    c->edge_count = 0;
     if (++c->tick == m->limit) m->done = true;
     return true;
 }

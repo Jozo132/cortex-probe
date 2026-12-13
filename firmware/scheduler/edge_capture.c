@@ -13,6 +13,7 @@ static struct {
     probe_session *session;
     probe_pio_dma engine;
     uint64_t deadline;
+    probe_mode mode;
     uint8_t count, next;
     bool known[EDGE_CAPTURE_LIMIT], levels[EDGE_CAPTURE_LIMIT];
 } capture;
@@ -23,11 +24,11 @@ void probe_edge_capture_stop(void) {
     capture.session = NULL;
 }
 
-uint16_t probe_edge_capture_start(probe_session *session, const uint8_t *pins, uint8_t count, uint64_t deadline) {
+static uint16_t start(probe_session *session, const uint8_t *pins, uint8_t count, uint64_t deadline, bool stream) {
     if (!session || !pins || !count || count > EDGE_CAPTURE_LIMIT) return STATUS_INVALID;
     if (capture.session) return STATUS_CONFLICT;
     uint64_t now = time_us_64();
-    if (session->mode != PROBE_OBSERVE || session->stopped || session->dap_owned ||
+    if ((session->mode != PROBE_OBSERVE && !(stream && session->mode == PROBE_COOPERATIVE)) || session->stopped || session->dap_owned ||
         probe_deadline_reached(session, now) || deadline <= now || deadline > session->deadline_us) return STATUS_DENIED;
     uint32_t mask = 0;
     probe_claim claims[EDGE_CAPTURE_LIMIT];
@@ -41,7 +42,10 @@ uint16_t probe_edge_capture_start(probe_session *session, const uint8_t *pins, u
     if (!probe_pio_dma_claim(&session->resources, &capture.engine, EDGE_CAPTURE_OWNER,
                              &probe_io_timestamp_edges_program, count, 0, claims, count)) return STATUS_CONFLICT;
     capture.session = session;
-    capture.deadline = deadline;
+    capture.mode = session->mode;
+    // The existing PIO program stops after 2^32 four-cycle samples.
+    // End streams conservatively before that point, even on quiet inputs.
+    capture.deadline = stream ? now + 4ull * UINT32_MAX : deadline;
     capture.count = count;
     capture.next = 0;
     uint32_t sms = 0, stalls = 0;
@@ -68,11 +72,31 @@ uint16_t probe_edge_capture_start(probe_session *session, const uint8_t *pins, u
     return 0;
 }
 
+uint16_t probe_edge_capture_start(probe_session *session, const uint8_t *pins, uint8_t count, uint64_t deadline) {
+    return start(session, pins, count, deadline, false);
+}
+
+uint16_t probe_edge_stream_start(probe_session *session, const uint8_t *pins, uint8_t count) {
+    if (!session || time_us_64() > UINT64_MAX - 4ull * UINT32_MAX) return STATUS_INVALID;
+    return start(session, pins, count, session->deadline_us, true);
+}
+
 uint8_t probe_edge_capture_next(uint32_t *endpoint, uint32_t *level, uint32_t *timestamp) {
+    if (!timestamp) return EDGE_CAPTURE_EXPIRED;
+    uint64_t wide;
+    uint8_t status = probe_edge_stream_next(endpoint, level, &wide);
+    if (status == EDGE_CAPTURE_EDGE || status == EDGE_CAPTURE_INITIAL) {
+        if (wide > UINT32_MAX) return EDGE_CAPTURE_OVERFLOW;
+        *timestamp = (uint32_t)wide;
+    }
+    return status;
+}
+
+uint8_t probe_edge_stream_next(uint32_t *endpoint, uint32_t *level, uint64_t *timestamp) {
     if (!capture.session || !endpoint || !level || !timestamp) return EDGE_CAPTURE_EXPIRED;
     uint64_t now = time_us_64();
     if (now >= capture.deadline || probe_deadline_reached(capture.session, now) || capture.session->stopped ||
-        capture.session->dap_owned || capture.session->mode != PROBE_OBSERVE) return EDGE_CAPTURE_EXPIRED;
+        capture.session->dap_owned || capture.session->mode != capture.mode) return EDGE_CAPTURE_EXPIRED;
     for (uint8_t index = 0; index < capture.count; ++index)
         if (capture.engine.pio->fdebug & (UINT32_C(1) << (PIO_FDEBUG_RXSTALL_LSB + capture.engine.sms[index])))
             return EDGE_CAPTURE_OVERFLOW;
@@ -92,10 +116,10 @@ uint8_t probe_edge_capture_next(uint32_t *endpoint, uint32_t *level, uint32_t *t
             return EDGE_CAPTURE_INITIAL;
         }
         uint64_t stamp;
-        if (!probe_io_decode_pio_edge(0, word, &stamp) || stamp > UINT32_MAX) return EDGE_CAPTURE_OVERFLOW;
+        if (!probe_io_decode_pio_edge(0, word, &stamp)) return EDGE_CAPTURE_OVERFLOW;
         capture.levels[index] = !capture.levels[index];
         *level = capture.levels[index];
-        *timestamp = (uint32_t)stamp;
+        *timestamp = stamp;
         return EDGE_CAPTURE_EDGE;
     }
     return EDGE_CAPTURE_EMPTY;

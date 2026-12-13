@@ -122,7 +122,7 @@ not simulate RP2350 USB contention, queue overflow or interrupt timing.
   tick 100 disturbance. Final temperature 59092, sensor 59002 (millidegrees)
   and power 620855 (millionths). No dropped records. Module SHA-256
   f6ec44ca8f373d5708cb1657c96186b3752e4fda05839af7c0dfe1cd95448eeb.
-- [ ] Physical target feedback for scenarios B and C, hardware
+- [ ] Extended physical feedback for scenarios B and C, hardware
   fault containment and serial disconnect stress still require qualification.
 
 ## Experiments and operator interfaces
@@ -206,3 +206,55 @@ configured I/O. There is no electrical or sub-period timing model.
   Expiry stopped the next run after 50 steps. Emergency STOP, Master close
   and a fresh ten-step counter passed on the RP2350 without external pins.
   No physical output or forced watchdog reset was tested.
+
+## Profile A2 and hardware timestamps
+
+Checkpoint 9f18330 established virtual feedback and renewal evidence.
+The modules4-edges build adds an optional `"edges": true` manifest flag.
+One to four inputs each use one synchronized PIO state machine and joined
+eight-word RX FIFO. No DMA is required. Each callback receives at most
+64 module_edge records, ordered within that batch by offset then port.
+Offset zero is the initial level. Later offsets are 64-bit microseconds
+from the PIO start, with 4 us resolution. A FIFO stall or software
+overflow ends the run with overflow. No cross-batch ordering guarantee
+is made. The program counter exhausts after about 4 h 46 min, so the
+stream expires conservatively at that boundary. The session can renew
+without restarting the stream. Observe sessions can bind mapped inputs
+only. A single output requires cooperative access and a receiver grant.
+
+Use the Profile A2 fixture only. The programmer checks UID, flash capacity
+and protection before replacing the first 1 KiB page. It verifies readback
+and the locked receiver pins before running tests. All tests leave the
+target waiting for a mailbox request. Use the actual serial and UID in
+Wicro word order. The script requires the explicit write flag.
+
+```sh
+node modules/tests/program-a2.mjs SERIAL UID WICRO --write-profile-a2
+node modules/tests/profile-a2.mjs SERIAL UID capture
+node modules/tests/profile-a2.mjs SERIAL UID stop
+node modules/tests/profile-a2.mjs SERIAL UID feedback
+node modules/tests/profile-a2.mjs SERIAL UID fault
+```
+
+- [x] RP2350A 06CA3118C2203560, STM32F103 0037001f3034310842313039,
+  target SHA-256 c2e3d6d197a91ac409503e61cd1567f50fde0d49b6011853b1e0fe8edafe8b6a.
+  Verified 564 bytes and flash lock. PA2/PA3 locked as pull-down inputs.
+  The probe used SWD at 2 MHz. The A2-specific D11 mapping was unused.
+- [x] The same edges Module captured six PA0 pulses and one PA1 direction
+  assertion, then ten unrelated PA4 pulses. Measured PA0 high times
+  12044–12048 us, setup 10044 us, PA4 high times 3112–3116 us. Both
+  observed spans are 4 us. HSI clock error and target loop overhead are
+  included. Absolute uncertainty is unknown without an independent
+  timebase. No timing-limit pass is inferred from these counts.
+- [x] Physical B at 5 ms, 200 samples. Load changed at tick 72. All eight
+  pulses acknowledged via PA2/PA3, final error and backlog zero. Maximum
+  scheduled-to-publish service time 1399 us, no missed periods.
+- [x] Physical C at 5 ms, 260 samples. Disturbance applied at tick 130.
+  Target reported 40 heating samples and 50 sensor assertions. Sampled
+  digital feedback only. No calibrated analog output.
+- [x] Physical H. STOP after 15 active samples and an explicit callback
+  error after 11 active samples both released the GPIO drivers and
+  observers. The next five-step run passed. The runner checks GPIO
+  status and disables the output route on exit.
+- [ ] Independent cutoff latency, missed edges at saturation, watchdog
+  reset under drive and the rest of the A2 wiring remain unqualified.

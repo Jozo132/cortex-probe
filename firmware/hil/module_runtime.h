@@ -12,6 +12,9 @@ typedef struct {
     module_context context;
     module_services services;
     module_fifo rx, tx;
+    module_edge edges[64];
+    uint8_t ports[4], edge_ports;
+    bool capturing;
     uint64_t limit, duration_end, elapsed, maximum, jitter;
     uint64_t patch_tick, patch_time, applied_tick, applied_time;
     uint32_t values[8], sequence, dropped;
@@ -24,6 +27,8 @@ extern module_runtime instance;
 void module_prepare(uint32_t id, uint32_t period, uint32_t *parameters, uint32_t *results, bool tunnel);
 bool module_update(const uint8_t *manifest, const uint8_t *pins, uint16_t inputs, uint16_t *outputs,
                    uint64_t now, uint64_t scheduled, bool message, uint32_t value);
+uint16_t module_capture_start(probe_session *session, const uint8_t *manifest, const uint8_t *pins);
+uint8_t module_capture_service(void);
 void module_cleanup(void);
 uint16_t module_command(const probe_packet *request, uint8_t *reply, uint32_t *size, bool active,
                         const uint8_t *manifest);

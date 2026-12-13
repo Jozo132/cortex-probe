@@ -16,7 +16,7 @@ bool probe_gpio_release(probe_gpio_lease *lease) {
 bool probe_gpio_service(probe_gpio_lease *lease, uint64_t now) {
     if (!lease || !lease->session) return false;
     if (lease->release_pending || lease->session->stopped || lease->session->dap_owned ||
-        lease->session->mode != PROBE_COOPERATIVE || probe_deadline_reached(lease->session, now)) {
+        (lease->session->mode != PROBE_COOPERATIVE && (lease->mask || lease->session->mode != PROBE_OBSERVE)) || probe_deadline_reached(lease->session, now)) {
         probe_gpio_release(lease);
         return false;
     }
@@ -31,7 +31,7 @@ bool probe_gpio_acquire(probe_gpio_lease *lease, probe_session *session, const p
 bool probe_gpio_acquire_mixed(probe_gpio_lease *lease, probe_session *session, const probe_gpio_io *io,
                              uint32_t observe_mask, uint32_t drive_mask, uint64_t now) {
     if (!lease || lease->session || !session || session->stopped || session->dap_owned ||
-        session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now) ||
+        (session->mode != PROBE_COOPERATIVE && (drive_mask || session->mode != PROBE_OBSERVE)) || probe_deadline_reached(session, now) ||
         !io || !io->prepare || !io->release || !io->read ||
         !(observe_mask | drive_mask) || (observe_mask & drive_mask) || ((observe_mask | drive_mask) & ~UINT32_C(0xffff))) return false;
     for (size_t slot = 0; slot < PROBE_RESOURCE_SLOTS; ++slot) {

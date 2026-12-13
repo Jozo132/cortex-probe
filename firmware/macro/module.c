@@ -22,7 +22,7 @@ static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address)
         (capability != MACRO_V3_CAPTURE && capability != MACRO_V3_EDGES && capability != MACRO_V3_TIMED &&
          capability != MACRO_V3_HIL) ||
         probe_get32(package + 8) != load_address ||
-        !probe_get32(package + 12) || !valid_name(package + 16) || package[55] > (module ? 1 : 0)) return false;
+        !probe_get32(package + 12) || !valid_name(package + 16) || package[55] > (module ? 3 : 0)) return false;
     uint32_t code = probe_get32(package + 32), entry = probe_get32(package + 36);
     uint32_t initial = probe_get32(package + 40), data = probe_get32(package + 44);
     uint32_t endpoints = package[52], parameters = package[53], results = package[54];
@@ -35,12 +35,13 @@ static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address)
         code + initial != size - header || !samples || samples > 4096 ||
         probe_get32(package + 48) != probe_crc32(package + header, code + initial)) return false;
     size_t offset = MACRO_V3_FIXED_HEADER;
-    bool hil_input = false, hil_output = false;
+    unsigned hil_input = 0;
+    bool hil_output = false;
     for (uint32_t index = 0; index < endpoints; ++index, offset += MACRO_V3_ENDPOINT_BYTES) {
         uint32_t type = capability == MACRO_V3_TIMED ? (index ? MACRO_V3_TIMED : MACRO_V3_EDGES) : capability;
         uint32_t actual = probe_get32(package + offset + 16);
         if (capability == MACRO_V3_HIL) {
-            if (actual == MACRO_V3_CAPTURE) hil_input = true;
+            if (actual == MACRO_V3_CAPTURE) ++hil_input;
             else if (actual == MACRO_V3_TIMED) hil_output = true;
             else return false;
         } else if (actual != type) return false;
@@ -48,6 +49,7 @@ static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address)
         for (uint32_t previous = 0; previous < index; ++previous)
             if (!memcmp(package + offset, package + MACRO_V3_FIXED_HEADER + previous * MACRO_V3_ENDPOINT_BYTES, 16)) return false;
     }
+    if (module && (package[55] & 2) && (!hil_input || hil_input > MACRO_V3_EDGE_LIMIT)) return false;
     if (!module && capability == MACRO_V3_HIL && (!hil_input || !hil_output)) return false;
     for (uint32_t group = 0; group < 2; ++group) {
         uint32_t count = group ? results : parameters;

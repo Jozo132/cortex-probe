@@ -37,11 +37,11 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
         };
         for (let i = 0; i < bytes.length - header; ++i)
             e.cortex_emu_write8(h, base + i + (i >= schema.codeBytes ? 81920 - schema.codeBytes : 0), bytes[header+i]);
-        [services,80,1].forEach((value,i) => write(ctx + 4*i,value));
+        [services,88,1].forEach((value,i) => write(ctx + 4*i,value));
         write(ctx+40,periodUs);
         write(ctx+48,params);
         write(ctx+52,results);
-        [4,36,schema.tunnel ? 7 : 3].forEach((value,i) => write(services + 4*i,value));
+        [4,36,(schema.tunnel ? 7 : 3) | (schema.edges ? 8 : 0)].forEach((value,i) => write(services + 4*i,value));
         for (let i=0; i<6; ++i) write(services+12+4*i,done+3+2*i);
         schema.results.forEach((f,i) => write(results+4*i,f.min));
         const frames = [], events = [], rx = [], tx = [];
@@ -92,6 +92,19 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
             }
             const data = encode(values);
             schema.parameters.forEach((f,i) => write(params+4*i,data.readUInt32LE(12+schema.endpoints.length+4*i)));
+            if (schema.edges) {
+                const edges = sample.edges ?? [];
+                if (edges.length > 64) throw Error("Edge queue overflow");
+                write(ctx+80,ctx+512);
+                write(ctx+84,edges.length);
+                edges.forEach(({offsetUs,port,level},i) => {
+                    if (schema.endpointDirections[port] !== "input" || ![0,1].includes(level))
+                        throw Error("Invalid edge");
+                    wide(512+i*16,BigInt(offsetUs));
+                    write(ctx+520+i*16,port);
+                    write(ctx+524+i*16,level);
+                });
+            }
             write(ctx+56,inputs);
             write(ctx+64,inputs ^ previous);
             write(ctx+68,sample.message ?? 0);

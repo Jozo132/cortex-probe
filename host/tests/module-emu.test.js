@@ -78,3 +78,10 @@ test("Cortex-M3 gates PWM in response to virtual heater sensor", {skip}, async (
     assert(frames.slice(120).every(f=>f.results.temperature>=45000 && f.results.temperature<=52000));
     assert(frames.slice(120).some(f=>f.inputs));
 });
+
+test("Captured offsets retain width across 32-bit rollover", {skip}, async () => {
+    const {frames} = await run("edges",{},[{edges:[
+        {offsetUs:0,port:0,level:0},{offsetUs:4294967294n,port:0,level:1},
+        {offsetUs:4294967318n,port:0,level:0}]}]);
+    assert.equal(frames[0].results.first_high,24);
+});

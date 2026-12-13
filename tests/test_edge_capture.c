@@ -78,4 +78,20 @@ int main(void) {
     assert(probe_edge_capture_next(&endpoint, &level, &timestamp) == EDGE_CAPTURE_EXPIRED);
     probe_edge_capture_stop();
     assert(releases == 3);
+    session.mode = PROBE_COOPERATIVE;
+    session.deadline_us = 2000;
+    assert(!probe_edge_stream_start(&session,pins,2));
+    registers.fdebug = 0;
+    uint64_t wide;
+    push(0,0);
+    push(0,UINT32_MAX - (1u << 30));
+    assert(probe_edge_stream_next(&endpoint,&level,&wide) == EDGE_CAPTURE_INITIAL);
+    now = (1ull << 32) + 1000;
+    session.deadline_us = now + 1000;
+    assert(probe_edge_stream_next(&endpoint,&level,&wide) == EDGE_CAPTURE_EDGE);
+    assert(wide == (1ull << 32) + 6);
+    now += 1000;
+    assert(probe_edge_stream_next(&endpoint,&level,&wide) == EDGE_CAPTURE_EXPIRED);
+    probe_edge_capture_stop();
+    assert(releases == 4);
 }

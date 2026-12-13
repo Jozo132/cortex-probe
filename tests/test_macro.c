@@ -93,6 +93,15 @@ uint8_t probe_edge_capture_next(uint32_t *endpoint, uint32_t *level, uint32_t *t
     return EDGE_CAPTURE_EMPTY;
 }
 void probe_edge_capture_stop(void) {}
+uint16_t probe_edge_stream_start(probe_session *session, const uint8_t *pins, uint8_t count) {
+    return probe_edge_capture_start(session,pins,count,session->deadline_us);
+}
+uint8_t probe_edge_stream_next(uint32_t *port, uint32_t *level, uint64_t *time) {
+    uint32_t stamp = 0;
+    uint8_t state = probe_edge_capture_next(port,level,&stamp);
+    *time = stamp;
+    return state;
+}
 
 uint64_t probe_hil_rp2350_now(void) { return hil_now; }
 bool probe_hil_rp2350_init(probe_hil_rp2350 *hil, probe_session *session, const probe_gpio_io *io) {

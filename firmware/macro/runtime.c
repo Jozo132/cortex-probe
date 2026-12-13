@@ -264,9 +264,9 @@ bool probe_macro_motion_invoke(uint32_t identity, int direction, uint32_t tick, 
 static void finish(probe_resources *resources, uint8_t result) {
 #if PROBE_HIL_EXPERIMENTAL
     if (run.hil) {
-        if (is_module() && instance.initialized) {
+        if (is_module()) {
             // Inhibit physical outputs before running trusted teardown code.
-            (void)probe_hil_rp2350_arm(&hil, 0);
+            if (instance.initialized) (void)probe_hil_rp2350_arm(&hil, 0);
             module_cleanup();
         }
         run.hil_release_failed = run.hil_initialized && !probe_hil_rp2350_release(&hil);
@@ -317,14 +317,27 @@ static void service_hil(probe_resources *resources) {
     uint64_t now;
     if (!hil_time(&now)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK); return; }
     if (is_module()) {
+        uint64_t previous_deadline = run.deadline;
         run.deadline = hil.session->deadline_us;
         if (instance.duration_end && instance.duration_end <= now && now < run.deadline) {
             finish(resources, RUN_DONE);
             return;
         }
         if (instance.duration_end && instance.duration_end < run.deadline) run.deadline = instance.duration_end;
+        if (run.deadline > previous_deadline && hil.cutoff == previous_deadline && now < run.hil_next) {
+            uint64_t bound = run.hil_next >= run.deadline || run.deadline - run.hil_next < run.hil_period ?
+                run.deadline : run.hil_next + run.hil_period;
+            if (!probe_hil_rp2350_arm(&hil, bound)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CUTOFF); return; }
+        }
     }
     if (now >= run.deadline) { hil_fail(resources, RUN_TIMEOUT, HIL_ERROR_TIMEOUT); return; }
+    if (is_module() && instance.capturing) {
+        uint8_t capture_state = module_capture_service();
+        if (capture_state != EDGE_CAPTURE_EMPTY) {
+            hil_fail(resources, capture_state == EDGE_CAPTURE_OVERFLOW ? RUN_OVERFLOW : RUN_FAILED, HIL_ERROR_SAMPLE);
+            return;
+        }
+    }
     if (now < run.hil_next) {
         if (!probe_hil_rp2350_valid(&hil)) hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED);
         return;
@@ -799,7 +812,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
     if (request->command == CMD_MODULE_CAPS) {
         if (request->size) return STATUS_INVALID;
         probe_put32(reply, 4);
-        probe_put32(reply + 4, MODULE_GPIO | MODULE_EVENTS | MODULE_TUNNEL);
+        probe_put32(reply + 4, MODULE_GPIO | MODULE_EVENTS | MODULE_TUNNEL | MODULE_EDGES);
         probe_put32(reply + 8, (uint32_t)(uintptr_t)memory.image);
         *size = 12;
         return 0;
@@ -905,9 +918,9 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
             if (probe_get16(manifest + 6) == MACRO_V3_HIL) {
 #if PROBE_HIL_EXPERIMENTAL
                 bool module = is_module();
-                bool virtual_only = module && !manifest[52] && session->mode == PROBE_OBSERVE;
-                if ((!virtual_only && session->mode != PROBE_COOPERATIVE) || session->stopped || session->dap_owned ||
-                    (module && manifest[55] && session->loopback) || probe_deadline_reached(session, now)) return STATUS_DENIED;
+                bool observing = module && session->mode == PROBE_OBSERVE;
+                if ((!observing && session->mode != PROBE_COOPERATIVE) || session->stopped || session->dap_owned ||
+                    (module && (manifest[55] & 1) && session->loopback) || probe_deadline_reached(session, now)) return STATUS_DENIED;
                 if (request->size < 16 || !data || !probe_get32(data) || probe_get16(data + 4) > (module ? 1 : 0) ||
                     data[6] != manifest[52] || data[7] != manifest[53] ||
                     request->size != (module ? 28u : 16u) + data[6] + 4u * data[7]) return STATUS_INVALID;
@@ -919,6 +932,10 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 uint32_t parameters[MACRO_V3_FIELD_LIMIT];
                 for (uint32_t index = 0; index < data[7]; ++index)
                     parameters[index] = probe_get32(data + 12 + data[6] + 4 * index);
+                if (observing) {
+                    for (unsigned i = 0; i < manifest[52]; ++i)
+                        if (probe_get32(manifest + 80 + i * 20) != MACRO_V3_CAPTURE) return STATUS_DENIED;
+                }
                 uint16_t inputs, outputs;
                 uint16_t status = probe_macro_hil_prepare(data + 12, data[6], parameters, data[7],
                                                            probe_get32(data + 8), &inputs, &outputs);
@@ -927,7 +944,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 run.v3 = run.hil = true;
                 run.hil_period = probe_get32(data);
                 if (module) {
-                    module_prepare(run.id, run.hil_period, run.parameters, run.results, manifest[55]);
+                    module_prepare(run.id, run.hil_period, run.parameters, run.results, manifest[55] & 1);
                     instance.event_only = data[4];
                     instance.limit = probe_get32(limits + 8) | ((uint64_t)probe_get32(limits + 12) << 32);
                     instance.duration_end = duration ? now + duration : 0;
@@ -941,6 +958,13 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 if (!run.hil_initialized || !probe_hil_rp2350_acquire(&hil, inputs, outputs)) {
                     hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
                     return STATUS_DENIED;
+                }
+                if (module && (manifest[55] & 2)) {
+                    status = module_capture_start(session, manifest, run.pins);
+                    if (status) {
+                        hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
+                        return status;
+                    }
                 }
                 uint64_t started;
                 if (!hil_time(&started) || UINT64_MAX - started < run.hil_period) {

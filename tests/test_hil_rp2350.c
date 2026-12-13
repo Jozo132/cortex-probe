@@ -30,6 +30,15 @@ uint8_t probe_edge_capture_next(uint32_t *endpoint, uint32_t *level, uint32_t *t
     return EDGE_CAPTURE_EMPTY;
 }
 void probe_edge_capture_stop(void) {}
+uint16_t probe_edge_stream_start(probe_session *session, const uint8_t *pins, uint8_t count) {
+    return probe_edge_capture_start(session,pins,count,session->deadline_us);
+}
+uint8_t probe_edge_stream_next(uint32_t *port, uint32_t *level, uint64_t *time) {
+    uint32_t stamp = 0;
+    uint8_t state = probe_edge_capture_next(port,level,&stamp);
+    *time = stamp;
+    return state;
+}
 uint32_t probe_macro_test_call(const uint8_t *entry, macro_context *context, const macro_event *event) {
     (void)entry; (void)context; (void)event;
     return MACRO_FAIL;

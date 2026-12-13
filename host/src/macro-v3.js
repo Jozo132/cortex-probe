@@ -23,7 +23,7 @@ export function parseMacroV3(input) {
     const module = data.toString("latin1", 0, 4) === "MOD4";
     if (data.length < 64 || (!module && data.toString("latin1", 0, 4) !== "MAC3") ||
         data.readUInt16LE(4) !== (module ? 4 : 3) || (module && data.readUInt16LE(6) !== 8) ||
-        ![1, 2, 4, 8].includes(data.readUInt16LE(6)) || !data.readUInt32LE(12) || data[55] > (module ? 1 : 0)) throw new Error("Invalid ABI 3 header");
+        ![1, 2, 4, 8].includes(data.readUInt16LE(6)) || !data.readUInt32LE(12) || data[55] > (module ? 3 : 0)) throw new Error("Invalid ABI 3 header");
     const capability = data.readUInt16LE(6);
     const codeBytes = data.readUInt32LE(32), entry = data.readUInt32LE(36), initialBytes = data.readUInt32LE(40);
     const dataBytes = data.readUInt32LE(44), endpointCount = data[52], parameterCount = data[53], resultCount = data[54];
@@ -49,6 +49,8 @@ export function parseMacroV3(input) {
     }
     if (!module && capability === 8 && (!endpointDirections.includes("input") || !endpointDirections.includes("output")))
         throw new Error("HIL requires both input and output endpoints");
+    const inputs = endpointDirections.filter(d => d === "input").length;
+    if ((data[55] & 2) && (!inputs || inputs > 4)) throw Error("PIO capture requires 1–4 input ports");
     const fields = (/** @type {number} */ count) => {
         /** @type {MacroV3Field[]} */
         const values = [];
@@ -64,6 +66,6 @@ export function parseMacroV3(input) {
     };
     const parameters = fields(parameterCount), results = fields(resultCount);
     return { name: nameAt(data, 16), version: data.readUInt32LE(12), loadAddress: data.readUInt32LE(8), capability,
-        codeBytes, initialBytes, dataBytes, maxSamples, ...(module ? { abi: 4, tunnel: !!data[55], stackBytes: maxSamples } : {}), endpoints, ...(capability === 8 ? { endpointDirections } : {}), parameters, results,
+        codeBytes, initialBytes, dataBytes, maxSamples, ...(module ? { abi: 4, tunnel: !!(data[55] & 1), edges: !!(data[55] & 2), stackBytes: maxSamples } : {}), endpoints, ...(capability === 8 ? { endpointDirections } : {}), parameters, results,
         manifestCrc: crc32(data.subarray(0, headerBytes)) };
 }
