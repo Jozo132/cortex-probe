@@ -6,7 +6,7 @@ import { CortexProbe } from "../src/index.js";
 import { parseMacroV3 } from "../src/macro-v3.js";
 import { planModule } from "../src/modules.js";
 import { buildModule } from "../tools/build-module.mjs";
-import { experiment, sweep, discover, reportArtifacts } from "../src/hil.js";
+import { firstDivergence, experiment, sweep, discover, reportArtifacts } from "../src/hil.js";
 
 import { compareFirmware } from "../src/firmware-regression.js";
 import { stm32f103c8 } from "../src/firmware-profile.js";
@@ -48,9 +48,7 @@ export async function hilCommand(action,[file,prefix]) {
     if (action === "compare") {
         const candidate = await readFile(resolve(dirname(file),scenario.candidate));
         const after = await experiment({...backend,image:candidate},scenario);
-        const firstDifference = result.frames.findIndex((frame,i) =>
-            JSON.stringify([frame.outputs,frame.results,frame.tx]) !==
-            JSON.stringify([after.frames[i]?.outputs,after.frames[i]?.results,after.frames[i]?.tx]));
+        const firstDifference = firstDivergence(result,after);
         if (firstDifference >= 0 || result.verdict !== "pass" || after.verdict !== "pass") process.exitCode = 1;
         return print({...identity,candidateSha256:sha(candidate),firstDifference,before:result.checks,after:after.checks});
     }
@@ -83,22 +81,35 @@ export async function moduleCommand(action,[file,config,address],options) {
         if (!["start","monitor"].includes(action)) throw Error("Use modules start CONFIG or modules monitor CONFIG");
         const settings = await json(file);
         const run = await api.start({...settings,renewMs:500});
-        let stopped = false;
-        process.once("SIGINT",()=>{stopped=true;});
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        process.once("SIGINT",stop);
+        let failure;
+        const sequence = run.sequence(settings.patches ?? [], {
+            timeoutMs:settings.sequenceTimeoutMs,signal:controller.signal
+        }).catch(error => {
+            if (error !== controller.signal.reason) failure = error;
+            stop();
+        });
         try {
-            for (const patch of settings.patches ?? []) {
-                const revision = await run.patch(patch);
-                while (!stopped && (await run.metrics()).revision < revision) {
-                    if ((await run.status()).state !== "running") throw Error("Patch did not take effect");
-                    await delay(10);
-                }
-            }
-            while (!stopped && (await run.status()).state === "running") {
+            while (!controller.signal.aborted && (await run.status()).state === "running") {
                 if (action === "monitor") print({metrics:await run.metrics(),...await run.drain()});
                 await delay(50);
             }
+            await sequence;
+            if (failure) throw failure;
         } finally {
+            process.off("SIGINT",stop);
+            stop();
             const status = await run.stopAndVerifyRelease();
+            await sequence;
+            if (action === "monitor") {
+                let batch;
+                do {
+                    batch = await run.drain();
+                    print(batch);
+                } while (batch.events.length === 31);
+            }
             if (!["stopped","done"].includes(status.state)) process.exitCode = 1;
             print({status,metrics:await run.metrics(),results:await run.snapshot()});
         }

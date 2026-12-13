@@ -34,3 +34,17 @@ test("Report preserves logical signal levels and sample times", () => {
     assert.match(junit,/<error/);
     assert.match(csv,/1,20,0,2,1/);
 });
+
+test("Comparison reports the earliest event, device or length divergence", async () => {
+    const {firstDivergence} = await import("../src/hil.js");
+    const a = {frames:[{tick:0},{tick:1,devices:[{duty:5}]}],events:[]};
+    const b = structuredClone(a);
+    assert.equal(firstDivergence(a,b),-1);
+    b.frames.push({tick:2});
+    assert.equal(firstDivergence(a,b),2);
+    b.frames[1].devices[0].duty = 6;
+    assert.equal(firstDivergence(a,b),1);
+    b.events.push({tick:0,timeUs:0n});
+    assert.equal(firstDivergence(a,b),0);
+    assert.match(reportArtifacts({verdict:"skipped"},{}).junit,/<skipped/);
+});

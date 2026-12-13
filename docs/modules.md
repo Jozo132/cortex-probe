@@ -343,3 +343,26 @@ live patches, waiting for each revision before submitting the next.
 - [ ] Physical motion fidelity and absolute timing are unqualified. The
   encoder outputs advance one edge per tick at most. Reject traces with
   nonzero backlog when exact tracking is required.
+
+## Host scheduling and evidence
+
+Checkpoint ff51963 added the four sampled models above. The CLI monitor
+continues draining during scheduled changes. Use `await run.sequence(steps,
+{timeoutMs:30000, signal})` with an iterable of patch objects. It returns
+revision, tick and timeUs for each application. The timeout covers the
+whole sequence between host requests. The CLI accepts sequenceTimeoutMs.
+Allow a USB round trip and polling delay between requested ticks. The host
+rejects missed deadlines. Cancellation stops further submissions. Stop the
+run to prevent an already accepted patch from taking effect.
+
+Use `run.on("gap", handler)` alongside drain or the events iterator for
+sequence discontinuities. The dropped metric also covers records lost
+after the last delivered event. Offline Module comparisons cover device
+batches, outputs, serial data, results, events and differences in length.
+
+- [x] On Profile A2 the pin-free board.mjs test applied revisions at ticks
+  20 and 50 and ended at count 250. The separate overflow case reported
+  229 drops, stopped at 292 samples and reported release.
+- [ ] Next priorities include critical event retention, richer parameter
+  types, physical campaign automation and an independently clocked timing
+  fixture. The wire queue still accepts one pending patch at a time.

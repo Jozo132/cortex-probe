@@ -40,6 +40,16 @@ try {
     } finally { console.log(await run.stopAndVerifyRelease()); }
     const final = await run.metrics();
     assert.equal((await run.snapshot()).count, Number(10n + final.tick * 3n - final.appliedTick * 2n));
+    await probe.safety.observe(5000);
+    const profile = await counter.start({...options,iterations:90});
+    try {
+        const applied = await profile.sequence([{tick:20,values:{increment:2}},
+            {tick:50,values:{increment:4}}]);
+        assert.deepEqual(applied.map(a=>a.tick),[20n,50n]);
+        await delay(350);
+        assert.equal((await profile.snapshot()).count,250);
+        console.log(applied);
+    } finally { await profile.stopAndVerifyRelease(); }
     await probe.modules.remove();
 } finally {
     await probe.safety.release().catch(() => {});

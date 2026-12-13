@@ -50,3 +50,25 @@ test("Device plans reject mux and shared PWM slice conflicts", async () => {
     data[8] = 9;
     assert.throws(()=>decodeDevices(data,0,2,["a","b","c"],["input","output","output"]),/Unknown/);
 });
+
+test("Run streams report lost records and reject an unacknowledged sequence", async () => {
+    const {modules} = await import("../src/modules.js");
+    const probe = {macros:{poll:async()=>({state:"done"})},request: async cmd => {
+        if (cmd === 0x662) return Buffer.from([1,0,0,0]);
+        if (cmd === 0x667) return Buffer.alloc(68);
+        if (cmd === 0x666) {
+            const batch = Buffer.alloc(68);
+            batch.writeUInt32LE(1,4);
+            batch.writeUInt32LE(4,36);
+            return batch;
+        }
+        assert.equal(cmd,0x665);
+    }};
+    const run = await modules(probe).start({periodUs:5,parameters:{x:1}},
+        {abi:4,manifestCrc:42,endpoints:[],parameters:[{name:"x",min:0,max:10}]});
+    const gaps = [];
+    run.on("gap",gap=>gaps.push(gap));
+    await run.drain();
+    assert.deepEqual(gaps,[{expected:2,actual:4,missing:2}]);
+    await assert.rejects(run.sequence([{values:{x:2}}]),/ended before patch/);
+});

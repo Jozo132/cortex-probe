@@ -595,7 +595,7 @@ export class CortexProbe extends EventEmitter {
                 throw new Error("Macro changed during inspection");
             const schema = parseMacroV3(manifest);
             return { loadAddress: schema.loadAddress, abi: schema.abi ?? 3, imageLimit: 65536,
-                module: { ...schema, access: schema.capability === 4 || schema.capability === 8 ? "cooperative" : "observe",
+                module: { ...schema, access: schema.capability === 4 || schema.endpointDirections?.includes("output") ? "cooperative" : "observe",
                     capability: schema.capability === 8 ? "hil" : schema.capability === 4 ? "timed-digital" : schema.capability === 2 ? "timestamped-edges" : "passive-digital",
                     imageBytes: schema.codeBytes, crc32: data.readUInt32LE(56) } };
         }

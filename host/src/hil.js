@@ -15,8 +15,23 @@ export function verdict(checks) {
         checks.every(c => c.verdict === "pass") ? "pass" : "inconclusive";
 }
 
+// Compare all observable channels, including a candidate-only tail.
+export function firstDivergence(before, after) {
+    const encode = item => JSON.stringify(item, (_,v) => typeof v === "bigint" ? String(v) : v);
+    let first = Infinity;
+    for (const channel of ["frames","events"]) {
+        const a = before[channel], b = after[channel];
+        for (let i=0; i<Math.max(a.length,b.length); ++i) {
+            if (encode(a[i]) === encode(b[i])) continue;
+            first = Math.min(first, a[i]?.tick ?? Infinity, b[i]?.tick ?? Infinity);
+            break;
+        }
+    }
+    return first === Infinity ? -1 : first;
+}
+
 export async function experiment(backend, scenario) {
-    if (scenario.skip) return {verdict:"skipped"};
+    if (scenario.skip) return {verdict:"skipped",frames:[],events:[],checks:[]};
     if (!scenario.trace?.length || scenario.trace.length > 100000) throw Error("Trace must contain 1–100000 samples");
     const {frames,events} = await replayModule({...backend, periodUs:scenario.periodUs,
         parameters:scenario.parameters, trace:scenario.trace});
@@ -98,6 +113,10 @@ export async function discover(run, scenario, {field, low, high, budget = 64}) {
 
 export function reportArtifacts(result, scenario) {
     const status = result.verdict;
+    if (status === "skipped") return {
+        markdown:"# Module replay\n\nSkipped",
+        junit:'<testsuite name="Module" tests="1" skipped="1"><testcase name="replay"><skipped/></testcase></testsuite>'
+    };
     const csv = ["tick,time_us,revision,outputs," + Object.keys(result.frames[0].results).join(","),
         ...result.frames.map(f=>[f.tick,f.timeUs,f.revision,f.outputs,...Object.values(f.results)].join(","))].join("\n");
     const issue = status === "pass" ? "" : status === "fail" ? '<failure message="assertion failed"/>' :

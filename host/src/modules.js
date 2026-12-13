@@ -94,6 +94,38 @@ class ModuleRun extends EventEmitter {
         this.revision = revision + 1;
         return this.revision;
     }
+    // Only one transaction can be queued in firmware. Submit the next
+    // after observing application, never silently move a missed deadline.
+    async sequence(steps, {timeoutMs = 30000, intervalMs = 10, signal} = {}) {
+        word(timeoutMs, 1, 0x7fffffff, "timeout");
+        word(intervalMs, 1, timeoutMs, "poll interval");
+        const start = performance.now();
+        const check = () => {
+            signal?.throwIfAborted();
+            if (this.closed || performance.now() - start >= timeoutMs)
+                throw Error("Module sequence interrupted");
+        };
+        const applied = [];
+        for (const step of steps) {
+            check();
+            const revision = await this.patch(step);
+            for (;;) {
+                check();
+                const metrics = await this.metrics();
+                if (metrics.revision === revision) {
+                    applied.push({revision,tick:metrics.appliedTick,timeUs:metrics.appliedUs});
+                    break;
+                }
+                if (metrics.revision > revision) throw Error("Module revision advanced unexpectedly");
+                if ((await this.status()).state !== "running") {
+                    if ((await this.metrics()).revision !== revision) throw Error("Module ended before patch");
+                    continue;
+                }
+                await new Promise(resolve => setTimeout(resolve, intervalMs));
+            }
+        }
+        return applied;
+    }
     async drain() {
         const d = await this.probe.request(0x666, this.key);
         if (d.length < 4 || (d.length - 4) % 32) throw Error("Invalid Module events");
@@ -102,6 +134,10 @@ class ModuleRun extends EventEmitter {
             const event = {module: this.schema.name, run: this.id, sequence: d.readUInt32LE(i),
                 revision: d.readUInt32LE(i+4), tick: d.readBigUInt64LE(i+8), timeUs: d.readBigUInt64LE(i+16),
                 type: d.readUInt32LE(i+24), value: d.readUInt32LE(i+28)};
+            const expected = this.nextSequence ?? 1;
+            this.nextSequence = (event.sequence + 1) >>> 0;
+            if (event.sequence !== expected)
+                this.emit("gap", {expected,actual:event.sequence,missing:(event.sequence - expected) >>> 0});
             events.push(event);
             this.emit("event", event);
         }
@@ -141,8 +177,13 @@ export function modules(probe) {
         },
         async install(bytes) {
             const schema = parseMacroV3(bytes);
-            if (schema.abi !== 4 || schema.loadAddress !== (await this.capabilities()).loadAddress)
+            const caps = await this.capabilities();
+            if (schema.abi !== 4 || schema.loadAddress !== caps.loadAddress)
                 throw Error("Rebuild for the current ABI 4 slot");
+            const required = schema.devices.reduce((mask,d) =>
+                mask | (d.kind === "uart" ? 16 : d.kind === "pwm" ? 32 : 64),
+                3 | (schema.tunnel ? 4 : 0) | (schema.edges ? 8 : 0));
+            if ((caps.services & required) !== required) throw Error("Required Module services unavailable");
             await probe.macros.load(bytes);
             return {schema, start: options => this.start(options, schema)};
         },
