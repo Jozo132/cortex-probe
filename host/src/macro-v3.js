@@ -20,13 +20,15 @@ function nameAt(data, offset) {
 /** @param {Uint8Array} input */
 export function parseMacroV3(input) {
     const data = Buffer.from(input);
-    if (data.length < 64 || data.toString("ascii", 0, 4) !== "MAC3" || data.readUInt16LE(4) !== 3 ||
-        ![1, 2, 4, 8].includes(data.readUInt16LE(6)) || !data.readUInt32LE(12) || data[55]) throw new Error("Invalid ABI 3 header");
+    const module = data.toString("latin1", 0, 4) === "MOD4";
+    if (data.length < 64 || (!module && data.toString("latin1", 0, 4) !== "MAC3") ||
+        data.readUInt16LE(4) !== (module ? 4 : 3) || (module && data.readUInt16LE(6) !== 8) ||
+        ![1, 2, 4, 8].includes(data.readUInt16LE(6)) || !data.readUInt32LE(12) || data[55] > (module ? 1 : 0)) throw new Error("Invalid ABI 3 header");
     const capability = data.readUInt16LE(6);
     const codeBytes = data.readUInt32LE(32), entry = data.readUInt32LE(36), initialBytes = data.readUInt32LE(40);
     const dataBytes = data.readUInt32LE(44), endpointCount = data[52], parameterCount = data[53], resultCount = data[54];
     const maxSamples = data.readUInt32LE(56), headerBytes = data.readUInt32LE(60);
-    if (!endpointCount || endpointCount > (capability === 2 ? 4 : 8) || (capability === 4 && endpointCount !== 2) ||
+    if ((!module && !endpointCount) || endpointCount > (capability === 2 ? 4 : 8) || (capability === 4 && endpointCount !== 2) ||
         parameterCount > 8 || resultCount > 8 ||
         headerBytes !== 64 + endpointCount * 20 + (parameterCount + resultCount) * 28 || headerBytes > data.length ||
         codeBytes < 2 || codeBytes > 65536 || entry % 2 || entry > codeBytes - 2 || initialBytes > dataBytes ||
@@ -45,7 +47,7 @@ export function parseMacroV3(input) {
         endpoints.push(name);
         if (capability === 8) endpointDirections.push(actual === 1 ? "input" : "output");
     }
-    if (capability === 8 && (!endpointDirections.includes("input") || !endpointDirections.includes("output")))
+    if (!module && capability === 8 && (!endpointDirections.includes("input") || !endpointDirections.includes("output")))
         throw new Error("HIL requires both input and output endpoints");
     const fields = (/** @type {number} */ count) => {
         /** @type {MacroV3Field[]} */
@@ -62,6 +64,6 @@ export function parseMacroV3(input) {
     };
     const parameters = fields(parameterCount), results = fields(resultCount);
     return { name: nameAt(data, 16), version: data.readUInt32LE(12), loadAddress: data.readUInt32LE(8), capability,
-        codeBytes, initialBytes, dataBytes, maxSamples, endpoints, ...(capability === 8 ? { endpointDirections } : {}), parameters, results,
+        codeBytes, initialBytes, dataBytes, maxSamples, ...(module ? { abi: 4, tunnel: !!data[55], stackBytes: maxSamples } : {}), endpoints, ...(capability === 8 ? { endpointDirections } : {}), parameters, results,
         manifestCrc: crc32(data.subarray(0, headerBytes)) };
 }

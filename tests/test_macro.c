@@ -246,6 +246,12 @@ static void check_result(uint32_t result) {
     assert(!acquired);
 }
 
+#include "hil/module_runtime.h"
+uint32_t probe_module_test_call(module_context *context, uint32_t phase) {
+    if (phase == MODULE_STEP) context->services->emit(1, context->parameters[0]);
+    return MODULE_OK;
+}
+
 int main(void) {
     assert(!install(1, false));
     probe_macro_service(&resources, 0);

@@ -1,6 +1,8 @@
 # Cortex-probe
 
 Cortex-probe is an open-source hardware-in-the-loop instrument for testing embedded firmware. It uses an RP2350A to apply signals to a target MCU and observe how the firmware responds. Those measurements can be replayed in [Cortex-emu](https://github.com/Jozo132/cortex-emu), so developers can test firmware changes against known hardware behavior before flashing a board.
+See [Programmable HIL Modules](docs/modules.md) for the experimental ABI 4 SDK, runtime and hardware evidence.
+
 
 The current reference bench, **Profile A**, connects an RP2350A Black Pill to an STM32F103C8T6 Blue Pill over 16 digital lines and a debug interface. This repository contains the probe firmware, host SDK and CLI, target-side experiments, and recorded silicon fixtures. Cortex-emu supplies the CPU and peripheral models for offline testing.
 

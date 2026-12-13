@@ -1,0 +1,97 @@
+# Programmable HIL Modules
+
+## Implementation checklist
+
+Baseline 4909214 and Cortex-emu 39758063. ABI 1 passive capture, ABI 2 timed
+operations and ABI 3 sampled, edge and experimental mixed GPIO packages retain
+their command numbers. The ABI 3 timed service is gated for offline tests.
+The separate motion and analyzer engines own PIO and DMA. Their timing evidence
+does not qualify Module GPIO. Core 1 diagnostics and flash coordination share
+the existing worker. The bench library supports named packages and fixture
+records in provisioned builds. The legacy store cannot save these images.
+
+- [x] ABI 4 C/C++ build, validation, inactive installation, named bench storage
+  adapter, pin binding, lifecycle, periodic, sampled event and finite modes.
+- [x] Core 1 callbacks, renewable leases, live integer transactions, messages,
+  event batches, metrics, and bounded Tunnel queues.
+- [x] Scenario A on RP2350A without pins. The 5 ms counter test renewed a
+  500 ms lease every 100 ms. At tick 291 it reported a 28 us maximum step,
+  169 us maximum scheduling delay and 229 dropped records. Revision 1 applied
+  at tick 270. STOP reported release after 292 steps with zero overruns.
+  These are observations of a single run. Physical timing uncertainty is unknown.
+- [ ] Qualify Tunnel routing, model equivalence, fault recovery and sweeps.
+- [ ] Hardware-timestamped drivers, bus peripherals and multi-resource planning.
+- [ ] Full parameter types, scheduled sequences, critical event retention,
+  independent timing qualification, long soaks and target comparison.
+
+## Build and verification
+
+Use a fresh build directory and set PICO_SDK_PATH to a Pico SDK with TinyUSB.
+
+```sh
+cmake -S . -B build-modules -G Ninja -DPROBE_PROFILE=blackpill-connected -DPROBE_HIL_EXPERIMENTAL=ON -DPROBE_SYSTEM_WATCHDOG=ON -DPROBE_BUILD_ID=modules4
+cmake --build build-modules -j8
+cmake -S tests -B build-tests -G Ninja
+cmake --build build-tests -j8
+ctest --test-dir build-tests --output-on-failure
+npm --prefix host test
+node modules/tests/board.mjs SERIAL
+```
+
+The board test replaces the inactive RAM image. Use only a free probe.
+26 native/replay tests and 162 host tests passed. The linked test firmware
+used 281252 bytes of BSS, including 8192 bytes for the worker stack. The
+64 KiB code and 16 KiB data limits preserve the common loader layout and
+staging area. Different capture sizes and persistence options change headroom.
+
+## Module authoring
+
+Use modules/examples/counter.json and counter.c as a template. Run
+`node host/tools/build-module.mjs MANIFEST OUTPUT LOAD_ADDRESS` with the
+address returned by `await probe.modules.capabilities()` in an authorized
+session. Sources and optional libraries are relative to the manifest. GNU
+Arm GCC/G++ targets Thumb M33 with software floating point and libgcc.
+Constructors, dynamic linking and runtime relocations are unsupported.
+Individual frame reports cannot establish worst-case stack use. Declare
+1–4096 bytes and budget call depth yourself. The package embeds names,
+directions, i32/u32 bounds, stack requirement and Tunnel flag. The report
+contains the package SHA-256. CRC detects payload corruption, not provenance.
+
+**Only execute trusted code.** Modules run privileged without MPU isolation.
+The calling core waits for the worker. A stalled callback can block USB and
+STOP until watchdog reset. The alarm inhibits granted outputs at the cutoff.
+Reboot recovery depends on the system watchdog build option.
+
+```js
+await probe.safety.observe(5000);
+try {
+    const image = await probe.modules.install(bytes);
+    const run = await image.start({periodUs: 5000, renewMs: 500, parameters: {increment: 1}});
+    try {
+        await run.patch({values: {increment: 2}});
+        console.log(await run.metrics(), await run.drain());
+    } finally { await run.stopAndVerifyRelease(); }
+} finally { await probe.safety.release(); }
+```
+
+GPIO requires the pre-existing cooperative session, runtime routing and
+receiver checks. Map endpoint names to D0–D15 by number in bindings.
+Bit i in inputs, changed and outputs corresponds to endpoint i in the
+manifest. Outputs start low and release to passive. The service table
+in modules/include/module.h is valid during synchronous calls only.
+INIT and START precede the first STEP. STOP, RESET and DESTROY run after
+output inhibition. Use mode once, finite with durationUs or iterations,
+or renewable with explicit renewMs below the session watchdog. Zero limits
+are unbounded within the authorization. eventOnly gates STEP on sampled
+changes, messages, serial input and patches after tick zero. Tick counts
+scheduled sample intervals. A missed full interval terminates execution.
+
+A patch submits a full vector with an expected revision. One can be pending.
+Tick and absolute timeUs are optional earliest boundaries. Read appliedTick
+and appliedUs from metrics to confirm application. Type 0 events identify
+revisions. The FIFO retains the oldest 64 records, drops new records on
+overflow and reports cumulative loss. Drain up to 31 per request or iterate
+run.events(). Sequence numbers wrap at 32 bits. Timestamps use 64-bit probe
+microseconds. The two 512-byte Tunnel FIFOs discard buffered bytes on
+disconnect. Tunnel ownership conflicts with loopback. Master disconnect
+ends the run. Use probe.modules.storage for the existing bench library.

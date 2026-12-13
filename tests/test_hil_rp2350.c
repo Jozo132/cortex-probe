@@ -141,7 +141,46 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
     probe_macro_service(&session->resources, now);
     assert(!probe_macro_active() && !watchdog && !alarm_claimed);
     assert(!macro_command(session, io, CMD_MACRO_POLL, id, sizeof id, reply, &size) && reply[0] == 3 && !reply[26]);
+
+    memcpy(package, "MOD4", 4);
+    probe_put16(package + 4, 4);
+    probe_put32(upload, 0);
+    assert(!macro_command(session, io, CMD_MACRO_UPLOAD, upload, sizeof upload, reply, &size));
+    probe_put32(upload, sizeof upload - 4);
+    assert(!macro_command(session, io, CMD_MACRO_COMMIT, upload, 4, reply, &size));
+    assert(!enabled && !watchdog);
+    now = UINT32_MAX - 5;
+    probe_renew(session, now);
+    uint8_t settings[36] = {0}, patch[28] = {0};
+    memcpy(settings, start, 20);
+    probe_put32(settings + 8, probe_crc32(package, 200));
+    probe_put32(settings + 28, 3);
+    assert(!macro_command(session, io, CMD_MACRO_V3_START, settings, sizeof settings, reply, &size));
+    memcpy(id, reply, 4);
+    memcpy(patch, id, 4);
+    probe_put32(patch + 8, 1);
+    probe_put32(patch + 24, 6);
+    assert(macro_command(session, io, CMD_MODULE_PATCH, patch, sizeof patch, reply, &size) == STATUS_INVALID);
+    probe_put32(patch + 24, 4);
+    assert(!macro_command(session, io, CMD_MODULE_PATCH, patch, sizeof patch, reply, &size));
+    assert(macro_command(session, io, CMD_MODULE_PATCH, patch, sizeof patch, reply, &size) == STATUS_CONFLICT);
+    for (unsigned i = 0; i < 3; ++i) {
+        probe_macro_service(&session->resources, now);
+        now += 10;
+    }
+    assert(!enabled && !watchdog && !alarm_claimed && !probe_macro_active());
+    assert(!macro_command(session, io, CMD_MODULE_EVENTS, id, 4, reply, &size));
+    assert(size == 132 && probe_get32(reply + 32) == 3 && probe_get32(reply + 96) == 4);
+    assert(probe_get32(reply + 56) == 1); // timestamp high word after rollover
+    assert(!macro_command(session, io, CMD_MODULE_METRICS, id, 4, reply, &size));
+    assert(probe_get32(reply) == 3 && probe_get32(reply + 40) == 1 && probe_get32(reply + 56) == 1);
 }
+#include "hil/module_runtime.h"
+uint32_t probe_module_test_call(module_context *context, uint32_t phase) {
+    if (phase == MODULE_STEP) context->services->emit(1, context->parameters[0]);
+    return MODULE_OK;
+}
+
 int main(void) {
     probe_session session = {0};
     assert(probe_authorize_swd(&session, 250, 0));

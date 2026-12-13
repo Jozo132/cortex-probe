@@ -1,0 +1,150 @@
+import { Buffer } from "buffer";
+import { EventEmitter } from "events";
+import { parseMacroV3 } from "./macro-v3.js";
+
+function word(value, min, max, name) {
+    if (!Number.isInteger(value) || value < min || value > max) throw RangeError("Invalid " + name);
+    return value;
+}
+
+function counter(value) {
+    if (typeof value !== "bigint") word(value, 0, Number.MAX_SAFE_INTEGER, "counter");
+    if (value < 0 || value > 0xffffffffffffffffn) throw RangeError("Counter outside uint64");
+    return BigInt(value);
+}
+
+function fields(data, offset, schema, values) {
+    if (Object.keys(values).length !== schema.parameters.length) throw Error("Incorrect parameter count");
+    schema.parameters.forEach(({name, min, max}, i) => {
+        if (!Object.hasOwn(values, name)) throw Error("Missing " + name);
+        data.writeUInt32LE(word(values[name], min, max, name) >>> 0, offset + 4*i);
+    });
+}
+
+export function planModule(schema, {bindings = {}, parameters = {}, periodUs, durationUs = 0, iterations = 0,
+    mode = "renewable", eventOnly = false}) {
+    if (schema.abi !== 4 || !["renewable", "finite", "once"].includes(mode)) throw Error("Invalid Module or mode");
+    if (mode === "once") iterations = 1;
+    if (mode === "finite" && !durationUs && !iterations) throw Error("Missing finite bound");
+    const pins = schema.endpoints.map(name => word(bindings[name], 0, 15, name));
+    if (new Set(pins).size !== pins.length || Object.keys(bindings).length !== pins.length)
+        throw Error("Conflicting or unknown pin binding");
+    const offset = 12 + pins.length + 4 * schema.parameters.length;
+    const data = Buffer.alloc(offset + 16);
+    data.writeUInt32LE(word(periodUs, 1, 0xffffffff, "period"));
+    data[4] = Number(Boolean(eventOnly));
+    data[6] = pins.length;
+    data[7] = schema.parameters.length;
+    data.writeUInt32LE(schema.manifestCrc, 8);
+    data.set(pins, 12);
+    fields(data, 12 + pins.length, schema, parameters);
+    data.writeBigUInt64LE(counter(durationUs), offset);
+    data.writeBigUInt64LE(counter(iterations), offset + 8);
+    return data;
+}
+
+class ModuleRun extends EventEmitter {
+    constructor(probe, schema, id, options) {
+        super();
+        this.probe = probe;
+        this.schema = schema;
+        this.id = id;
+        this.values = {...options.parameters};
+        this.revision = 0;
+        this.key = Buffer.alloc(4);
+        this.key.writeUInt32LE(id);
+        if (options.renewMs) this.renew(options.renewMs);
+    }
+    renew(ms) {
+        this.timer = setTimeout(async () => {
+            try {
+                if ((await this.status()).state !== "running" || this.closed) return;
+                await this.probe.safety.keepalive();
+                if (!this.closed) this.renew(ms);
+            } catch (error) { this.emit("renewalFailed", error); }
+        }, ms);
+    }
+    status() { return this.probe.macros.poll(this.id); }
+    snapshot() { return this.probe.macros.resultsV3(this.id); }
+    send(value) { return this.probe.macros.send(this.id, value); }
+    async metrics() {
+        const d = await this.probe.request(0x667, this.key);
+        if (d.length !== 68) throw Error("Invalid Module metrics");
+        return { tick: d.readBigUInt64LE(0), timeUs: d.readBigUInt64LE(8), busyUs: d.readBigUInt64LE(16),
+            maxStepUs: d.readBigUInt64LE(24), maxJitterUs: d.readBigUInt64LE(32), appliedTick: d.readBigUInt64LE(40),
+            appliedUs: d.readBigUInt64LE(48), revision: d.readUInt32LE(56), dropped: d.readUInt32LE(60), queued: d.readUInt32LE(64) };
+    }
+    async patch({values, tick = 0, timeUs = 0, revision = this.revision}) {
+        const next = {...this.values, ...values};
+        const d = Buffer.alloc(24 + this.schema.parameters.length * 4);
+        d.set(this.key);
+        d.writeUInt32LE(word(revision, 0, 0xffffffff, "revision"), 4);
+        d.writeBigUInt64LE(counter(tick), 8);
+        d.writeBigUInt64LE(counter(timeUs), 16);
+        fields(d, 24, this.schema, next);
+        await this.probe.request(0x665, d);
+        this.values = next;
+        this.revision = revision + 1;
+        return this.revision;
+    }
+    async drain() {
+        const d = await this.probe.request(0x666, this.key);
+        if (d.length < 4 || (d.length - 4) % 32) throw Error("Invalid Module events");
+        const events = [];
+        for (let i = 4; i < d.length; i += 32) {
+            const event = {module: this.schema.name, run: this.id, sequence: d.readUInt32LE(i),
+                revision: d.readUInt32LE(i+4), tick: d.readBigUInt64LE(i+8), timeUs: d.readBigUInt64LE(i+16),
+                type: d.readUInt32LE(i+24), value: d.readUInt32LE(i+28)};
+            events.push(event);
+            this.emit("event", event);
+        }
+        return {dropped: d.readUInt32LE(0), events};
+    }
+    async *events({signal, intervalMs = 20} = {}) {
+        while (!signal?.aborted) {
+            const active = (await this.status()).state === "running";
+            const {events} = await this.drain();
+            yield* events;
+            if (!active && events.length < 31) return;
+            await new Promise(resolve => setTimeout(resolve, intervalMs));
+        }
+    }
+    async stopAndVerifyRelease() {
+        this.closed = true;
+        clearTimeout(this.timer);
+        if ((await this.status()).state === "running") {
+            try { await this.probe.macros.stop(this.id); }
+            catch (e) { if ((await this.status()).state === "running") throw e; }
+        }
+        const status = await this.status();
+        if (status.state === "running" || status.releaseFailed !== false) throw Error("Module release unverified");
+        return status;
+    }
+}
+
+export function modules(probe) {
+    return {
+        get storage() { return probe.bench; },
+        list: probe.macros.list, inspect: probe.macros.inspect, remove: probe.macros.unload,
+        plan: planModule, describe: probe.macros.describeV3,
+        async capabilities() {
+            const d = await probe.request(0x668);
+            if (d.length !== 12 || d.readUInt32LE(0) !== 4) throw Error("Module ABI 4 unavailable");
+            return {abi: 4, services: d.readUInt32LE(4), loadAddress: d.readUInt32LE(8)};
+        },
+        async install(bytes) {
+            const schema = parseMacroV3(bytes);
+            if (schema.abi !== 4 || schema.loadAddress !== (await this.capabilities()).loadAddress)
+                throw Error("Rebuild for the current ABI 4 slot");
+            await probe.macros.load(bytes);
+            return {schema, start: options => this.start(options, schema)};
+        },
+        async start(options, schema) {
+            schema ??= await this.describe();
+            if (options.renewMs !== undefined) word(options.renewMs, 0, 29999, "renewal interval");
+            const d = await probe.request(0x662, planModule(schema, options));
+            if (d.length !== 4 || !d.readUInt32LE(0)) throw Error("Invalid Module run");
+            return new ModuleRun(probe, schema, d.readUInt32LE(0), options);
+        }
+    };
+}

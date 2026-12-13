@@ -5,6 +5,7 @@ import { EventEmitter } from "events";
 import { Buffer } from "buffer";
 import { Decoder, encode, MAX_PAYLOAD, crc32 } from "./wire.js";
 import { parseMacroV3 } from "./macro-v3.js";
+import { modules } from "./modules.js";
 import { centerSequence } from "./center-sequence.js";
 
 /** @typedef {{write(data: Uint8Array): Promise<void>, onData(fn: (data: Uint8Array) => void): void,
@@ -563,7 +564,7 @@ export class CortexProbe extends EventEmitter {
             throw new RangeError("Invalid macro package size");
         }
         const image = Buffer.from(modulePackage);
-        if (image.toString("ascii", 0, 4) === "MAC3") {
+        if (["MAC3", "MOD4"].includes(image.toString("ascii", 0, 4))) {
             const schema = parseMacroV3(image);
             if (image.length !== image.readUInt32LE(60) + schema.codeBytes + schema.initialBytes)
                 throw new Error("Incomplete ABI 3 package");
@@ -588,12 +589,12 @@ export class CortexProbe extends EventEmitter {
 
     async #inspectMacro(/** @type {number} */ command) {
         const data = await this.request(command);
-        if (command === 0x0640 && data.length === 72 && data.toString("ascii", 8, 12) === "MAC3") {
+        if (command === 0x0640 && data.length === 72 && ["MAC3", "MOD4"].includes(data.toString("ascii", 8, 12))) {
             const manifest = await this.request(0x0661);
             if (manifest.length < 64 || data.subarray(8).some((byte, index) => byte !== manifest[index]))
                 throw new Error("Macro changed during inspection");
             const schema = parseMacroV3(manifest);
-            return { loadAddress: schema.loadAddress, abi: 3, imageLimit: 65536,
+            return { loadAddress: schema.loadAddress, abi: schema.abi ?? 3, imageLimit: 65536,
                 module: { ...schema, access: schema.capability === 4 || schema.capability === 8 ? "cooperative" : "observe",
                     capability: schema.capability === 8 ? "hil" : schema.capability === 4 ? "timed-digital" : schema.capability === 2 ? "timestamped-edges" : "passive-digital",
                     imageBytes: schema.codeBytes, crc32: data.readUInt32LE(56) } };
@@ -891,6 +892,7 @@ export class CortexProbe extends EventEmitter {
         stop: async (/** @type {number} */ id) => { await this.request(0x0646, macroRunId(id)); },
         unload: async () => { await this.request(0x0647); }
     };
+    modules = modules(this);
 
     /** @param {number} kind @param {string} name @param {Uint8Array} payload */
     async #benchPut(kind, name, payload) {
@@ -962,7 +964,7 @@ export class CortexProbe extends EventEmitter {
         putModule: async (/** @type {string} */ name, /** @type {Uint8Array} */ payload) => {
             if (!(payload instanceof Uint8Array) || payload.length < 66) throw new RangeError("Invalid macro package");
             const data = Buffer.from(payload);
-            if (data.toString("ascii", 0, 4) === "MAC3") {
+            if (["MAC3", "MOD4"].includes(data.toString("ascii", 0, 4))) {
                 const schema = parseMacroV3(data);
                 if (schema.name !== name || data.length !== data.readUInt32LE(60) + schema.codeBytes + schema.initialBytes)
                     throw new Error("Macro identity or package length mismatch");

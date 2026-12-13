@@ -5,6 +5,8 @@
 #include "scheduler/edge_capture.h"
 #if PROBE_HIL_EXPERIMENTAL
 #include "hil/rp2350.h"
+#include "hil/module_runtime.h"
+#include "diagnostics/internal.h"
 #endif
 #if PROBE_MACRO_PERSISTENCE
 #include "macro/store.h"
@@ -169,12 +171,30 @@ bool probe_macro_active(void) {
 }
 
 #if PROBE_HIL_EXPERIMENTAL
+static bool is_module(void) { return probe_get16(manifest + 4) == 4; }
+
+#ifndef PROBE_MACRO_NATIVE_TEST
+static uint32_t worker_entry(uint32_t phase) {
+    uintptr_t entry = (uintptr_t)(memory.image + probe_get32(manifest + 36)) | 1u;
+    return ((uint32_t (*)(module_context *, uint32_t))entry)(&instance.context, phase);
+}
+#endif
+
+uint32_t module_invoke(uint32_t phase) {
+#ifdef PROBE_MACRO_NATIVE_TEST
+    extern uint32_t probe_module_test_call(module_context *, uint32_t);
+    return probe_module_test_call(&instance.context, phase);
+#else
+    return probe_worker_call(worker_entry, phase);
+#endif
+}
+
 bool probe_macro_hil_active(void) { return run.hil_owned; }
 
 static uint16_t probe_macro_hil_prepare(const uint8_t *pins, uint32_t pin_count, const uint32_t *parameters,
                                  uint32_t parameter_count, uint32_t manifest_crc, uint16_t *inputs, uint16_t *outputs) {
     if (probe_macro_active() || received) return STATUS_CONFLICT;
-    if (!manifest[0] || probe_get16(manifest + 4) != MACRO_V3_ABI || probe_get16(manifest + 6) != MACRO_V3_HIL)
+    if (!manifest[0] || probe_get16(manifest + 4) < MACRO_V3_ABI || probe_get16(manifest + 6) != MACRO_V3_HIL)
         return STATUS_UNSUPPORTED;
     if (!pins || !inputs || !outputs || pin_count != manifest[52] || parameter_count != manifest[53] ||
         (parameter_count && !parameters)) return STATUS_INVALID;
@@ -244,6 +264,11 @@ bool probe_macro_motion_invoke(uint32_t identity, int direction, uint32_t tick, 
 static void finish(probe_resources *resources, uint8_t result) {
 #if PROBE_HIL_EXPERIMENTAL
     if (run.hil) {
+        if (is_module() && instance.initialized) {
+            // Inhibit physical outputs before running trusted teardown code.
+            (void)probe_hil_rp2350_arm(&hil, 0);
+            module_cleanup();
+        }
         run.hil_release_failed = run.hil_initialized && !probe_hil_rp2350_release(&hil);
         if (!run.hil_release_failed) probe_macro_hil_release();
         run.pending = false;
@@ -291,6 +316,14 @@ static void service_hil(probe_resources *resources) {
     }
     uint64_t now;
     if (!hil_time(&now)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK); return; }
+    if (is_module()) {
+        run.deadline = hil.session->deadline_us;
+        if (instance.duration_end && instance.duration_end <= now && now < run.deadline) {
+            finish(resources, RUN_DONE);
+            return;
+        }
+        if (instance.duration_end && instance.duration_end < run.deadline) run.deadline = instance.duration_end;
+    }
     if (now >= run.deadline) { hil_fail(resources, RUN_TIMEOUT, HIL_ERROR_TIMEOUT); return; }
     if (now < run.hil_next) {
         if (!probe_hil_rp2350_valid(&hil)) hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED);
@@ -309,7 +342,11 @@ static void service_hil(probe_resources *resources) {
     uint16_t inputs, outputs = 0;
     if (!probe_hil_rp2350_sample(&hil, &inputs)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_SAMPLE); return; }
     if (!hil_time(&now)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK); return; }
-    if (!probe_macro_hil_update(inputs & run.hil_inputs, (uint32_t)now, &outputs)) {
+    bool updated = is_module() ?
+        module_update(manifest, run.pins, inputs & run.hil_inputs, &outputs, now, run.hil_next, run.pending, run.message) :
+        probe_macro_hil_update(inputs & run.hil_inputs, (uint32_t)now, &outputs);
+    run.pending = false;
+    if (!updated) {
         hil_fail(resources, RUN_FAILED, HIL_ERROR_MODULE); return;
     }
     if (outputs & ~run.hil_outputs) { hil_fail(resources, RUN_FAILED, HIL_ERROR_OUTPUT_MASK); return; }
@@ -339,6 +376,7 @@ static void service_hil(probe_resources *resources) {
     if (latency > run.hil_max_latency) run.hil_max_latency = latency;
     if (run.offset != UINT32_MAX) ++run.offset;
     run.hil_next = next;
+    if (is_module() && instance.done) finish(resources, RUN_DONE);
 }
 #endif
 
@@ -555,7 +593,7 @@ static void begin_run(uint32_t count, uint32_t parameter, uint64_t deadline, boo
 
 static uint16_t package_header(const uint8_t *package, size_t size, size_t *header) {
     if (!probe_macro_validate(package, size, (uint32_t)(uintptr_t)memory.image)) return STATUS_INVALID;
-    *header = probe_get16(package + 4) == MACRO_V3_ABI ? probe_get32(package + 60) :
+    *header = probe_get16(package + 4) >= MACRO_V3_ABI ? probe_get32(package + 60) :
               probe_get16(package + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
 #if !PROBE_PROFILE_CONNECTED
     if (probe_get16(package + 4) == MACRO_TIMED_ABI) return STATUS_UNSUPPORTED;
@@ -594,7 +632,7 @@ static uint16_t persist(probe_session *session, uint16_t command, uint8_t *reply
     size_t bytes, header;
     if (command == CMD_MACRO_SAVE) {
         if (!manifest[0]) return STATUS_CONFLICT;
-        if (probe_get16(manifest + 4) == MACRO_V3_ABI) return STATUS_UNSUPPORTED;
+        if (probe_get16(manifest + 4) >= MACRO_V3_ABI) return STATUS_UNSUPPORTED;
         header = probe_get16(manifest + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
         bytes = header + probe_get32(manifest + 48);
         memcpy(staging, manifest, header);
@@ -708,7 +746,7 @@ static uint16_t bench_command(probe_session *session, const probe_packet *reques
     if (request->command == CMD_BENCH_SAVE) {
         if (request->size) return STATUS_INVALID;
         if (!manifest[0]) return STATUS_CONFLICT;
-        bool v3 = probe_get16(manifest + 4) == MACRO_V3_ABI;
+        bool v3 = probe_get16(manifest + 4) >= MACRO_V3_ABI;
         size_t header = v3 ? probe_get32(manifest + 60) :
                         probe_get16(manifest + 4) == MACRO_TIMED_ABI ? MACRO_TIMED_HEADER_SIZE : MACRO_HEADER_SIZE;
         size_t bytes = header + (v3 ? probe_get32(manifest + 32) + probe_get32(manifest + 40) : probe_get32(manifest + 48));
@@ -757,6 +795,20 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
     if (request->command >= CMD_BENCH_CAPS && request->command <= CMD_BENCH_PROVISION)
         return bench_command(session, request, reply, size);
 #endif
+#if PROBE_HIL_EXPERIMENTAL
+    if (request->command == CMD_MODULE_CAPS) {
+        if (request->size) return STATUS_INVALID;
+        probe_put32(reply, 4);
+        probe_put32(reply + 4, MODULE_GPIO | MODULE_EVENTS | MODULE_TUNNEL);
+        probe_put32(reply + 8, (uint32_t)(uintptr_t)memory.image);
+        *size = 12;
+        return 0;
+    }
+    if (request->command >= CMD_MODULE_PATCH && request->command <= CMD_MODULE_METRICS) {
+        if (!is_module() || !run.hil || run.state == RUN_NONE) return STATUS_CONFLICT;
+        return module_command(request, reply, size, run.state == RUN_ACTIVE, manifest);
+    }
+#endif
     if (request->command == CMD_MACRO_V3_CAPS) {
         if (request->size) return STATUS_INVALID;
         probe_put32(reply, MACRO_V3_ABI);
@@ -772,7 +824,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
     }
     if (request->command == CMD_MACRO_V3_DESCRIBE) {
         if (request->size) return STATUS_INVALID;
-        if (!manifest[0] || probe_get16(manifest + 4) != MACRO_V3_ABI) return STATUS_CONFLICT;
+        if (!manifest[0] || probe_get16(manifest + 4) < MACRO_V3_ABI) return STATUS_CONFLICT;
         *size = probe_get32(manifest + 60);
         memcpy(reply, manifest, *size);
         return 0;
@@ -838,7 +890,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
         }
         else {
     #if PROBE_HIL_EXPERIMENTAL
-            if (run.hil) return STATUS_UNSUPPORTED;
+            if (run.hil && !is_module()) return STATUS_UNSUPPORTED;
     #endif
             if (run.pending) return STATUS_CONFLICT;
             run.message = probe_get32(data + 4);
@@ -849,16 +901,21 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
     if (probe_macro_active()) return STATUS_CONFLICT;
     switch (request->command) {
         case CMD_MACRO_V3_START: {
-            if (!manifest[0] || probe_get16(manifest + 4) != MACRO_V3_ABI) return STATUS_CONFLICT;
+            if (!manifest[0] || probe_get16(manifest + 4) < MACRO_V3_ABI) return STATUS_CONFLICT;
             if (probe_get16(manifest + 6) == MACRO_V3_HIL) {
 #if PROBE_HIL_EXPERIMENTAL
-                if (session->mode != PROBE_COOPERATIVE || session->stopped || session->dap_owned ||
-                    probe_deadline_reached(session, now)) return STATUS_DENIED;
-                if (request->size < 16 || !data || !probe_get32(data) || probe_get16(data + 4) ||
+                bool module = is_module();
+                bool virtual_only = module && !manifest[52] && session->mode == PROBE_OBSERVE;
+                if ((!virtual_only && session->mode != PROBE_COOPERATIVE) || session->stopped || session->dap_owned ||
+                    (module && manifest[55] && session->loopback) || probe_deadline_reached(session, now)) return STATUS_DENIED;
+                if (request->size < 16 || !data || !probe_get32(data) || probe_get16(data + 4) > (module ? 1 : 0) ||
                     data[6] != manifest[52] || data[7] != manifest[53] ||
-                    request->size != 16u + data[6] + 4u * data[7]) return STATUS_INVALID;
-                uint32_t duration = probe_get32(data + 12 + data[6] + 4u * data[7]);
-                if (!duration || UINT64_MAX - now < duration || now + duration > session->deadline_us) return STATUS_DENIED;
+                    request->size != (module ? 28u : 16u) + data[6] + 4u * data[7]) return STATUS_INVALID;
+                const uint8_t *limits = data + 12 + data[6] + 4u * data[7];
+                uint64_t duration = probe_get32(limits);
+                if (module) duration |= (uint64_t)probe_get32(limits + 4) << 32;
+                if (UINT64_MAX - now < duration || (!module && (!duration || now + duration > session->deadline_us)))
+                    return STATUS_DENIED;
                 uint32_t parameters[MACRO_V3_FIELD_LIMIT];
                 for (uint32_t index = 0; index < data[7]; ++index)
                     parameters[index] = probe_get32(data + 12 + data[6] + 4 * index);
@@ -869,6 +926,13 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 begin_run(0, 0, now + duration, false, reply, size);
                 run.v3 = run.hil = true;
                 run.hil_period = probe_get32(data);
+                if (module) {
+                    module_prepare(run.id, run.hil_period, run.parameters, run.results, manifest[55]);
+                    instance.event_only = data[4];
+                    instance.limit = probe_get32(limits + 8) | ((uint64_t)probe_get32(limits + 12) << 32);
+                    instance.duration_end = duration ? now + duration : 0;
+                    if (!duration || run.deadline > session->deadline_us) run.deadline = session->deadline_us;
+                }
                 run.hil_last = now;
                 run.hil_max_latency = 0;
                 run.hil_overruns = 0;
@@ -975,7 +1039,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
             return 0;
         case CMD_MACRO_START: {
             if (!manifest[0]) return STATUS_CONFLICT;
-            if (probe_get16(manifest + 4) == MACRO_V3_ABI) return STATUS_UNSUPPORTED;
+            if (probe_get16(manifest + 4) >= MACRO_V3_ABI) return STATUS_UNSUPPORTED;
 #if PROBE_PROFILE_CONNECTED
             if (probe_get16(manifest + 4) == MACRO_TIMED_ABI) {
                 if (session->mode != PROBE_COOPERATIVE) return STATUS_DENIED;

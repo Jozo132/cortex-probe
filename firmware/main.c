@@ -212,7 +212,42 @@ static void master_service(uint64_t now) {
     }
 }
 
+#if PROBE_HIL_EXPERIMENTAL
+#include "hil/module_runtime.h"
+static void module_tunnel(void) {
+    module_fifo *rx = &instance.rx, *tx = &instance.tx;
+    instance.context.connected = tud_cdc_n_connected(TUNNEL);
+    if (!instance.context.connected) {
+        rx->count = tx->count = 0;
+        discard_tunnel();
+        return;
+    }
+    uint32_t tail = (rx->first + rx->count) % sizeof rx->bytes;
+    uint32_t room = sizeof rx->bytes - rx->count;
+    if (room > sizeof rx->bytes - tail) room = sizeof rx->bytes - tail;
+    if (room) rx->count += tud_cdc_n_read(TUNNEL, rx->bytes + tail, room);
+    if (tx->count) {
+        uint32_t n = sizeof tx->bytes - tx->first;
+        if (n > tx->count) n = tx->count;
+        n = tud_cdc_n_write(TUNNEL, tx->bytes + tx->first, n);
+        tx->first = (tx->first + n) % sizeof tx->bytes;
+        tx->count -= n;
+        tud_cdc_n_write_flush(TUNNEL);
+    }
+}
+#endif
+
 static void tunnel_service(void) {
+#if PROBE_HIL_EXPERIMENTAL
+    static bool routed;
+    bool route = probe_macro_hil_active() && instance.initialized && (instance.services.features & MODULE_TUNNEL);
+    if (route != routed) discard_tunnel();
+    routed = route;
+    if (route) {
+        module_tunnel();
+        return;
+    }
+#endif
     if (!state.session.loopback || !tud_cdc_n_connected(TUNNEL)) {
         tud_cdc_n_read_flush(TUNNEL);
         return;
@@ -281,7 +316,7 @@ static void watchdog_start(void) {
 }
 
 static void watchdog_service_progress(uint64_t now) {
-    if (watchdog_drive || now >= watchdog_deadline || now < watchdog_next_check) return;
+    if (now >= watchdog_deadline || now < watchdog_next_check) return;
     if (state.recovery_only) {
         watchdog_feed_progress(now);
     } else if (!watchdog_waiting) {
@@ -290,7 +325,12 @@ static void watchdog_service_progress(uint64_t now) {
         probe_core_worker_challenge(++watchdog_challenge);
     } else if (probe_core_worker_answered(watchdog_challenge)) {
         watchdog_waiting = false;
-        watchdog_feed_progress(now);
+        if (watchdog_drive) {
+            // Keep the short drive watchdog. Only the main loop plus a worker
+            // acknowledgement can extend the independent progress deadline.
+            watchdog_deadline = now + WATCHDOG_MS * 1000u;
+            watchdog_next_check = now + WATCHDOG_CHECK_US;
+        } else watchdog_feed_progress(now);
     } else {
         watchdog_mark(PROGRESS_WORKER);
     }

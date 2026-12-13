@@ -22,6 +22,7 @@ if (names.offset + names.size > elf.length) throw new Error("Invalid ELF names")
 const sections = new Map();
 for (let index = 0; index < sectionCount; ++index) {
     const item = section(index);
+    if ([4, 9].includes(item.type) && item.size) throw Error("Unresolved ELF relocations");
     if (!(item.flags & 2)) continue;
     if (item.name >= names.size) throw new Error("Invalid ELF section name");
     const start = names.offset + item.name, end = elf.indexOf(0, start);
@@ -40,11 +41,16 @@ if (!code || code.type !== 1 || code.address !== base || code.size < 2 || code.s
     (zeroed && zeroed.address + zeroed.size > dataBase + 16384) || (initialized && initialized.size > 16384)) {
     throw new Error("ELF does not fit the ABI 3 executable and data slots");
 }
+const module = schema.abi === 4;
+if (module) {
+    if (schema.capture !== "hil" || typeof (schema.tunnel ?? false) !== "boolean") throw Error("Invalid Module services");
+    schema.maxSamples = schema.stackBytes;
+}
 const endpoints = schema.endpoints, parameters = schema.parameters ?? [], results = schema.results ?? [];
 const capability = schema.capture === 'hil' ? 8 : schema.capture === 'timed' ? 4 : schema.capture === 'edges' ? 2 :
     schema.capture === undefined || schema.capture === 'samples' ? 1 : 0;
 if (!Array.isArray(endpoints) || !Array.isArray(parameters) || !Array.isArray(results) ||
-    !capability || !endpoints.length || endpoints.length > (capability === 2 ? 4 : 8) ||
+    !capability || (!module && !endpoints.length) || endpoints.length > (capability === 2 ? 4 : 8) ||
     (capability === 4 && endpoints.length !== 2) || parameters.length > 8 || results.length > 8 ||
     !Number.isInteger(schema.version) || schema.version < 1 || schema.version > 0xffffffff ||
     !Number.isInteger(schema.maxSamples) || schema.maxSamples < 1 || schema.maxSamples > 4096) throw new Error("Invalid ABI 3 schema");
@@ -53,7 +59,8 @@ const writeName = (name, offset) => {
     if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]{1,15}$/.test(name)) throw new Error("Invalid ABI 3 name");
     header.write(name, offset, 'ascii');
 };
-header.write('MAC3'); header.writeUInt16LE(3, 4); header.writeUInt16LE(capability, 6);
+header[55] = Number(module && !!schema.tunnel);
+header.write(module ? 'MOD4' : 'MAC3'); header.writeUInt16LE(module ? 4 : 3, 4); header.writeUInt16LE(capability, 6);
 header.writeUInt32LE(base, 8); header.writeUInt32LE(schema.version, 12); writeName(schema.name, 16);
 header.writeUInt32LE(code.size, 32); header.writeUInt32LE(entry - 1 - base, 36);
 header.writeUInt32LE(initialized?.size ?? 0, 40);

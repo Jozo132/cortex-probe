@@ -4,7 +4,7 @@ enum { GPIO_OWNER = 5 };
 
 bool probe_gpio_release(probe_gpio_lease *lease) {
     if (!lease || !lease->session) return false;
-    if (!lease->io->release(lease->io->context, lease->mask)) {
+    if (lease->mask && !lease->io->release(lease->io->context, lease->mask)) {
         lease->release_pending = true;
         return false;
     }
@@ -33,7 +33,7 @@ bool probe_gpio_acquire_mixed(probe_gpio_lease *lease, probe_session *session, c
     if (!lease || lease->session || !session || session->stopped || session->dap_owned ||
         session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now) ||
         !io || !io->prepare || !io->release || !io->read ||
-        !drive_mask || (observe_mask & drive_mask) || ((observe_mask | drive_mask) & ~UINT32_C(0xffff))) return false;
+        !(observe_mask | drive_mask) || (observe_mask & drive_mask) || ((observe_mask | drive_mask) & ~UINT32_C(0xffff))) return false;
     for (size_t slot = 0; slot < PROBE_RESOURCE_SLOTS; ++slot) {
         if (session->resources.driver[slot] == GPIO_OWNER) return false;
     }
@@ -45,7 +45,7 @@ bool probe_gpio_acquire_mixed(probe_gpio_lease *lease, probe_session *session, c
     }
     if (!probe_claim_resources(&session->resources, GPIO_OWNER, claims, count)) return false;
     *lease = (probe_gpio_lease){.session = session, .io = io, .mask = drive_mask, .observe_mask = observe_mask};
-    if (!io->prepare(io->context, drive_mask)) {
+    if (drive_mask && !io->prepare(io->context, drive_mask)) {
         probe_gpio_release(lease);
         return false;
     }

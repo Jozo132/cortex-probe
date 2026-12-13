@@ -298,6 +298,21 @@ static unsigned core_result(unsigned token, unsigned core) {
     return (token ^ UINT32_C(0xc0235000)) + core;
 }
 
+#if PROBE_HIL_EXPERIMENTAL
+// One producer, one consumer. The drive watchdog remains armed throughout a call.
+static atomic_bool pending;
+static uint32_t (*job)(uint32_t);
+static uint32_t argument, result;
+uint32_t probe_worker_call(uint32_t (*callback)(uint32_t), uint32_t phase) {
+    job = callback;
+    argument = phase;
+    atomic_store_explicit(&pending, true, memory_order_release);
+    __sev();
+    while (atomic_load_explicit(&pending, memory_order_acquire)) __wfe();
+    return result;
+}
+#endif
+
 static void core_worker(void) {
 #if PROBE_MACRO_PERSISTENCE
     flash_safe_execute_core_init();
@@ -307,6 +322,16 @@ static void core_worker(void) {
 #if PROBE_SYSTEM_WATCHDOG
         unsigned challenge = atomic_load_explicit(&progress_request, memory_order_acquire);
         atomic_store_explicit(&progress_reply, challenge, memory_order_release);
+#endif
+#if PROBE_HIL_EXPERIMENTAL
+        if (atomic_load_explicit(&pending, memory_order_acquire)) {
+            uint32_t start = time_us_32();
+            result = job(argument);
+            busy += time_us_32() - start;
+            atomic_store_explicit(&core_busy_us, busy, memory_order_relaxed);
+            atomic_store_explicit(&pending, false, memory_order_release);
+            __sev();
+        }
 #endif
         unsigned token = atomic_load_explicit(&core_request, memory_order_acquire);
         if (token != previous) {
@@ -322,7 +347,12 @@ static void core_worker(void) {
 }
 
 void probe_internal_init(void) {
+#if PROBE_HIL_EXPERIMENTAL
+    static _Alignas(32) uint32_t stack[2048];
+    multicore_launch_core1_with_stack(core_worker, stack, sizeof stack);
+#else
     multicore_launch_core1(core_worker);
+#endif
 }
 
 static uint8_t check_cores(uint32_t *detail) {

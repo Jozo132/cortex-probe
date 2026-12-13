@@ -1,0 +1,7 @@
+{
+    "abi":4, "name":"counter", "version":1, "sources":["counter.c"],
+    "stackBytes":512, "capture":"hil", "endpoints":[],
+    "parameters":[{"name":"increment","type":"u32","min":0,"max":100}],
+    "results":[{"name":"count","type":"u32","min":0,"max":4294967295},
+               {"name":"messages","type":"u32","min":0,"max":4294967295}]
+}

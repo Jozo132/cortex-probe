@@ -32,7 +32,7 @@ target_compile_definitions(probe_capture_sim_tests PRIVATE PROBE_CAPTURE_WORDS=4
 	PROBE_PROFILE_NAME="blackpill-bluepill-profile-a")
 target_compile_options(probe_capture_sim_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_capture_sim COMMAND probe_capture_sim_tests)
-add_executable(probe_macro_tests test_macro.c ../firmware/macro/module.c ../firmware/macro/runtime.c
+add_executable(probe_macro_tests test_macro.c ../firmware/macro/module.c ../firmware/macro/runtime.c ../firmware/hil/module_runtime.c
 			   ../firmware/macro/store.c ../firmware/bench/store.c ../firmware/protocol/wire.c ../firmware/protocol/dispatch.c
 			   ../firmware/resource/manager.c ../firmware/board/gpio_lease.c ../firmware/safety/session.c
 			   ../firmware/scheduler/timing.c)
@@ -100,7 +100,7 @@ target_compile_options(probe_gpio_lease_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_gpio_lease COMMAND probe_gpio_lease_tests)
 
 add_executable(probe_hil_rp2350_tests test_hil_rp2350.c ../firmware/hil/rp2350.c ../firmware/protocol/wire.c
-	../firmware/macro/runtime.c ../firmware/macro/module.c ../firmware/board/gpio_lease.c
+	../firmware/macro/runtime.c ../firmware/hil/module_runtime.c ../firmware/macro/module.c ../firmware/board/gpio_lease.c
 	../firmware/resource/manager.c ../firmware/safety/session.c)
 set_target_properties(probe_hil_rp2350_tests PROPERTIES C_STANDARD 11)
 target_include_directories(probe_hil_rp2350_tests PRIVATE mocks ../firmware)

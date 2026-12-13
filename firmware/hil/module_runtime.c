@@ -1,0 +1,163 @@
+#include "hil/module_runtime.h"
+#include "macro/module.h"
+#include "hil/rp2350.h"
+#include <string.h>
+
+module_runtime instance;
+static module_runtime *const m = &instance;
+
+static void put64(uint8_t *out, uint64_t value) {
+    probe_put32(out, (uint32_t)value);
+    probe_put32(out + 4, (uint32_t)(value >> 32));
+}
+
+static uint64_t get64(const uint8_t *in) {
+    return probe_get32(in) | ((uint64_t)probe_get32(in + 4) << 32);
+}
+
+static bool emit(uint32_t type, uint32_t value) {
+    ++m->sequence;
+    if (m->count == 64) {
+        if (m->dropped != UINT32_MAX) ++m->dropped;
+        return false;
+    }
+    uint8_t *p = m->events[(m->first + m->count++) % 64];
+    probe_put32(p, m->sequence);
+    probe_put32(p + 4, m->context.revision);
+    put64(p + 8, m->context.tick);
+    put64(p + 16, m->context.time_us);
+    probe_put32(p + 24, type);
+    probe_put32(p + 28, value);
+    return true;
+}
+
+static int peek(void) { return m->rx.count ? m->rx.bytes[m->rx.first] : -1; }
+static uint32_t available(void) { return m->rx.count; }
+static uint32_t writable(void) { return m->context.connected ? sizeof m->tx.bytes - m->tx.count : 0; }
+
+static int receive(void) {
+    int value = peek();
+    if (value >= 0) {
+        --m->rx.count;
+        m->rx.first = (m->rx.first + 1) % sizeof m->rx.bytes;
+    }
+    return value;
+}
+
+static bool transmit(uint8_t byte) {
+    if (!writable()) return false;
+    m->tx.bytes[(m->tx.first + m->tx.count++) % sizeof m->tx.bytes] = byte;
+    return true;
+}
+
+void module_prepare(uint32_t id, uint32_t period, uint32_t *parameters, uint32_t *results, bool tunnel) {
+    memset(m, 0, sizeof *m);
+    m->services = (module_services){4, sizeof(module_services),
+        MODULE_GPIO | MODULE_EVENTS | (tunnel ? MODULE_TUNNEL : 0), emit, receive, transmit, peek, available, writable};
+    m->context = (module_context){.services = &m->services, .size = sizeof(module_context),
+        .run_id = id, .period_us = period, .parameters = parameters, .results = results};
+}
+
+void module_cleanup(void) {
+    if (!m->initialized) return;
+    m->initialized = false;
+    module_invoke(MODULE_STOP);
+    module_invoke(MODULE_RESET);
+    module_invoke(MODULE_DESTROY);
+    m->rx.count = m->tx.count = 0;
+    m->context.connected = 0;
+}
+
+bool module_update(const uint8_t *manifest, const uint8_t *pins, uint16_t inputs, uint16_t *outputs,
+                   uint64_t now, uint64_t scheduled, bool message, uint32_t value) {
+    module_context *c = &m->context;
+    c->time_us = now;
+    c->scheduled_us = scheduled;
+    c->message = value;
+    c->has_message = message;
+    uint32_t levels = 0, allowed = 0;
+    for (unsigned i = 0; i < manifest[52]; ++i) {
+        if (inputs & (1u << pins[i])) levels |= 1u << i;
+        if (probe_get32(manifest + 80 + i * 20) == MACRO_V3_TIMED) allowed |= 1u << i;
+    }
+    c->changed = levels ^ c->inputs;
+    c->inputs = levels;
+    bool patch = m->pending && c->tick >= m->patch_tick && now >= m->patch_time;
+    if (patch) {
+        memcpy((void *)c->parameters, m->values, manifest[53] * sizeof(uint32_t));
+        ++c->revision;
+        m->applied_tick = c->tick;
+        m->applied_time = now;
+        m->pending = false;
+        emit(0, c->revision);
+    }
+    if (!m->initialized) {
+        m->initialized = true;
+        if (module_invoke(MODULE_INIT) || module_invoke(MODULE_START)) return false;
+    }
+    if (!m->event_only || !c->tick || c->changed || patch || message || available()) {
+        uint32_t status = module_invoke(MODULE_STEP);
+        if (status > MODULE_DONE || (c->outputs & ~allowed)) return false;
+        m->done = status == MODULE_DONE;
+    }
+    for (unsigned i = 0; i < manifest[52]; ++i)
+        if (c->outputs & (1u << i)) *outputs |= (uint16_t)(1u << pins[i]);
+    uint64_t end = probe_hil_rp2350_now();
+    if (end < now || now < scheduled || c->tick == UINT64_MAX) return false;
+    m->elapsed += end - now;
+    if (end - now > m->maximum) m->maximum = end - now;
+    if (now - scheduled > m->jitter) m->jitter = now - scheduled;
+    if (++c->tick == m->limit) m->done = true;
+    return true;
+}
+
+uint16_t module_command(const probe_packet *r, uint8_t *reply, uint32_t *size, bool active,
+                        const uint8_t *manifest) {
+    const uint8_t *p = r->payload;
+    module_context *c = &m->context;
+    if (r->size < 4 || probe_get32(p) != c->run_id) return STATUS_CONFLICT;
+    if (r->command == CMD_MODULE_PATCH) {
+        if (r->size != 24u + 4u * manifest[53] || !manifest[53]) return STATUS_INVALID;
+        if (!active || m->pending || c->revision == UINT32_MAX || probe_get32(p + 4) != c->revision)
+            return STATUS_CONFLICT;
+        uint64_t tick = get64(p + 8), time = get64(p + 16);
+        if ((tick && tick < c->tick) || (time && time <= c->time_us)) return STATUS_CONFLICT;
+        for (unsigned i = 0; i < manifest[53]; ++i) {
+            const uint8_t *field = manifest + 64 + manifest[52] * 20 + i * 28;
+            uint32_t v = probe_get32(p + 24 + i * 4);
+            uint32_t lo = probe_get32(field + 20), hi = probe_get32(field + 24);
+            if (probe_get32(field + 16) == MACRO_V3_U32 ? v < lo || v > hi :
+                (int32_t)v < (int32_t)lo || (int32_t)v > (int32_t)hi) return STATUS_INVALID;
+            m->values[i] = v;
+        }
+        m->patch_tick = tick;
+        m->patch_time = time;
+        m->pending = true;
+        *size = 0;
+        return 0;
+    }
+    if (r->size != 4) return STATUS_INVALID;
+    if (r->command == CMD_MODULE_EVENTS) {
+        probe_put32(reply, m->dropped);
+        *size = 4;
+        while (m->count && *size + 32 <= PROBE_MAX_PAYLOAD) {
+            memcpy(reply + *size, m->events[m->first], 32);
+            m->first = (m->first + 1) % 64;
+            --m->count;
+            *size += 32;
+        }
+        return 0;
+    }
+    put64(reply, c->tick);
+    put64(reply + 8, c->time_us);
+    put64(reply + 16, m->elapsed);
+    put64(reply + 24, m->maximum);
+    put64(reply + 32, m->jitter);
+    put64(reply + 40, m->applied_tick);
+    put64(reply + 48, m->applied_time);
+    probe_put32(reply + 56, c->revision);
+    probe_put32(reply + 60, m->dropped);
+    probe_put32(reply + 64, m->count);
+    *size = 68;
+    return 0;
+}
