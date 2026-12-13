@@ -1143,3 +1143,28 @@ test("BOOTSEL requires explicit confirmation and waits for an empty acknowledgem
     await handoff;
     await probe.close();
 });
+test("SWD accepts stable non-STM32 debug and memory access ports", async () => {
+    let id = 0x0bb11477;
+    const probe = {
+        system: { info: async () => ({profile:"blackpill-connected"}), capabilities: async () => ({swd:true}) },
+        safety: {keepalive:async()=>{},release:async()=>{}},
+        request: async (command,payload) => {
+            if (command === 0x0401) return Buffer.alloc(5);
+            if (command !== 0x0402) return Buffer.alloc(0);
+            const reply=Buffer.alloc(5);
+            if (!payload[0] && payload[1]) {
+                const value=payload[2]===0 ? id : payload[2]===4 ? 0xa0000000 : 0x04770021;
+                reply.writeUInt32LE(value,1);
+            }
+            return reply;
+        }
+    };
+    const memory=new SwdMemory(probe);
+    await memory.open();
+    assert.equal(memory.debugPortId,0x0bb11477);
+    assert.equal(memory.accessPortId,0x04770021);
+    await memory.recover();
+    id=0x1ba01477;
+    await assert.rejects(memory.recover(),/changed during recovery/);
+    await memory.close();
+});

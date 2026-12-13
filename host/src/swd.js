@@ -22,10 +22,14 @@ export class SwdMemory {
         this.clockReductions = 0;
         this.adaptiveClock = false;
         this.opened = false;
+        this.debugPortId = undefined;
+        this.accessPortId = undefined;
     }
 
     /** @param {{halfPeriodUs?: number, clockHz?: number}} [options] */
     async open({ halfPeriodUs, clockHz } = {}) {
+        this.debugPortId = undefined;
+        this.accessPortId = undefined;
         const info = await this.probe.system.info();
         const capabilities = await this.probe.system.capabilities();
         if (!["blackpill-bluepill-profile-a", "blackpill-connected"].includes(info.profile) || capabilities.swd !== true) {
@@ -60,7 +64,9 @@ export class SwdMemory {
                     await this.recover(error);
                     id = await this.rawTransfer(false, true, 0);
                 }
-                if (id !== 0x1ba01477) throw new Error("Unexpected or unstable SWD debug port ID");
+                if (!id || id === 0xffffffff || !(id & 1) || (this.debugPortId !== undefined && id !== this.debugPortId))
+                    throw new Error("Invalid or unstable SWD debug port ID");
+                this.debugPortId = id;
             }
             await this.transfer(false, false, 0, 0x1e);
             await this.transfer(false, false, 4, 0x50000000);
@@ -74,7 +80,9 @@ export class SwdMemory {
             if (!powered) throw new Error("SWD debug power-up did not complete");
             await this.transfer(false, false, 8, 0xf0);
             await this.transfer(true, true, 12);
-            if (await this.transfer(false, true, 12) !== 0x14770011) throw new Error("Unexpected STM32 memory access port ID");
+            this.accessPortId = await this.transfer(false, true, 12);
+            if (!this.accessPortId || this.accessPortId === 0xffffffff || (this.accessPortId & 15) !== 1)
+                throw new Error("Unsupported memory access port ID");
             await this.transfer(false, false, 8, 0);
         } catch (error) {
             try { await this.close(); }
@@ -131,7 +139,9 @@ export class SwdMemory {
             const selected = await this.probe.request(0x0401);
             if (selected.length !== 5 || selected[0]) throw new Error("SWD resynchronization failed");
             try {
-                if (await this.rawTransfer(false, true, 0) !== 0x1ba01477) throw new Error("SWD debug port changed during recovery");
+                const id = await this.rawTransfer(false, true, 0);
+                if (!id || id === 0xffffffff || !(id & 1) || (this.debugPortId !== undefined && id !== this.debugPortId))
+                    throw new Error("SWD debug port changed during recovery");
                 break;
             } catch (error) {
                 if (!shouldReduce || !(error instanceof SwdTransferError) || ![1, 3, 4].includes(error.status)) throw error;
