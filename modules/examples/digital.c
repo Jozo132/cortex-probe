@@ -7,6 +7,7 @@ uint32_t module_main(module_context *c, uint32_t phase) {
     if (c->has_message && c->message == 1) return MODULE_ERROR;
     bool level;
     if (!module_gpio_read(c, 0, &level)) return MODULE_ERROR;
+    if (module_route_events(c) & MODULE_INPUT_GAP) input.level = level;
     if (pulse_sample(&input, level, c->time_us)) c->services->emit(1, input.count);
     if (!module_gpio_write(c, 1, (input.level ^ c->parameters[0]) != 0)) return MODULE_ERROR;
     c->results[0] = input.count;

@@ -91,6 +91,7 @@ function parseRouteCapabilities(data) {
         ...(features & 4 ? {transactions:true} : {}),
         ...(features & 8 ? {splitPair:true} : {}),
         ...(features & 16 ? {idleStream:true} : {}),
+        ...(features & 32 ? {captureMigration:true} : {}),
         unitTested:Boolean(qualification & 1),siliconQualified:Boolean(qualification & 2)};
 }
 
@@ -198,7 +199,7 @@ class ModuleRun extends EventEmitter {
     }
     async routeRequest(options, prepare) {
         if (this.closed) throw Error("Module run is closed");
-        if ((this.schema.edges && !this.schema.stream) || this.schema.devices?.length)
+        if (this.schema.devices?.length)
             throw Error("Live rebind requires digital GPIO or an idle pair stream");
         const routingPlan = options.plan ?? null;
         if (routingPlan?.requiresRewiring && options.confirmRewiring !== true)
@@ -206,8 +207,10 @@ class ModuleRun extends EventEmitter {
         const bindings = routingPlan ? routePlanBindings(this.schema, routingPlan) : options.bindings ?
             {...this.bindings,...options.bindings} : options;
         let caps;
-        if (routingPlan || prepare || this.schema.stream) {
+        if (routingPlan || prepare || this.schema.stream || this.schema.edges) {
             caps = await readRouteCapabilities(this.probe);
+            if (this.schema.edges && !this.schema.stream && !caps.captureMigration)
+                throw Error("Firmware lacks capture migration");
             if (this.schema.stream && !caps.idleStream) throw Error("Firmware lacks idle stream migration");
             validateFirmwareRoute(this.schema, bindings, caps, {warmRebind:true});
             if (prepare && !caps.transactions) throw Error("Firmware lacks route transactions");

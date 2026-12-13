@@ -236,6 +236,10 @@ test("One M33 image migrates across recorded GPIO fixtures without resetting par
         assert.equal(frames.at(-1).revision,1);
         assert.equal(frames.at(-1).results.edges,2);
         assert.equal(frames.at(-1).fixture.name,"second");
+        const switched = await replayModule({...backend,trace:[{gpioInputs:0},
+            {gpioInputs:131072,rebind:{revision:0,routing:next}}]});
+        assert.equal(switched.frames[1].results.edges,0);
+        assert.equal(switched.frames[1].gpioOutputs,2147483648);
         await assert.rejects(replayModule({...backend,trace:[...trace,trace[2]]}),/Stale replay/);
     } finally { rmSync(directory,{recursive:true,force:true}); }
 });

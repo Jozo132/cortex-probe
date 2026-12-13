@@ -51,14 +51,14 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
         };
         for (let i = 0; i < bytes.length - header; ++i)
             e.cortex_emu_write8(h, base + i + (i >= schema.codeBytes ? 81920 - schema.codeBytes : 0), bytes[header+i]);
-        [services,120,1].forEach((value,i) => write(ctx + 4*i,value));
+        [services,128,1].forEach((value,i) => write(ctx + 4*i,value));
         write(ctx+40,periodUs);
         write(ctx+48,params);
         write(ctx+52,results);
         write(ctx+108,schema.endpoints.length);
         write(ctx+112,schema.endpointDirections.reduce((mask,direction,index)=>mask | (direction==="input" ? 1<<index : 0),0));
         write(ctx+116,schema.endpointDirections.reduce((mask,direction,index)=>mask | (direction==="output" ? 1<<index : 0),0));
-        [4,56,256 | (schema.stream ? 128 : 0) | (schema.tunnel ? 7 : 3) | (schema.edges ? 8 : 0) |
+        [4,56,768 | (schema.stream ? 128 : 0) | (schema.tunnel ? 7 : 3) | (schema.edges ? 8 : 0) |
             schema.devices.reduce((mask,d)=>mask | (d.kind==="uart"?16:d.kind==="pwm"?32:64),0)].forEach((value,i) => write(services + 4*i,value));
         const calls = schema.stream ? 11 : 6;
         for (let i=0; i<calls; ++i) write(services+12+4*i,done+3+2*i);
@@ -177,7 +177,7 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
             const change = sample.rebind;
             let migrated = false;
             if (change) {
-                if (!gpios || !tick || (schema.edges && !schema.stream) || schema.devices.length)
+                if (!gpios || !tick || schema.devices.length)
                     throw Error("Unsupported replay migration");
                 if (change.revision !== routeRevision) throw Error("Stale replay routing revision");
                 const candidate = change.routing ? planModuleIO(schema,change.routing) : change.plan;
@@ -210,7 +210,12 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
             const data = encode(values);
             schema.parameters.forEach((f,i) => write(params+4*i,data.readUInt32LE(12+schema.endpoints.length+4*i)));
             if (schema.edges) {
-                edgeQueue = edgeQueue.slice(cursor).concat(sample.edges ?? []);
+                edgeQueue = edgeQueue.slice(cursor);
+                if (migrated && !schema.stream) {
+                    for (const [port,direction] of schema.endpointDirections.entries())
+                        if (direction === "input") edgeQueue.push({port,level:(inputs>>>port)&1,offsetUs:0});
+                }
+                edgeQueue = edgeQueue.concat(sample.edges ?? []);
                 cursor = 0;
                 const counts = new Map();
                 for (const edge of edgeQueue) {
@@ -221,6 +226,8 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
                 }
                 drainEdges();
             }
+            write(ctx+120,routeRevision);
+            write(ctx+124,migrated ? 3 : 0);
             write(ctx+56,inputs);
             write(ctx+64,migrated ? 0 : inputs ^ previous);
             write(ctx+68,sample.message ?? 0);

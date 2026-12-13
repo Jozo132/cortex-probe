@@ -55,7 +55,7 @@ void module_prepare(uint32_t id, uint32_t period, uint32_t *parameters, uint32_t
                     const probe_hil_route *route) {
     memset(m, 0, sizeof *m);
     m->services = (module_services){4, sizeof(module_services),
-        MODULE_GPIO | MODULE_LOGICAL_GPIO | MODULE_EVENTS | (tunnel ? MODULE_TUNNEL : 0),
+        MODULE_GPIO | MODULE_LOGICAL_GPIO | MODULE_ROUTE_EVENTS | MODULE_EVENTS | (tunnel ? MODULE_TUNNEL : 0),
         emit, receive, transmit, peek, available, writable, NULL, NULL, NULL, NULL, NULL};
     m->context = (module_context){.services = &m->services, .size = sizeof(module_context),
         .run_id = id, .period_us = period, .parameters = parameters, .results = results,
@@ -76,6 +76,8 @@ bool module_rebind_baseline(const uint8_t *manifest, const probe_hil_route *rout
 }
 
 uint16_t module_capture_start(probe_session *session, const uint8_t *manifest, const probe_hil_route *route) {
+    if (m->capturing) return STATUS_CONFLICT;
+    m->edge_ports = 0;
     uint8_t channels[EDGE_CAPTURE_LIMIT];
     if (!route || route->port_count != manifest[52]) return STATUS_INVALID;
     for (unsigned i = 0; i < manifest[52]; ++i) {
@@ -84,6 +86,7 @@ uint16_t module_capture_start(probe_session *session, const uint8_t *manifest, c
         m->ports[m->edge_ports] = (uint8_t)i;
         channels[m->edge_ports++] = route->endpoint_gpio[i];
     }
+    m->capture_epoch = probe_hil_rp2350_now();
     uint16_t status = probe_edge_stream_start(session, channels, m->edge_ports);
     if (status) return status;
     m->capturing = true;
@@ -99,6 +102,8 @@ uint8_t module_capture_service(void) {
         uint8_t state = probe_edge_stream_next(&endpoint, &level, &stamp);
         if (state != EDGE_CAPTURE_INITIAL && state != EDGE_CAPTURE_EDGE) return state;
         if (!endpoint || endpoint > m->edge_ports || m->context.edge_count == 64) return EDGE_CAPTURE_OVERFLOW;
+        // Preserve zero as the initial-level marker on every new channel.
+        if (state == EDGE_CAPTURE_EDGE) stamp += m->capture_offset;
         // Order observations within this batch, breaking ties by logical port.
         module_edge item = {stamp, m->ports[endpoint - 1], level};
         unsigned n = m->context.edge_count++;
@@ -155,7 +160,7 @@ bool module_update(const uint8_t *manifest, const probe_hil_route *route, uint32
     }
     bool received = false;
     for (uint32_t i = 0; i < c->device_count; ++i) received |= c->devices[i].rx_count != 0;
-    if (received || !m->event_only || !c->tick || c->changed || c->edge_count || patch || message || available()) {
+    if (c->route_events || received || !m->event_only || !c->tick || c->changed || c->edge_count || patch || message || available()) {
         uint32_t status = module_invoke(MODULE_STEP);
         if (status > MODULE_DONE || (c->outputs & ~c->output_ports)) return false;
         m->done = status == MODULE_DONE;
@@ -168,6 +173,7 @@ bool module_update(const uint8_t *manifest, const probe_hil_route *route, uint32
     m->elapsed += end - wall_start;
     if (end - wall_start > m->maximum) m->maximum = end - wall_start;
     if (now - scheduled > m->jitter) m->jitter = now - scheduled;
+    c->route_events = 0;
     c->edge_count = 0;
     if (++c->tick == m->limit) m->done = true;
     return true;

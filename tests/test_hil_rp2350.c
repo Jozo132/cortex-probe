@@ -118,7 +118,7 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
     assert(size == 24 && probe_get32(reply) == 1 && probe_get32(reply + 4) == 24);
     assert(probe_get32(reply + 8) == 0xffff && probe_get32(reply + 12) == PROBE_HIL_ROUTE_PORT_LIMIT);
     assert(probe_get32(reply + 16) ==
-           (PROBE_HIL_ROUTE_CAP_DIGITAL | PROBE_HIL_ROUTE_CAP_WARM_REBIND | PROBE_HIL_ROUTE_CAP_TRANSACTION));
+           (PROBE_HIL_ROUTE_CAP_DIGITAL | PROBE_HIL_ROUTE_CAP_WARM_REBIND | PROBE_HIL_ROUTE_CAP_TRANSACTION | PROBE_HIL_ROUTE_CAP_CAPTURE));
     assert(probe_get32(reply + 20) == PROBE_HIL_ROUTE_QUAL_UNIT_TESTED);
     assert(!macro_command(session, io, CMD_MACRO_V3_CAPS, NULL, 0, reply, &size));
     uint8_t *package = upload + 4;
@@ -303,6 +303,9 @@ uint32_t probe_module_test_call(module_context *context, uint32_t phase) {
         module_last_time = module_time_delta = 0;
     }
     if (phase == MODULE_STEP) {
+        assert(context->route_revision == context->tick);
+        if (context->tick) assert(module_route_events(context) & MODULE_ROUTE_CHANGED);
+        if (context->tick == 1) assert(module_route_events(context) & MODULE_ROUTE_ROLLBACK);
         ++module_application_steps;
         assert(module_application_steps == context->tick + 1);
         module_last_changed = context->changed;

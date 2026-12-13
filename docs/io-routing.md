@@ -428,3 +428,28 @@ without a physical gap or receiver approval. Edges may identify a GPIO
 instead of a logical port and supply ticks in quarter microseconds.
 A stream can drain multiple 512-entry batches within a callback. Replay
 rejects a per-input backlog of 1024 or more records.
+
+## Capture and logical SDK after 7d41be3
+
+Feature bit 32 adds standalone timestamp migration. The old queue must
+be empty. Each new channel reports an initial level at timestamp zero,
+then uses an accumulated active-capture offset. The A2 CLI campaign with
+io-tx4 exchanged the two input channels of the edges Module every eight
+ticks for ten changes at a 5000 µs period. Release-to-activation intervals
+ranged from 225 to 276 µs. No overruns occurred and stop verified release.
+Inputs were quiet. Events during reacquisition cannot be reconstructed.
+
+Route-aware ABI 4 images can call module_route_events() during a step.
+A successful change sets MODULE_ROUTE_CHANGED and MODULE_INPUT_GAP.
+A restored route sets MODULE_ROUTE_ROLLBACK and MODULE_INPUT_GAP.
+Flags accumulate until the next callback. The route_revision field is
+valid with MODULE_ROUTE_EVENTS and a full-size context. The digital
+example rebases its pulse level after a gap. Older binaries retain the
+original field offsets and receive no extra lifecycle phase.
+
+Use modules/include/logical.h for sampled STEP/DIR and Gray pairs. Pair
+IDs name logical ports. The axis example uses the sampled decoder.
+modules/include/module.h provides UART batch access, PWM duty in units
+of 0.01 percent, queued SPI transmission and timestamp/stream access.
+A successful enqueue does not imply a completed transaction. Receive
+words arrive in a later device batch.

@@ -16,6 +16,7 @@ typedef struct {
     module_edge edges[MODULE_STREAM_BATCH];
     uint8_t ports[4], edge_ports;
     bool capturing;
+    uint64_t capture_epoch, capture_offset;
     uint64_t limit, duration_end, elapsed, maximum, jitter;
     uint64_t patch_tick, patch_time, applied_tick, applied_time;
     uint32_t values[8], sequence, dropped;
