@@ -81,6 +81,23 @@ test("relative timing preserves trigger phase and includes drifted edges outside
     assert.equal(compare(100, 5120, 5593).verdict, "inconclusive");
 });
 
+test("extended carrier capture observes late tail edges without relaxing timing bounds", async () => {
+    const { compareCarrierTiming } = await import("../tools/carrier-reference.mjs");
+    const vector = { capture: { count: 4000, mask: 0x100 }, uncertainty: 6.8,
+        frames: Array(5), rate: 20000,
+        expectedLines: [{ pin: 8, edges: [[1592, false], [1600, true]] }] };
+    const timing = compareCarrierTiming(vector, [
+        { length: 4040, value: 0x100 }, { length: 20, value: 0 }, { length: 68, value: 0x100 }
+    ], 4128, 20000000);
+    assert.equal(timing.verdict, "fail");
+    assert.equal(timing.firstIssue.reason, undefined);
+    assert.equal(timing.checkedEdges, 1);
+    assert.equal(timing.firstIssue.pin, 8);
+    assert.equal(timing.firstIssue.expected[0], 1592);
+    assert.equal(timing.firstIssue.observed[0], 1616);
+    assert.ok(timing.firstIssue.residual > timing.firstIssue.bound + vector.uncertainty);
+});
+
 test("five-line capture plan admits a fast window and rejects a sweep that exceeds the DMA buffer", async () => {
     const fixture = JSON.parse(await readFile(new URL("../../targets/stm32f103c8/sram-agent/carrier-fixture.json", import.meta.url)));
     const plan = carrierCapturePlan(fixture, 4096, { hz: 4000000, durationUs: 300 });

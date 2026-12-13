@@ -143,8 +143,10 @@ export function compareCarrierTiming(vector, runs, count, sampleHz) {
     const { capture, expectedLines, uncertainty, frames } = vector;
     const ticksPerSample = 8000000 / sampleHz;
     const end = capture.count * ticksPerSample;
+    const acquisitionEnd = count * ticksPerSample;
     const edges = synchronousEdges(runs, count, capture.mask);
     const visible = tick => tick > uncertainty && tick < end - uncertainty;
+    const acquired = tick => tick > uncertainty && tick < acquisitionEnd - uncertainty;
     const lines = expectedLines.map(({ pin, edges: expected }) => ({ pin,
         expected: expected.map(([tick, level], index) => [tick, level, Math.floor(index / 2)]).filter(([tick]) => visible(tick)),
         observed: edges.filter(edge => edge.changed & (1 << pin))
@@ -163,12 +165,12 @@ export function compareCarrierTiming(vector, runs, count, sampleHz) {
     let topology, failure, borderline, maxResidualTicks = 0, checkedEdges = 0;
     const paired = new Map();
     for (const { pin, expected, observed } of lines) {
-        const measured = observed.filter(([tick]) => visible(tick / scale));
+        const measured = observed.filter(([tick]) => acquired(tick));
         const matches = new Map();
         paired.set(pin, matches);
-        for (let index = 0; index < Math.max(expected.length, measured.length); ++index) {
+        for (let index = 0; index < expected.length; ++index) {
             const want = expected[index], got = measured[index];
-            if (!want || !got || want[1] !== got[1]) {
+            if (!got || want[1] !== got[1]) {
                 topology ??= { pin, expected: want, observed: got, reason: 'edge topology' };
                 break;
             }
@@ -181,6 +183,9 @@ export function compareCarrierTiming(vector, runs, count, sampleHz) {
             if (residual - bound > uncertainty) failure ??= detail;
             else if (residual + bound > uncertainty) borderline ??= detail;
         }
+        const extra = measured[expected.length];
+        if (extra && extra[0] / scale < end - uncertainty)
+            topology ??= { pin, expected: undefined, observed: extra, reason: 'edge topology' };
     }
     const deadTicks = vector.carrier?.deadTicks;
     const deadTime = [];

@@ -91,7 +91,8 @@ async function exercise(vector, attempt) {
             await probe.gpio.receive(capture.mask);
             try {
                 const { capacityWords } = await probe.capture.limits();
-                acquisition = extendCarrierCapture(capture, capacityWords, frames.length > 5 || (a2 && rate === 1000) ? 128 : 0);
+                acquisition = extendCarrierCapture(capture, capacityWords,
+                    frames.length > 5 || alignment === 'edge' || (a2 && rate === 1000) ? 128 : 0);
                 await probe.capture.start(acquisition);
                 await memory.write32(addresses.resultAddress + 24, 1);
                 do {
@@ -114,23 +115,29 @@ async function exercise(vector, attempt) {
     const fixtureStatus = result.result.readUInt32LE(28);
     const emitted = result.result.readUInt32LE(36);
     const captureState = status?.state;
+    const ticksPerSample = 8000000 / (status?.sampleHz ?? vector.sampleHz);
+    const expectedVisible = ([tick]) => tick > uncertainty && tick < capture.count * ticksPerSample - uncertainty;
     let divergence;
     let matchingTopology = captureState === 'done';
     const lines = [];
     if (captureState === 'done') {
-        const ticksPerSample = 8000000 / status.sampleHz;
-        const visible = ([tick]) => tick > uncertainty && tick < capture.count * ticksPerSample - uncertainty;
+        const acquiredVisible = ([tick]) => tick > uncertainty && tick < acquisition.count * ticksPerSample - uncertainty;
         const observed = synchronousEdges(runs, acquisition.count, capture.mask);
         for (const { pin, edges } of expectedLines) {
-            const wanted = edges.map(([tick, level], index) => [tick, level, Math.floor(index / 2)]).filter(visible);
+            const wanted = edges.map(([tick, level], index) => [tick, level, Math.floor(index / 2)]).filter(expectedVisible);
             const measured = observed.filter(edge => edge.changed & (1 << pin))
-                .map(edge => [edge.index * ticksPerSample, Boolean(edge.levels & (1 << pin))]).filter(visible);
-            for (let edge = 0; edge < Math.max(wanted.length, measured.length); edge++) {
+                .map(edge => [edge.index * ticksPerSample, Boolean(edge.levels & (1 << pin))]).filter(acquiredVisible);
+            for (let edge = 0; edge < wanted.length; edge++) {
                 const expected = wanted[edge], actual = measured[edge];
-                if (!expected || !actual || expected[1] !== actual[1]) matchingTopology = false;
-                if (!expected || !actual || expected[1] !== actual[1] || Math.abs(expected[0] - actual[0]) > uncertainty) {
+                if (!actual || expected[1] !== actual[1]) matchingTopology = false;
+                if (!actual || expected[1] !== actual[1] || Math.abs(expected[0] - actual[0]) > uncertainty) {
                     divergence ??= { rate, seed, frame: expected?.[2] ?? null, pin, expected, actual, uncertainty };
                 }
+            }
+            const extra = measured[wanted.length];
+            if (extra && extra[0] < capture.count * ticksPerSample - uncertainty) {
+                matchingTopology = false;
+                divergence ??= { rate, seed, frame: null, pin, expected: undefined, actual: extra, uncertainty };
             }
             lines.push({ pin, expected: wanted, observed: measured });
         }
@@ -141,7 +148,8 @@ async function exercise(vector, attempt) {
     const pass = (timing?.verdict === 'pass') || (!timing && nominalPass);
     await write({ rate, seed, alignment, dtg: carrier.dtg, actualHz: carrier.actualHz, attempt, captureState,
         sampleHz: status?.sampleHz, overrun: captureState === 'overflow', fixtureStatus, emitted, lines, divergence, nominalPass, timing, pass,
-        clockDiagnostic: complete ? carrierClockDiagnostic(lines, status.sampleHz, uncertainty) : null,
+        clockDiagnostic: complete ? carrierClockDiagnostic(lines.map(line => ({ ...line,
+            observed: line.observed.filter(expectedVisible) })), status.sampleHz, uncertainty) : null,
         capture: { frozenCount: capture.count, acquisition, count: status?.count, divisor256: status?.divisor256 }, runs,
         boundaryCycles: frames.map((_, frame) => result.result.readUInt32LE(232 + 4 * frame)),
         cleanup: result.cleanup });

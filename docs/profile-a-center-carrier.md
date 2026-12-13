@@ -11,7 +11,7 @@ This is a fixture and reference milestone, not a silicon qualification. The chec
 | W_H | CH3 | PA10, pin 31 | D10 / GP10 |
 | W_L | CH3N | PB1, pin 19 | Not wired |
 
-**Profile A2** is the reported wiring variant that moves D11/GP11 from PB6 to PB1 (package pin 19) for W_L/CH3N. It has its own [wiring policy](../host/targets/blue-pill-rp2350a-a2.json) and [carrier fixture](../targets/stm32f103c8/sram-agent/carrier-fixture-a2.json). The table, default runner modes, and recorded HIL results still refer to Profile A. Do not run the Profile A physical tests on the swapped harness.
+**Profile A2** is the reported wiring variant that moves D11/GP11 from PB6 to PB1 (package pin 19) for W_L/CH3N. It has its own [wiring policy](../host/targets/blue-pill-rp2350a-a2.json) and [carrier fixture](../targets/stm32f103c8/sram-agent/carrier-fixture-a2.json). The table and default runner modes refer to Profile A; Profile A2 physical results are recorded below. Do not run the Profile A physical tests on the swapped harness.
 
 For A2 forward capture, use the generic probe build (`PROBE_PROFILE=blackpill-connected`, `PROBE_BUILD_ID=carrier-runtime-pinout`) and build the STM32 SRAM agent with the `carrier-a2` Make target. Generate a six-channel baseline with `--profile-a2-forward` in the replay script. The runner's `--validate-a2` mode checks the mapping, exact agent and observer hashes, and six-channel mask without touching hardware. Live mode (`--authorized-bench-a2`) uploads the map and verifies readback before arming. Start with `--smoke` only after verifying continuity to PB1, isolation from PB6, common ground, and a disconnected power stage. Do not use the legacy reverse runner with this harness: its receiver admission checks PB6, not PB1. Runtime routed stimulus is tested in emulation only and still needs an A2 receiver fixture that locks the intended data pins as inputs.
 
@@ -27,6 +27,37 @@ The follow-up A2 forward qualification uses 15 vectors generated and checked in 
 | 20 kHz edge-aligned control | Fail in both attempts; first GP8 fall about 2.4 us late. |
 
 Use `--short` for the four short center-aligned cases independently of the edge-aligned control. The latest short run had no overrun, verified observer restoration, and left all 16 probe data pins passive. These results establish relative edge timing for the tested center-aligned cases and positive gaps for the short 20 kHz controls, not calibrated absolute frequency, pad skew, or dead-time tolerance beyond the stated sample bounds. Physical reverse operation remains untested.
+
+## Physical repeat, 2026-12-13
+
+The A2 probe ran `carrier-runtime-pinout` on `blackpill-connected`; the STM32F103C8T6 UID was `1f0037000831343039303142`. The pinned SRAM agent, observer, and frozen 15-vector baseline matched their expected SHA-256 values. The probe installer verified a full 4 MiB pre-flash readback, preserved sectors outside the UF2 image, and verified the flashed image. The STM32 observer was re-flashed and read back exactly; the previous STM32 flash contents were not backed up. No power stages were connected.
+
+All 15 distinct baseline vectors were exercised across the full and short runs, with 19 acquisitions plus a separate passing smoke vector. Twelve vectors passed, two long 1 kHz sweeps were inconclusive, and the 20 kHz edge-aligned control failed on repeat. Both long 1 kHz cases used 28.543 timer ticks per sample with 63.087 ticks of stated uncertainty; their timing residuals overlap that bound. The three-frame 1 kHz controls passed. The 5 kHz held-out seed passed on its bounded repeat after an initial inconclusive result.
+
+| Vector group | Result |
+| --- | --- |
+| 5, 10, 15, and 20 kHz center, DTG 8 | Pass for both seeds |
+| 1 kHz center, 3-frame controls, DTG 8 | Pass for both seeds |
+| 20 kHz center, 5-frame controls, DTG 1 and 2 | Pass |
+| 1 kHz center, 29-frame sweeps, DTG 8 | Inconclusive for both seeds at the available sample resolution |
+| 20 kHz edge-aligned, seed 42, DTG 8 | Fail on both attempts: the final falling edges on GP7, GP11/PB1, and GP15 were absent; GP8's first falling edge was 19.2 timer ticks late |
+
+GP11/PB1 was observed with matching edge counts in all 12 passing vectors, qualifying the moved W_L route for these tested forward cases. Maximum residual among passing vectors was 5.6 timer ticks. For DTG 8, measured sample-bounded dead-time intervals were 0-2.141 us at 5 kHz, 0.357-1.427 us at 10 kHz, 0.5-1.25 us at 15 kHz, and 0.75-1.25 us at 20 kHz. These are capture bounds, not calibrated dead-time or absolute-clock measurements. The edge-aligned result remains a physical failure; trigger phase was not fitted away.
+
+A bounded edge-tail rerun captured 4,128 samples instead of the frozen 4,000, while retaining the frozen expected window, trigger, and timing limits. It observed the previously cutoff GP7, GP11/PB1, and GP15 falling edges at about 1,616.4 timer ticks against 1,592 expected; GP8's first falling edge was at 123.6 against 104 expected (19.6 ticks late). The vector still fails timing, with a 24.4-tick maximum residual versus a 0.4-tick sample bound. The center DTG 1 and 2 controls passed. All four acquisitions restored SRAM and the pinned observer.
+
+Every acquisition completed without capture overrun. Each SRAM-agent run restored SRAM, locked flash, reset to the pinned observer, and received its observer acknowledgement. Both campaign postflights reported the expected probe build/profile and 16 passive pins. The observer remains installed on the STM32; the probe remains on `carrier-runtime-pinout`.
+
+Raw reports are retained under ignored `build/profile-a2-preflight/`:
+
+| Report | SHA-256 |
+| --- | --- |
+| `physical-a2-smoke-20261213.jsonl` | `a5de1540e5fe79b36982f80cd399f04ffc7c930a319aeeba496d0071df744b76` |
+| `physical-a2-full-20261213.jsonl` | `8aafa650de4529c63cb502d959830fd35dc79f7714bd58431e223500c992f510` |
+| `physical-a2-short-20261213.jsonl` | `903a8f6e1823477bfa708087e3a9ecb6f99a691913f4cb5bda5bc89812e0eebf` |
+| `physical-a2-edge-tail-final-20261213.jsonl` | `5dbdfce9fc35afa282b6a2fbc6a0477e430a9ad2236c7dc55b35f732f8d7f62a` |
+
+The initial full report stops after the repeated edge-aligned topology failure; the short report contains the four remaining vectors. The separate tail report includes the edge-aligned repeat and center controls. This campaign qualifies only the tested forward STM32-to-probe capture path. Reverse operation, reusable module backends, physical rebind migration, independently calibrated timing, and reset-to-output-disable bounds remain unqualified.
 
 ## Offline fixture and reference
 
@@ -94,4 +125,4 @@ try {
 }
 ```
 
-The SRAM agent SHA-256 is `843252bd9fdf3ef63d4f1afd2195ebcbed4c8540289ae96518f3ae60ad63d747`. No new probe UF2 is proposed, no firmware was installed, and no bench run was performed. Continue with the five-line fixture before adding W_L. Any physical runner must retain the pinned observer, receiver checks, leases, and postflight verification. The previous watchdog-reset experiments observed PA10 driven low; reset-to-output-disable timing remains unmeasured. Do not treat the watchdog as an electrical interlock.
+The SRAM agent SHA-256 is `843252bd9fdf3ef63d4f1afd2195ebcbed4c8540289ae96518f3ae60ad63d747`. At the 2026-12-06 checkpoint, no new probe UF2 had been proposed, no firmware had been installed, and no bench run had been performed. The 2026-12-13 repeat is recorded above. Any physical runner must retain the pinned observer, receiver checks, leases, and postflight verification. The previous watchdog-reset experiments observed PA10 driven low; reset-to-output-disable timing remains unmeasured. Do not treat the watchdog as an electrical interlock.
