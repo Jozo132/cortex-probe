@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -352,5 +353,49 @@ test("Named digital nets sample captures, delayed feedback and generators with o
         await assert.rejects(run({feedback:"input",initial:1}),/output endpoint/);
         await assert.rejects(run(()=>0,{trace:[{inputs:1}]}),/ownership/);
         await assert.rejects(captureModuleInputs({ioSession:{capture:async()=>({state:"overflow"})}},config),/overflow/);
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test("One servo image decodes physical edges and publishes quadrature across fixtures",{skip},async t=>{
+    const dir=mkdtempSync(resolve(tmpdir(),"route-servo-"));
+    try {
+        const file=resolve(dir,"mirror.module");
+        buildModule(resolve(import.meta.dirname,"../../modules/examples/mirror.json"),file,0x20002000);
+        const image=readFileSync(file);
+        const digest=()=>createHash("sha256").update(image).digest("hex");
+        const hash=digest();
+        t.diagnostic("Servo image SHA-256 "+hash);
+        const options={image,wasm:readFileSync(path),periodUs:5000,
+            parameters:{controller:0,load:500,width_us:40,trip:20}};
+        let reference;
+        for (const pins of [[0,1,2,3],[1,0,2,3],[0,1,3,2],[0,1,6,7],[1,0,11,4]]) {
+            const channels={},pads={},connections={},bindings={};
+            const alternate=pins[2]>3, revision=pins[2]+1;
+            const target=alternate?"virtualB":"virtualA";
+            pins.forEach((gpio,i)=>{
+                const id="D"+gpio, pad=(alternate?"PB":"PA")+gpio;
+                channels[id]={gpio,exposed:true,reserved:false,directions:[i<2?"input":"output"]};
+                pads[pad]={directions:[i<2?"output":"input"],position:10+gpio};
+                connections[id]={targetPad:pad,fixed:true,inverted:false};
+                bindings[["in0","in1","out0","out1"][i]]=id;
+            });
+            const routing={bindings,routeCapabilities:{version:1,digital:true,maxPorts:8,gpioMask:65535,splitPair:true},
+                boardProfile:{name:"board",version:1,revision,channels},
+                targetProfile:{name:target,version:1,revision,identity:target,family:"virtual",package:"QFN",pads},
+                fixture:{name:"fixture"+target,version:1,revision,board:"board",target,connections}};
+            const edges=Array.from({length:12},(_,i)=>({offsetUs:100+i*24,gpio:pins[0],level:1-i%2}));
+            const trace=[{},{edges},...Array.from({length:12},()=>({}))];
+            const {frames}=await replayModule({...options,trace,routing});
+            const wave=frames.flatMap(f=>f.transitions.map(({cycle,gpioOutputs})=>{
+                assert.equal(gpioOutputs & ~((1<<pins[2])|(1<<pins[3])),0);
+                return [cycle,((gpioOutputs>>>pins[2])&1)|(((gpioOutputs>>>pins[3])&1)<<1)];
+            }));
+            assert.equal(frames.at(-1).results.feedback,-6);
+            assert.ok(wave.length>=6);
+            const observed={wave,results:frames.map(f=>f.results)};
+            reference??=observed;
+            assert.deepEqual(observed,reference);
+            assert.equal(digest(),hash);
+        }
     } finally { rmSync(dir,{recursive:true,force:true}); }
 });

@@ -20,6 +20,7 @@ This page tracks the migration from ba3f878. Coverage varies by backend.
 | 00e3a0f | firmware/protocol/dispatch.c | Compare pinout, receiver checks, debug routing and revisions at dispatch. |
 | e0e5615 | host/src/io-routing.js | Bounded alternatives with catalogue, resource and timing constraints. |
 | 99e3e98 | host/native/module.c | Native Linux M33 backend and WASM comparison. |
+| 34f9749 | host/src/module-signals.js | Sampled sources, delayed feedback and passive capture windows. |
 
 ### Boundaries
 
@@ -132,7 +133,7 @@ Build with the connected profile, PROBE_HIL_EXPERIMENTAL=ON and
 PROBE_SYSTEM_WATCHDOG=ON as in [modules.md](modules.md). Verification uses
 `cmake --build build -j8`, `cmake --build build-hil -j8`,
 `cmake --build build-tests -j8`, `ctest --test-dir build-tests --output-on-failure`
-and `npm --prefix host test`. The current suites pass 30 native and 206
+and `npm --prefix host test`. The current suites pass 30 native and 207
 host tests. Silicon reports below are separate from these test counts.
 
 ## Remaining work
@@ -402,3 +403,19 @@ This is buffered hybrid replay. The first captured sample is virtual time
 zero. Only integral strides are accepted and transitions between ticks
 can be missed. No live host reaction latency or physical edge timing was
 qualified. Use the timestamp backend for sub-tick edges.
+
+## Servo portability regression
+
+The five-fixture test in host/tests/module-emu.test.js compiled mirror
+once at 0x20002000. The local SHA-256 was
+`88dc9db8e68d065a04a7cf9fb3fe699c3019d2a63c374c4f6fad325122456b30`.
+The test prints the digest for each build and checks it after each replay.
+Compiler and load slot can affect that value.
+
+The two virtual targets exercised ordered input and output tuples
+(0,1,2,3), (1,0,2,3), (0,1,3,2), (0,1,6,7) and (1,0,11,4).
+Six negative pulses produced −6 feedback. Each run compared the
+full result history and quadrature cycles decoded from physical GPIO
+masks. Only the routing and corresponding edge GPIO varied. These are
+virtual pin numbers. The wired fixture still has only D2 and D3 approved
+as receivers under the mirror firmware.
