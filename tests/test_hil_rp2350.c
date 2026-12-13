@@ -223,10 +223,10 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
             rebind[11] = 9;
             rebind[12] = 10;
             input_levels = 0x50;
-            prepare_advance = 1;
+            prepare_advance = 7; // Cross the old tick while the schedule is frozen.
             assert(!macro_command(session, io, 0x0669, rebind, sizeof rebind, reply, &size));
             assert(size == 32 && probe_get32(reply) == 1 && probe_get32(reply + 4) == 1);
-            assert(probe_get32(reply + 24) == 1 && probe_get32(reply + 28) == 0);
+            assert(probe_get32(reply + 24) == 7 && probe_get32(reply + 28) == 0);
             assert(enabled == 0x600 && values == 0x600);
             assert(!macro_command(session, io, 0x066b, id, sizeof id, reply, &size));
             assert(size == 17 && probe_get32(reply) == 1 && probe_get32(reply + 4) == probe_get32(id));

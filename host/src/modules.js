@@ -78,6 +78,8 @@ export function planModuleIO(schema, options) {
             captureWords:inputs ? 26 : 0,minimumHoldNs:1000,captureTickNs:250
         })});
     }
+    if (schema.devices?.length) return Object.freeze({...plan,
+        deviceResources:Object.freeze(planDevices(schema.devices,plan.gpioBindings))});
     return plan;
 }
 
@@ -92,6 +94,7 @@ function parseRouteCapabilities(data) {
         ...(features & 8 ? {splitPair:true} : {}),
         ...(features & 16 ? {idleStream:true} : {}),
         ...(features & 32 ? {captureMigration:true} : {}),
+        ...(features & 64 ? {idleDevices:true} : {}),
         unitTested:Boolean(qualification & 1),siliconQualified:Boolean(qualification & 2)};
 }
 
@@ -199,16 +202,18 @@ class ModuleRun extends EventEmitter {
     }
     async routeRequest(options, prepare) {
         if (this.closed) throw Error("Module run is closed");
-        if (this.schema.devices?.length)
-            throw Error("Live rebind requires digital GPIO or an idle pair stream");
+        if (this.schema.devices?.length && this.schema.edges)
+            throw Error("Combined peripheral and capture migration is unsupported");
         const routingPlan = options.plan ?? null;
         if (routingPlan?.requiresRewiring && options.confirmRewiring !== true)
             throw Error("Route plan requires rewiring; confirmRewiring must be true after fixture changes");
         const bindings = routingPlan ? routePlanBindings(this.schema, routingPlan) : options.bindings ?
             {...this.bindings,...options.bindings} : options;
         let caps;
-        if (routingPlan || prepare || this.schema.stream || this.schema.edges) {
+        if (routingPlan || prepare || this.schema.stream || this.schema.edges || this.schema.devices?.length) {
             caps = await readRouteCapabilities(this.probe);
+            if (this.schema.devices?.length && !caps.idleDevices)
+                throw Error("Firmware lacks idle peripheral migration");
             if (this.schema.edges && !this.schema.stream && !caps.captureMigration)
                 throw Error("Firmware lacks capture migration");
             if (this.schema.stream && !caps.idleStream) throw Error("Firmware lacks idle stream migration");

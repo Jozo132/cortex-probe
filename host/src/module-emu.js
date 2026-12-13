@@ -177,12 +177,14 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
             const change = sample.rebind;
             let migrated = false;
             if (change) {
-                if (!gpios || !tick || schema.devices.length)
+                if (!gpios || !tick || (schema.devices.length && schema.edges))
                     throw Error("Unsupported replay migration");
                 if (change.revision !== routeRevision) throw Error("Stale replay routing revision");
                 const candidate = change.routing ? planModuleIO(schema,change.routing) : change.plan;
                 const pins = mapping(candidate);
                 if (pins.some((pin,i)=>pin!==gpios[i])) {
+                    if (schema.devices.some((device,index)=>device.kind!=="pwm" &&
+                        sample.devices?.[index]?.idle!==true)) throw Error("Serial migration needs an idle peer");
                     if (schema.stream && (reserved || cancelled || pairOutput || queue.length ||
                         nextCycle>timeUs*6n || cursor<edgeQueue.length)) throw Error("Stream is busy");
                     gpios = pins;

@@ -131,7 +131,7 @@ application memory and supports `applyAtTick` or `applyAtUs` with
 
 GPIO 0–15 are available under the current board envelope. Firmware with
 idleStream can migrate a quiescent pair and associated input capture.
-Standalone capture uses captureMigration. Peripheral devices reject warm migration.
+Standalone capture uses captureMigration. Peripheral migration requires idleDevices and a quiescent boundary.
 See [transaction details](io-routing.md#digital-route-transactions-after-b379b9c).
 Firmware still enforces the active runtime
 pinout, receiver policy, GPIO lease, watchdog, and cutoff. Host board/target/

@@ -5,6 +5,7 @@
 #include "hardware/pwm.h"
 #include "hardware/uart.h"
 #include "hardware/spi.h"
+#include "hardware/sync.h"
 #include "pico/time.h"
 #include <string.h>
 
@@ -12,14 +13,15 @@ enum { DEVICE_OWNER = 18, TX_SIZE = 64 };
 typedef struct {
     uint8_t kind, unit, bits, format, pins[4], count;
     uint16_t top, head, pending, tx[TX_SIZE];
-    uint32_t rate;
+    uint32_t rate, applied;
+    uint64_t last_change;
     module_device *io;
 } device;
 
 static struct {
     device items[4];
     module_device buffers[4];
-    uint16_t mask, prepared;
+    uint32_t mask, prepared;
     unsigned count;
     bool routed;
 } devices;
@@ -76,7 +78,7 @@ uint16_t module_devices_start(probe_session *s, const uint8_t *manifest, const p
     memset(&devices,0,sizeof devices);
     probe_claim claims[4];
     const uint8_t *descriptor = manifest + probe_get32(manifest+60) - count*16;
-    uint16_t mask = 0;
+    uint32_t mask = 0;
     uint32_t features = 0;
     for (unsigned i=0; i<count; ++i,descriptor+=16) {
         device *d = &devices.items[i];
@@ -148,15 +150,19 @@ void module_devices_stop(probe_resources *resources) {
 
 // Called inside the receiver-validated publication critical section.
 // No peripheral is routed to a pad during installation or admission.
-bool module_devices_publish(uint16_t mask, uint16_t levels) {
+bool module_devices_publish(uint32_t mask, uint32_t levels) {
     if (levels & devices.mask) return false;
-    uint16_t gpio = mask & ~devices.mask;
+    uint32_t gpio = mask & ~devices.mask;
     if (gpio && !board_data_drive(gpio,levels)) return false;
     if (!devices.count) return true;
     uint32_t enable = 0;
     for (unsigned i=0;i<devices.count;++i) {
         device *d = &devices.items[i];
         if (d->kind == MODULE_PWM) {
+            if (!devices.routed || d->applied != d->io->duty) {
+                d->applied = d->io->duty;
+                d->last_change = time_us_64();
+            }
             pwm_set_chan_level(d->unit,pwm_gpio_to_channel(d->pins[0]),d->top*d->io->duty/10000u);
             enable |= 1u << d->unit;
         }
@@ -220,4 +226,61 @@ void module_devices_poll(void) {
         }
         io->writable = TX_SIZE - d->pending;
     }
+}
+
+
+// External serial peers must remain idle throughout the handoff. Never
+// silently discard queued words or split a chip-select transaction.
+bool module_devices_quiesce(module_device_checkpoint *point) {
+    if (!devices.routed) return false;
+    uint32_t slices = 0;
+    for (unsigned i=0;i<devices.count;++i) {
+        device *d = &devices.items[i];
+        module_device *io = d->io;
+        if (d->pending || io->rx_count || io->tx_count) return false;
+        point->errors[i] = io->errors;
+        point->last_rx_us[i] = io->last_rx_us;
+        point->duty[i] = io->duty;
+        if (d->kind == MODULE_UART) {
+            if (!gpio_get(d->pins[0]) || uart_is_readable(uart_for(d)) ||
+                (uart_get_hw(uart_for(d))->fr & UART_UARTFR_BUSY_BITS)) return false;
+        } else if (d->kind == MODULE_PWM) {
+            if (time_us_64() - d->last_change <= 1000000u/io->rate) return false;
+            slices |= 1u << d->unit;
+        } else {
+            spi_inst_t *spi = spi_for(d);
+            if (spi_is_busy(spi) || spi_is_readable(spi) || !(spi_get_hw(spi)->sr & SPI_SSPSR_TFE_BITS) ||
+                (d->count == 4 && !gpio_get(d->pins[3]))) return false;
+        }
+    }
+    if (!slices) return true;
+    // Freeze only in the inactive part of every cycle, with at least
+    // 20 us to wrap. Very fast outputs must first request zero duty.
+    uint32_t irq = save_and_disable_interrupts();
+    bool safe = true;
+    for (unsigned i=0;i<devices.count;++i) {
+        device *d = &devices.items[i];
+        if (d->kind != MODULE_PWM || !d->applied) continue;
+        uint32_t counter = pwm_get_counter(d->unit);
+        uint32_t remaining = d->top - counter;
+        if (counter < d->top*d->applied/10000u ||
+            remaining*1000000ull <= 20ull*d->top*d->io->rate) safe = false;
+    }
+    if (safe) hw_clear_bits(&pwm_hw->en,slices);
+    restore_interrupts(irq);
+    return safe;
+}
+
+bool module_devices_resume(probe_session *session, const uint8_t *manifest, const probe_hil_route *route,
+                           const module_device_checkpoint *point) {
+    if (module_devices_start(session,manifest,route)) return false;
+    for (unsigned i=0;i<devices.count;++i) {
+        device *d = &devices.items[i];
+        if ((d->kind == MODULE_UART && !gpio_get(d->pins[0])) ||
+            (d->kind == MODULE_SPI_PERIPHERAL && !gpio_get(d->pins[3]))) return false;
+        d->io->errors = point->errors[i];
+        d->io->last_rx_us = point->last_rx_us[i];
+        d->io->duty = point->duty[i];
+    }
+    return true;
 }

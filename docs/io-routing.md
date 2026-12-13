@@ -453,3 +453,27 @@ modules/include/module.h provides UART batch access, PWM duty in units
 of 0.01 percent, queued SPI transmission and timestamp/stream access.
 A successful enqueue does not imply a completed transaction. Receive
 words arrive in a later device batch.
+
+## Idle peripheral migration after 93b197
+
+Capability bit 64 enables peripheral migration. A Module combining
+devices and independent edge capture still needs cold restart. UART and
+SPI require empty queues and an idle bus. External peers must remain
+quiescent for the entire transaction. Firmware checks TX busy, available
+RX and select where applicable. These samples cannot establish that an
+external peer will stay silent. Received error flags and last RX timestamps
+survive. Serial migration lacks physical qualification on this fixture.
+
+PWM preserves rate, polarity and duty. The old counter must be in the
+inactive part of a stable cycle with more than 20 µs until wrap, or duty
+must be zero. The replacement restarts at counter zero. Phase is lost.
+A busy response leaves the active run unchanged. Simulation freezes before
+teardown and resumes after activation. Hardware deadline checks continue.
+
+The io-tx6 PWM test used the A2 locked PA2 and PA3 inputs. A 1 kHz 25%
+signal moved from D3 to D2 and back. TIM2 observed 53 pulses with
+minimum high 249 and minimum period 996 nominal µs in the first successful
+run. Ten repeat pairs passed with release-to-activation gaps of 892–939 µs.
+TIM2 observed only D2. Inter-pin skew and absolute phase are unqualified.
+Both mirrored 640-count bursts still reached position with measured central
+rates of 500000 and 498054 Hz.

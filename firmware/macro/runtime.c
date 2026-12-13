@@ -393,7 +393,7 @@ static uint16_t probe_macro_hil_rebind(probe_resources *resources, const uint8_t
     if (!data || size < 9) return STATUS_INVALID;
     if (!is_module() || !run.hil || !run.hil_owned || run.state != RUN_ACTIVE || probe_get32(data) != run.id)
         return STATUS_CONFLICT;
-    if (manifest[55] >> 4) return STATUS_UNSUPPORTED;
+    if ((manifest[55] >> 4) && (manifest[55] & 2)) return STATUS_UNSUPPORTED;
     uint32_t count = data[8];
     if (count != manifest[52] || size != 9u + count) return STATUS_INVALID;
     if (probe_get32(data + 4) != run.route_generation) return STATUS_CONFLICT;
@@ -422,6 +422,9 @@ static uint16_t probe_macro_hil_rebind(probe_resources *resources, const uint8_t
     if (cutoff > run.deadline) cutoff = run.deadline;
     if (cutoff <= current) return STATUS_DENIED;
 
+    // The sample schedule freezes here, including driver teardown.
+    // The independent hardware cutoff and session deadline keep running.
+    uint64_t suspended_at = current;
     probe_hil_route previous = run.route;
     bool moving_capture = instance.capturing;
     if (moving_capture) {
@@ -436,6 +439,12 @@ static uint16_t probe_macro_hil_rebind(probe_resources *resources, const uint8_t
         instance.capturing = false;
     }
 #if PROBE_BLACKPILL
+    module_device_checkpoint devices_point = {0};
+    bool moving_devices = manifest[55] >> 4;
+    if (moving_devices) {
+        if (!module_devices_quiesce(&devices_point)) return STATUS_CONFLICT;
+        module_devices_stop(resources);
+    }
     module_stream_checkpoint point = {0};
     bool moving_stream = manifest[55] & 4;
     if (moving_stream) {
@@ -443,7 +452,7 @@ static uint16_t probe_macro_hil_rebind(probe_resources *resources, const uint8_t
         module_stream_stop(resources);
     }
 #else
-    if (manifest[55] & 4) return STATUS_UNSUPPORTED;
+    if (manifest[55] & 0xf4) return STATUS_UNSUPPORTED;
 #endif
     if (!probe_hil_rp2350_release(&hil)) {
         hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
@@ -462,21 +471,22 @@ static uint16_t probe_macro_hil_rebind(probe_resources *resources, const uint8_t
                  (!moving_capture || !module_capture_start(hil.session, manifest, &candidate)) &&
                  probe_hil_rp2350_valid(&hil) &&
 #if PROBE_BLACKPILL
+                 (!moving_devices || module_devices_resume(hil.session, manifest, &candidate, &devices_point)) &&
                  (!moving_stream || module_stream_resume(hil.session, manifest, &candidate, &point)) &&
 #endif
                  probe_hil_rp2350_publish(&hil, output_levels) &&
                  module_rebind_baseline(manifest, &candidate, candidate_inputs) &&
-                 hil_time(&activated_at) && activated_at < run.hil_next && activated_at < cutoff &&
+                 hil_time(&activated_at) && activated_at < cutoff &&
                  probe_hil_rp2350_valid(&hil);
-    uint64_t acquisition_gap = 0;
+    uint64_t pause_us = 0;
     if (ready) {
         ready = activated_at >= released_at;
         if (ready) {
-            acquisition_gap = activated_at - released_at;
-            ready = UINT64_MAX - run.hil_time_offset >= acquisition_gap &&
-                    (!instance.duration_end || UINT64_MAX - instance.duration_end >= acquisition_gap);
+            pause_us = activated_at - suspended_at;
+            ready = UINT64_MAX - run.hil_time_offset >= pause_us &&
+                    (!instance.duration_end || UINT64_MAX - instance.duration_end >= pause_us);
         }
-        if (ready) ready = probe_macro_hil_shift_schedule(acquisition_gap);
+        if (ready) ready = probe_macro_hil_shift_schedule(pause_us);
     }
     if (!ready) {
         if (instance.capturing) {
@@ -484,6 +494,7 @@ static uint16_t probe_macro_hil_rebind(probe_resources *resources, const uint8_t
             instance.capturing = false;
         }
 #if PROBE_BLACKPILL
+        if (moving_devices) module_devices_stop(resources);
         if (moving_stream) module_stream_stop(resources);
 #endif
         if (!probe_hil_rp2350_release(&hil)) {
@@ -499,13 +510,13 @@ static uint16_t probe_macro_hil_rebind(probe_resources *resources, const uint8_t
 #endif
             !probe_hil_rp2350_publish(&hil, probe_macro_hil_output_levels(&previous)) ||
             !module_rebind_baseline(manifest, &previous, previous_inputs) ||
-            !hil_time(&current) || current >= run.hil_next || current >= cutoff ||
+            !hil_time(&current) || current >= cutoff ||
             !probe_hil_rp2350_valid(&hil)) {
             hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
             return STATUS_DENIED;
         }
-        if (current < released_at || !probe_macro_hil_shift_schedule(current - released_at) ||
-            !probe_macro_hil_advance_simulation(current - released_at)) {
+        if (current < released_at || !probe_macro_hil_shift_schedule(current - suspended_at) ||
+            !probe_macro_hil_advance_simulation(current - suspended_at)) {
             hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK);
             return STATUS_DENIED;
         }
@@ -513,7 +524,7 @@ static uint16_t probe_macro_hil_rebind(probe_resources *resources, const uint8_t
         return STATUS_DENIED;
     }
 
-    if (!probe_macro_hil_advance_simulation(acquisition_gap)) {
+    if (!probe_macro_hil_advance_simulation(pause_us)) {
         hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK);
         return STATUS_DENIED;
     }
@@ -554,7 +565,7 @@ static uint16_t route_transaction(probe_resources *resources, const probe_packet
         if (run.state != RUN_ACTIVE || !run.hil_owned || route_pending() ||
             probe_get32(p+4) != run.route_generation || run.route_generation == UINT32_MAX ||
             route_tx.token == UINT32_MAX) return STATUS_CONFLICT;
-        if (manifest[55] >> 4) return STATUS_UNSUPPORTED;
+        if ((manifest[55] >> 4) && (manifest[55] & 2)) return STATUS_UNSUPPORTED;
         probe_hil_route candidate;
         if (!probe_macro_hil_route_build(p+9, n, &candidate)) return STATUS_INVALID;
         if ((candidate.claimed_gpios & ~PROBE_BOARD_DATA_GPIO_MASK) ||
@@ -1164,7 +1175,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
         probe_put32(reply + 16, PROBE_HIL_ROUTE_CAP_DIGITAL | PROBE_HIL_ROUTE_CAP_WARM_REBIND |
                     PROBE_HIL_ROUTE_CAP_TRANSACTION | PROBE_HIL_ROUTE_CAP_CAPTURE
 #if PROBE_BLACKPILL
-                    | PROBE_HIL_ROUTE_CAP_SPLIT | PROBE_HIL_ROUTE_CAP_IDLE_STREAM
+                    | PROBE_HIL_ROUTE_CAP_SPLIT | PROBE_HIL_ROUTE_CAP_IDLE_STREAM | PROBE_HIL_ROUTE_CAP_IDLE_DEVICE
 #endif
                     );
         probe_put32(reply + 20, PROBE_HIL_ROUTE_QUAL_UNIT_TESTED);

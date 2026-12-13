@@ -251,3 +251,25 @@ test("M33 stream drains multiple timestamp batches and rejects a lapped input ri
     assert.equal(frames[0].results.pulses,320);
     await assert.rejects(run("mirror",params,[{edges:[...edges,...edges]}]),/overflow/);
 });
+
+test("M33 PWM state follows a route change to another slice", {skip},async()=>{
+    const directory=mkdtempSync(resolve(tmpdir(),"pwm-route-"));
+    try {
+        const file=resolve(directory,"pwm.module");
+        buildModule(resolve(import.meta.dirname,"../../modules/examples/pwm.json"),file,0x20002000);
+        const routing = gpio => ({
+            boardProfile:{name:"board",version:1,revision:1,channels:{
+                signal:{gpio,exposed:true,reserved:false,directions:["output"]}}},
+            targetProfile:{name:"timer",version:1,revision:1,identity:"timer",family:"virtual",package:"QFN",
+                pads:{A:{directions:["input"]}}},
+            fixture:{name:"fixture",version:1,revision:gpio,board:"board",target:"timer",connections:{
+                signal:{targetPad:"A",fixed:true,inverted:false}}}
+        });
+        const {frames}=await replayModule({wasm:readFileSync(path),image:readFileSync(file),periodUs:5000,
+            parameters:{duty:2500},routing:routing(2),trace:[{},{rebind:{revision:0,routing:routing(6)}},
+                {patch:{duty:4000}}]});
+        assert.deepEqual(frames.map(f=>f.devices[0].duty),[2500,2500,4000]);
+        assert.deepEqual(frames.map(f=>f.routeRevision),[0,1,1]);
+        assert.deepEqual(frames.map(f=>f.fixture.revision),[2,6,6]);
+    } finally { rmSync(directory,{recursive:true,force:true}); }
+});
