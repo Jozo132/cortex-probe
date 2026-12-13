@@ -21,7 +21,7 @@ function nameAt(data, offset) {
 export function parseMacroV3(input) {
     const data = Buffer.from(input);
     if (data.length < 64 || data.toString("ascii", 0, 4) !== "MAC3" || data.readUInt16LE(4) !== 3 ||
-        ![1, 2, 4].includes(data.readUInt16LE(6)) || !data.readUInt32LE(12) || data[55]) throw new Error("Invalid ABI 3 header");
+        ![1, 2, 4, 8].includes(data.readUInt16LE(6)) || !data.readUInt32LE(12) || data[55]) throw new Error("Invalid ABI 3 header");
     const capability = data.readUInt16LE(6);
     const codeBytes = data.readUInt32LE(32), entry = data.readUInt32LE(36), initialBytes = data.readUInt32LE(40);
     const dataBytes = data.readUInt32LE(44), endpointCount = data[52], parameterCount = data[53], resultCount = data[54];
@@ -35,12 +35,18 @@ export function parseMacroV3(input) {
         crc32(data.subarray(headerBytes)) !== data.readUInt32LE(48))) throw new Error("Invalid ABI 3 payload");
     let offset = 64;
     const endpoints = [];
+    const endpointDirections = [];
     for (let index = 0; index < endpointCount; ++index, offset += 20) {
         const name = nameAt(data, offset);
         const type = capability === 4 ? (index ? 4 : 2) : capability;
-        if (data.readUInt32LE(offset + 16) !== type || endpoints.includes(name)) throw new Error("Invalid ABI 3 endpoint");
+        const actual = data.readUInt32LE(offset + 16);
+        if ((capability === 8 ? actual !== 1 && actual !== 4 : actual !== type) || endpoints.includes(name))
+            throw new Error("Invalid ABI 3 endpoint");
         endpoints.push(name);
+        if (capability === 8) endpointDirections.push(actual === 1 ? "input" : "output");
     }
+    if (capability === 8 && (!endpointDirections.includes("input") || !endpointDirections.includes("output")))
+        throw new Error("HIL requires both input and output endpoints");
     const fields = (/** @type {number} */ count) => {
         /** @type {MacroV3Field[]} */
         const values = [];
@@ -56,6 +62,6 @@ export function parseMacroV3(input) {
     };
     const parameters = fields(parameterCount), results = fields(resultCount);
     return { name: nameAt(data, 16), version: data.readUInt32LE(12), loadAddress: data.readUInt32LE(8), capability,
-        codeBytes, initialBytes, dataBytes, maxSamples, endpoints, parameters, results,
+        codeBytes, initialBytes, dataBytes, maxSamples, endpoints, ...(capability === 8 ? { endpointDirections } : {}), parameters, results,
         manifestCrc: crc32(data.subarray(0, headerBytes)) };
 }

@@ -104,7 +104,8 @@ void probe_release_state(probe_state *state) {
     if (state->gpio_lease.session) probe_gpio_release(&state->gpio_lease);
     if (state->quiesce) state->quiesce(&state->session.resources);
     probe_timing_cancel(&state->timing);
-    probe_release(&state->session);
+    if (state->macro_active && state->macro_active()) probe_release_preserving_resources(&state->session);
+    else probe_release(&state->session);
 }
 
 bool probe_expire_state(probe_state *state, uint64_t now) {
@@ -189,6 +190,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
     } else if (state->macro_active && state->macro_active() &&
                (request->command < CMD_MACRO_INFO || request->command > CMD_MACRO_UNLOAD) &&
                (request->command < CMD_MACRO_V3_CAPS || request->command > CMD_MACRO_V3_EDGE_INFO) &&
+               request->command != CMD_INFO && request->command != CMD_CAPABILITIES &&
                request->command != CMD_STOP && request->command != CMD_RELEASE && request->command != CMD_KEEPALIVE) {
         status = STATUS_CONFLICT;
     } else {
@@ -545,7 +547,6 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 else if (state->runtime_pinout && request->command == CMD_MACRO_START && request->size == 27 &&
                          request->payload[10] < PINOUT_CHANNELS && !(state->pinout_mask & (1u << request->payload[10]))) status = STATUS_DENIED;
                 else if (state->runtime_pinout && request->command == CMD_MACRO_START && request->size == 42) status = STATUS_DENIED;
-                else if (state->runtime_pinout && request->command == CMD_MACRO_V3_START && session->mode == PROBE_COOPERATIVE) status = STATUS_DENIED;
                 else if (state->runtime_pinout && request->command == CMD_MACRO_V3_START && request->size >= 12 &&
                          request->payload[6] <= MACRO_V3_ENDPOINT_LIMIT && request->size >= 12u + request->payload[6]) {
                     for (uint32_t index = 0; index < request->payload[6]; ++index) {

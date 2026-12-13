@@ -227,6 +227,9 @@ static void tunnel_service(void) {
 }
 
 static void dap_service(void) {
+#if PROBE_HIL_EXPERIMENTAL
+    if (probe_macro_hil_active()) return;
+#endif
 #if PROBE_PROFILE_CONNECTED
     if (probe_stimulus_active() || probe_cnc_active() || probe_motion_running()) return;
 #endif

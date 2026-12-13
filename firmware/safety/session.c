@@ -27,12 +27,16 @@ void probe_renew(probe_session *session, uint64_t now) {
     }
 }
 
-void probe_release(probe_session *session) {
-    memset(&session->resources, 0, sizeof(session->resources));
+void probe_release_preserving_resources(probe_session *session) {
     session->mode = PROBE_REPLAY;
     session->loopback = false;
     session->dap_owned = false;
     session->deadline_us = 0;
+}
+
+void probe_release(probe_session *session) {
+    memset(&session->resources, 0, sizeof(session->resources));
+    probe_release_preserving_resources(session);
 }
 
 bool probe_deadline_reached(const probe_session *session, uint64_t now) {

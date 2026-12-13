@@ -4,6 +4,7 @@
 #include "bench/store.h"
 #include "scheduler/edge_capture.h"
 #include "analyzer/capture.h"
+#include "hil/rp2350.h"
 #include <assert.h>
 #include <string.h>
 
@@ -11,6 +12,11 @@ static uint32_t calls, starts, releases, reply_size;
 static uint16_t captured_mask;
 static uint8_t reply[72], run_id[8];
 static bool complete, acquired;
+static bool hil_release_fails;
+static bool hil_acquire_fails, hil_arm_fails, hil_valid_fails, hil_sample_fails, hil_publish_fails, hil_module_fails;
+static uint64_t hil_now;
+static uint32_t hil_callback_delay;
+static uint16_t hil_driven;
 static probe_state state = {.session = {.mode = PROBE_OBSERVE}};
 #define resources (state.session.resources)
 
@@ -88,6 +94,27 @@ uint8_t probe_edge_capture_next(uint32_t *endpoint, uint32_t *level, uint32_t *t
 }
 void probe_edge_capture_stop(void) {}
 
+uint64_t probe_hil_rp2350_now(void) { return hil_now; }
+bool probe_hil_rp2350_init(probe_hil_rp2350 *hil, probe_session *session, const probe_gpio_io *io) {
+    (void)hil; (void)session; (void)io;
+    return true;
+}
+bool probe_hil_rp2350_acquire(probe_hil_rp2350 *hil, uint16_t inputs, uint16_t outputs) {
+    (void)hil;
+    return !hil_acquire_fails && inputs == 2 && outputs == 4;
+}
+bool probe_hil_rp2350_arm(probe_hil_rp2350 *hil, uint64_t deadline) { (void)hil; return !hil_arm_fails && hil_now < deadline; }
+bool probe_hil_rp2350_valid(probe_hil_rp2350 *hil) { (void)hil; return !hil_valid_fails; }
+bool probe_hil_rp2350_sample(probe_hil_rp2350 *hil, uint16_t *inputs) { (void)hil; *inputs = 2; return !hil_sample_fails; }
+bool probe_hil_rp2350_publish(probe_hil_rp2350 *hil, uint16_t outputs) {
+    (void)hil; if (hil_publish_fails) return false; hil_driven = outputs; return true;
+}
+bool probe_hil_rp2350_release(probe_hil_rp2350 *hil) {
+    (void)hil; hil_driven = 0;
+    if (hil_release_fails) return false;
+    return true;
+}
+
 uint16_t probe_capture_command(probe_resources *grants, const probe_packet *request, uint8_t *output,
                                size_t capacity, uint32_t *size) {
     assert(grants == &resources);
@@ -137,6 +164,22 @@ uint32_t probe_macro_v3_test_call(const uint8_t *entry, macro_v3_context *contex
     (void)entry;
     uint8_t *data = context->data;
     uint32_t parameter;
+    if (context->services->capabilities & MACRO_V3_HIL) {
+        assert(context->services->parameter(context, 0, &parameter) && parameter == 3);
+        if (event->kind == MACRO_BEGIN) assert(context->data_size == 8 && data[0] == 11 && !data[4]);
+        else {
+            bool level;
+            assert(event->kind == MACRO_HIL_UPDATE && event->timestamp_us == 42);
+            assert(context->services->level(context, 1, &level));
+            assert(!context->services->output(context, 1, true));
+            assert(!context->services->output(context, 3, true));
+            assert(context->services->output(context, 2, level));
+            assert(context->services->result(context, 0, 7));
+            hil_now += hil_callback_delay;
+            if (hil_module_fails) return MACRO_FAIL;
+        }
+        return MACRO_CONTINUE;
+    }
     assert(context->services->version == 1 && (context->services->capabilities & MACRO_V3_CAPTURE));
     assert(context->services->parameter(context, 0, &parameter) && parameter == 3);
     if (event->kind == MACRO_BEGIN) {
@@ -282,7 +325,7 @@ int main(void) {
     state.session.mode = PROBE_COOPERATIVE;
     const probe_packet routed_v3 = {PROBE_VERSION, 0, CMD_MACRO_V3_START, 3, 0, NULL};
     probe_dispatch(&state, &routed_v3, &dispatched, 0);
-    assert((dispatched.packet.flags & PROBE_ERROR) && probe_get16(dispatched.data) == STATUS_DENIED);
+    assert((dispatched.packet.flags & PROBE_ERROR) && probe_get16(dispatched.data) == STATUS_CONFLICT);
     state.session.mode = PROBE_OBSERVE;
     state.pinout_mask = 1u << 2;
     probe_dispatch(&state, &request, &dispatched, 0);
@@ -332,6 +375,101 @@ int main(void) {
     probe_put32(package + 100, MACRO_V3_TIMED);
     assert(probe_macro_validate(package, sizeof package, base));
     probe_put32(package + 80, MACRO_V3_TIMED);
+    assert(!probe_macro_validate(package, sizeof package, base));
+    probe_put16(package + 6, MACRO_V3_HIL);
+    assert(!probe_macro_validate(package, sizeof package, base));
+    probe_put32(package + 80, MACRO_V3_CAPTURE);
+    assert(probe_macro_validate(package, sizeof package, base));
+    uint8_t hil_upload[sizeof package + 4] = {0};
+    memcpy(hil_upload + 4, package, sizeof package);
+    assert(!command(CMD_MACRO_UPLOAD, hil_upload, sizeof hil_upload));
+    probe_put32(hil_upload, sizeof package);
+    assert(!command(CMD_MACRO_COMMIT, hil_upload, 4));
+    assert(command(CMD_MACRO_V3_START, NULL, 0) == STATUS_DENIED && !acquired);
+    uint32_t hil_crc = probe_crc32(package, sizeof package - 6);
+    uint8_t hil_settings[22] = {0};
+    probe_put32(hil_settings, 100);
+    hil_settings[6] = 2;
+    hil_settings[7] = 1;
+    probe_put32(hil_settings + 8, hil_crc);
+    hil_settings[12] = 1;
+    hil_settings[13] = 2;
+    probe_put32(hil_settings + 14, 3);
+    probe_put32(hil_settings + 18, 1000);
+    state.session.mode = PROBE_COOPERATIVE;
+    state.session.deadline_us = 250000;
+    probe_put32(hil_settings + 8, hil_crc ^ 1);
+    assert(command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings) == STATUS_CONFLICT);
+    probe_put32(hil_settings + 8, hil_crc);
+    assert(!command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings) && reply_size == 4);
+    assert(command(CMD_MACRO_UPLOAD, hil_upload, sizeof hil_upload) == STATUS_CONFLICT);
+    memcpy(run_id, reply, 4);
+    hil_now = 42;
+    probe_macro_service(&resources, 42);
+    assert(!command(CMD_MACRO_POLL, run_id, 4) && reply_size == 39 && reply[0] == 1 && probe_get32(reply + 5) == 1 && hil_driven == 4);
+    assert(probe_get16(reply + 35) == 2 && probe_get16(reply + 37) == 4);
+    assert(!command(CMD_MACRO_V3_RESULTS, run_id, 4) && reply[0] == 1 && probe_get32(reply + 1) == 7);
+    hil_release_fails = true;
+    assert(command(CMD_MACRO_STOP, run_id, 4) == STATUS_DENIED && probe_macro_active());
+    assert(!command(CMD_MACRO_POLL, run_id, 4) && reply[26]);
+    hil_release_fails = false;
+    probe_macro_service(&resources, 43);
+    assert(!probe_macro_active());
+    hil_now = 0;
+    hil_acquire_fails = hil_release_fails = true;
+    assert(command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings) == STATUS_DENIED && probe_macro_active());
+    assert(command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings) == STATUS_CONFLICT);
+    hil_acquire_fails = hil_release_fails = false;
+    probe_macro_service(&resources, 0);
+    assert(!probe_macro_active());
+    hil_arm_fails = true;
+    assert(command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings) == STATUS_DENIED && !probe_macro_active());
+    hil_arm_fails = false;
+    assert(!command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings));
+    memcpy(run_id, reply, 4);
+    hil_sample_fails = true;
+    probe_macro_service(&resources, 0);
+    assert(!command(CMD_MACRO_POLL, run_id, 4) && reply[0] == 4 && reply[25] == 4);
+    hil_sample_fails = false;
+    assert(!command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings));
+    memcpy(run_id, reply, 4);
+    hil_now = 42;
+    hil_module_fails = true;
+    probe_macro_service(&resources, 42);
+    assert(!command(CMD_MACRO_POLL, run_id, 4) && reply[0] == 4 && reply[25] == 5 && !hil_driven);
+    hil_module_fails = false;
+    hil_now = 0;
+    assert(!command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings));
+    memcpy(run_id, reply, 4);
+    hil_now = 42;
+    hil_callback_delay = 100;
+    probe_macro_service(&resources, 42);
+    assert(!command(CMD_MACRO_POLL, run_id, 4) && reply[0] == 7 && reply[25] == 9 && probe_get32(reply + 13) == 1 && !hil_driven);
+    hil_callback_delay = 0;
+    hil_now = 0;
+    assert(!command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings));
+    memcpy(run_id, reply, 4);
+    hil_now = 42;
+    hil_publish_fails = true;
+    probe_macro_service(&resources, 42);
+    assert(!command(CMD_MACRO_POLL, run_id, 4) && reply[0] == 4 && reply[25] == 7 && !hil_driven);
+    hil_publish_fails = false;
+    hil_now = 0;
+    assert(!command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings));
+    memcpy(run_id, reply, 4);
+    hil_valid_fails = true;
+    probe_macro_service(&resources, 0);
+    assert(!command(CMD_MACRO_POLL, run_id, 4) && reply[0] == 4 && reply[25] == 3);
+    hil_valid_fails = false;
+    hil_now = 0;
+    assert(!command(CMD_MACRO_V3_START, hil_settings, sizeof hil_settings));
+    memcpy(run_id, reply, 4);
+    hil_now = 1000;
+    probe_macro_service(&resources, 1000);
+    assert(!command(CMD_MACRO_POLL, run_id, 4) && reply[0] == 6 && reply[25] == 10 && !hil_driven);
+    hil_now = 0;
+    state.session.mode = PROBE_OBSERVE;
+    probe_put32(package + 100, MACRO_V3_CAPTURE);
     assert(!probe_macro_validate(package, sizeof package, base));
     probe_put16(package + 6, MACRO_V3_CAPTURE);
     probe_put32(package + 80, MACRO_V3_CAPTURE);

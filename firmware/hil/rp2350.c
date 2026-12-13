@@ -1,0 +1,125 @@
+#include "hil/rp2350.h"
+
+#include "board/onboard.h"
+#include "safety/progress_watchdog.h"
+#include "swd/master.h"
+#include "hardware/gpio.h"
+#include "hardware/sync.h"
+#include "hardware/timer.h"
+#include "pico/time.h"
+
+enum { HIL_TIMER_OWNER = 17 };
+static probe_hil_rp2350 *alarm_owner;
+
+static void revoke_locked(probe_hil_rp2350 *hil) {
+    hil->revoked = true;
+    for (unsigned pin = 0; pin < 16; ++pin)
+        if (hil->outputs & (UINT16_C(1) << pin)) gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
+}
+
+static void cutoff_irq(uint alarm) {
+    probe_hil_rp2350 *hil = alarm_owner;
+    if (hil && hil->alarm == (int)alarm && hil->cutoff && time_us_64() >= hil->cutoff) revoke_locked(hil);
+}
+
+uint64_t probe_hil_rp2350_now(void) { return time_us_64(); }
+
+bool probe_hil_rp2350_arm(probe_hil_rp2350 *hil, uint64_t deadline) {
+    if (hil->alarm < 0) {
+        if (alarm_owner) return false;
+        hil->alarm = hardware_alarm_claim_unused(false);
+        if (hil->alarm < 0) return false;
+        const probe_claim claim = {RES_TIMER, (uint8_t)hil->alarm, true};
+        if (!probe_claim_resources(&hil->session->resources, HIL_TIMER_OWNER, &claim, 1)) {
+            hardware_alarm_unclaim((uint)hil->alarm);
+            hil->alarm = -1;
+            return false;
+        }
+        alarm_owner = hil;
+        hardware_alarm_set_callback((uint)hil->alarm, cutoff_irq);
+        if (!probe_watchdog_begin_drive()) return false;
+        hil->watchdog = true;
+    }
+    uint32_t interrupts = save_and_disable_interrupts();
+    uint64_t now = time_us_64();
+    if (hil->revoked || now >= deadline || (hil->cutoff && now >= hil->cutoff)) {
+        revoke_locked(hil);
+    } else {
+        hil->cutoff = deadline;
+        if (hardware_alarm_set_target((uint)hil->alarm, from_us_since_boot(deadline))) revoke_locked(hil);
+    }
+    bool valid = !hil->revoked;
+    restore_interrupts(interrupts);
+    return valid;
+}
+
+static bool hardware_valid(probe_hil_rp2350 *hil) {
+    uint32_t interrupts = save_and_disable_interrupts();
+    if (hil->cutoff && time_us_64() >= hil->cutoff) revoke_locked(hil);
+    bool valid = !hil->revoked && hil->watchdog;
+    restore_interrupts(interrupts);
+    return valid && probe_watchdog_progress_drive();
+}
+
+bool probe_hil_rp2350_valid(probe_hil_rp2350 *hil) {
+    return hardware_valid(hil) && probe_gpio_service(&hil->lease, time_us_64()) && hardware_valid(hil);
+}
+
+bool probe_hil_rp2350_sample(probe_hil_rp2350 *hil, uint16_t *levels) {
+    uint32_t value;
+    if (!levels || !probe_gpio_read(&hil->lease, &value, time_us_64())) return false;
+    *levels = (uint16_t)value;
+    return true;
+}
+
+bool probe_hil_rp2350_publish(probe_hil_rp2350 *hil, uint16_t outputs) {
+    uint16_t mask = hil->outputs;
+    if (!probe_swd_master_routed_inputs(hil->session, mask, time_us_64()) || !probe_hil_rp2350_valid(hil)) return false;
+    uint32_t interrupts = save_and_disable_interrupts();
+    if (hil->revoked || !hil->cutoff || time_us_64() >= hil->cutoff) {
+        revoke_locked(hil);
+    } else if (!board_data_drive(mask, outputs)) {
+        revoke_locked(hil);
+    } else if (time_us_64() >= hil->cutoff) {
+        revoke_locked(hil);
+    }
+    bool valid = !hil->revoked;
+    restore_interrupts(interrupts);
+    return valid;
+}
+
+bool probe_hil_rp2350_release(probe_hil_rp2350 *hil) {
+    uint32_t interrupts = save_and_disable_interrupts();
+    revoke_locked(hil);
+    restore_interrupts(interrupts);
+    if (hil->lease.session && !probe_gpio_release(&hil->lease)) return false;
+    interrupts = save_and_disable_interrupts();
+    if (hil->alarm >= 0) {
+        hardware_alarm_cancel((uint)hil->alarm);
+        hardware_alarm_set_callback((uint)hil->alarm, NULL);
+        hardware_alarm_unclaim((uint)hil->alarm);
+        probe_release_resources(&hil->session->resources, HIL_TIMER_OWNER);
+        hil->alarm = -1;
+        alarm_owner = NULL;
+    }
+    hil->cutoff = 0;
+    restore_interrupts(interrupts);
+    if (hil->watchdog) probe_watchdog_end_drive(true);
+    hil->watchdog = false;
+    hil->outputs = 0;
+    return true;
+}
+
+bool probe_hil_rp2350_init(probe_hil_rp2350 *hil, probe_session *session, const probe_gpio_io *io) {
+    if (!hil || hil->lease.session || !session || !io || !io->prepare || !io->release || !io->read) return false;
+    *hil = (probe_hil_rp2350){.session = session, .io = io, .alarm = -1};
+    return true;
+}
+
+bool probe_hil_rp2350_acquire(probe_hil_rp2350 *hil, uint16_t inputs, uint16_t outputs) {
+    if (!hil || hil->lease.session || hil->alarm >= 0 || !inputs || !outputs || (inputs & outputs) ||
+        !board_data_inputs_valid(inputs) || !probe_swd_master_routed_inputs(hil->session, outputs, time_us_64())) return false;
+    bool acquired = probe_gpio_acquire_mixed(&hil->lease, hil->session, hil->io, inputs, outputs, time_us_64());
+    hil->outputs = hil->lease.session ? outputs : 0;
+    return acquired;
+}

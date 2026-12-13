@@ -5,6 +5,9 @@
 
 void probe_macro_init(void);
 bool probe_macro_active(void);
+#if PROBE_HIL_EXPERIMENTAL
+bool probe_macro_hil_active(void);
+#endif
 void probe_macro_cancel(probe_resources *resources);
 void probe_macro_service(probe_resources *resources, uint64_t now);
 uint32_t probe_macro_motion_identity(void);

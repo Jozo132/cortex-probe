@@ -38,7 +38,7 @@ add_executable(probe_macro_tests test_macro.c ../firmware/macro/module.c ../firm
 			   ../firmware/scheduler/timing.c)
 set_target_properties(probe_macro_tests PROPERTIES C_STANDARD 11)
 target_include_directories(probe_macro_tests PRIVATE ../firmware)
-target_compile_definitions(probe_macro_tests PRIVATE PROBE_MACRO_NATIVE_TEST=1 PROBE_MACRO_PERSISTENCE=1 PROBE_BENCH_PERSISTENCE=1)
+target_compile_definitions(probe_macro_tests PRIVATE PROBE_MACRO_NATIVE_TEST=1 PROBE_MACRO_PERSISTENCE=1 PROBE_BENCH_PERSISTENCE=1 PROBE_HIL_EXPERIMENTAL=1)
 target_compile_options(probe_macro_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_macro COMMAND probe_macro_tests)
 add_executable(probe_macro_store_tests test_macro_store.c ../firmware/macro/store.c ../firmware/protocol/wire.c)
@@ -98,6 +98,15 @@ add_executable(probe_gpio_lease_tests test_gpio_lease.c ../firmware/board/gpio_l
 target_include_directories(probe_gpio_lease_tests PRIVATE ../firmware)
 target_compile_options(probe_gpio_lease_tests PRIVATE ${PROBE_TEST_OPTIONS})
 add_test(NAME probe_gpio_lease COMMAND probe_gpio_lease_tests)
+
+add_executable(probe_hil_rp2350_tests test_hil_rp2350.c ../firmware/hil/rp2350.c ../firmware/protocol/wire.c
+	../firmware/macro/runtime.c ../firmware/macro/module.c ../firmware/board/gpio_lease.c
+	../firmware/resource/manager.c ../firmware/safety/session.c)
+set_target_properties(probe_hil_rp2350_tests PROPERTIES C_STANDARD 11)
+target_include_directories(probe_hil_rp2350_tests PRIVATE mocks ../firmware)
+target_compile_definitions(probe_hil_rp2350_tests PRIVATE PROBE_HIL_EXPERIMENTAL=1 PROBE_MACRO_NATIVE_TEST=1)
+target_compile_options(probe_hil_rp2350_tests PRIVATE ${PROBE_TEST_OPTIONS})
+add_test(NAME probe_hil_rp2350 COMMAND probe_hil_rp2350_tests)
 
 add_executable(probe_receiver_policy_tests test_receiver_policy.c ../firmware/swd/receiver_policy.c ../firmware/protocol/wire.c)
 target_include_directories(probe_receiver_policy_tests PRIVATE ../firmware)

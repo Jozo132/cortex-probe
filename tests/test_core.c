@@ -358,6 +358,43 @@ static void check_receiver_policy_dispatch(void) {
     assert(state.receiver_policy_size == 0);
 }
 
+static bool hil_active;
+static unsigned hil_calls;
+static bool mock_hil_active(void) { return hil_active; }
+static uint16_t mock_hil_command(probe_session *session, const probe_gpio_io *io, const probe_packet *request,
+                                 uint8_t *reply, uint32_t *size, uint64_t now) {
+    (void)session; (void)io; (void)request; (void)reply; (void)size; (void)now;
+    ++hil_calls;
+    return 0;
+}
+static void check_hil_dispatch(void) {
+    probe_state state = {.runtime_pinout = true, .pinout_mask = 3, .macro_active = mock_hil_active,
+        .macro_command = mock_hil_command, .session = {.mode = PROBE_COOPERATIVE}};
+    uint8_t settings[16] = {0};
+    settings[6] = 2;
+    settings[13] = 2;
+    hil_active = false;
+    hil_calls = 0;
+    assert(dispatch(&state, CMD_MACRO_V3_START, settings, sizeof settings) == STATUS_DENIED && !hil_calls);
+    settings[13] = 1;
+    assert(!dispatch(&state, CMD_MACRO_V3_START, settings, sizeof settings) && hil_calls == 1);
+    hil_active = true;
+    assert(dispatch(&state, CMD_GPIO_INPUT, NULL, 0) == STATUS_CONFLICT);
+    assert(!dispatch(&state, CMD_MACRO_POLL, NULL, 0) && hil_calls == 2);
+    assert(!dispatch(&state, CMD_MACRO_STOP, NULL, 0) && hil_calls == 3);
+    assert(!dispatch(&state, CMD_CAPABILITIES, NULL, 0));
+    const probe_claim claims[] = {{RES_GPIO, 0, true}, {RES_TIMER, 0, true}};
+    assert(probe_claim_resources(&state.session.resources, 5, claims, 2));
+    state.session.mode = PROBE_COOPERATIVE;
+    probe_release_state(&state);
+    assert(state.session.mode == PROBE_REPLAY && state.session.resources.driver[0] == 5);
+    assert(!probe_claim_resources(&state.session.resources, 6, claims, 2));
+    probe_release_resources(&state.session.resources, 5);
+    assert(probe_claim_resources(&state.session.resources, 6, claims, 2));
+    probe_release_resources(&state.session.resources, 6);
+    hil_active = false;
+}
+
 static uint8_t mock_internal(probe_resources *resources, uint8_t test, uint32_t *detail) {
     (void)resources;
     *detail = UINT32_C(123) + test;
@@ -658,6 +695,7 @@ static void check_cnc_dispatch(void) {
 }
 
 int main(void) {
+    check_hil_dispatch();
     check_receiver_policy_dispatch();
     check_swd(false);
     check_swd(true);

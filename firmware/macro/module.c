@@ -17,7 +17,8 @@ static bool valid_name(const uint8_t *name) {
 static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address) {
     uint16_t capability = size >= 8 ? probe_get16(package + 6) : 0;
     if (size < MACRO_V3_FIXED_HEADER + 2 || probe_get16(package + 4) != MACRO_V3_ABI ||
-        (capability != MACRO_V3_CAPTURE && capability != MACRO_V3_EDGES && capability != MACRO_V3_TIMED) ||
+        (capability != MACRO_V3_CAPTURE && capability != MACRO_V3_EDGES && capability != MACRO_V3_TIMED &&
+         capability != MACRO_V3_HIL) ||
         probe_get32(package + 8) != load_address ||
         !probe_get32(package + 12) || !valid_name(package + 16) || package[55]) return false;
     uint32_t code = probe_get32(package + 32), entry = probe_get32(package + 36);
@@ -32,12 +33,20 @@ static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address)
         code + initial != size - header || !samples || samples > 4096 ||
         probe_get32(package + 48) != probe_crc32(package + header, code + initial)) return false;
     size_t offset = MACRO_V3_FIXED_HEADER;
+    bool hil_input = false, hil_output = false;
     for (uint32_t index = 0; index < endpoints; ++index, offset += MACRO_V3_ENDPOINT_BYTES) {
         uint32_t type = capability == MACRO_V3_TIMED ? (index ? MACRO_V3_TIMED : MACRO_V3_EDGES) : capability;
-        if (!valid_name(package + offset) || probe_get32(package + offset + 16) != type) return false;
+        uint32_t actual = probe_get32(package + offset + 16);
+        if (capability == MACRO_V3_HIL) {
+            if (actual == MACRO_V3_CAPTURE) hil_input = true;
+            else if (actual == MACRO_V3_TIMED) hil_output = true;
+            else return false;
+        } else if (actual != type) return false;
+        if (!valid_name(package + offset)) return false;
         for (uint32_t previous = 0; previous < index; ++previous)
             if (!memcmp(package + offset, package + MACRO_V3_FIXED_HEADER + previous * MACRO_V3_ENDPOINT_BYTES, 16)) return false;
     }
+    if (capability == MACRO_V3_HIL && (!hil_input || !hil_output)) return false;
     for (uint32_t group = 0; group < 2; ++group) {
         uint32_t count = group ? results : parameters;
         size_t first = offset;

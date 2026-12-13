@@ -67,6 +67,7 @@ export const stepDirQuadrature = Object.freeze({
 /** @typedef {{legs: BridgeBinding[], output?: {periodTicks: number, legs: BridgeParameters[]}}} BridgeConfig */
 
 const motionStates = ["idle", "running", "stopped", "expired", "overrun", "release-fault", "macro-fault"];
+const hilErrors = ["none", "acquire", "cutoff", "revoked", "sample", "module", "output-mask", "drive", "clock", "overrun", "timeout"];
 
 /** @param {Buffer} data @param {number} offset @param {PwmParameters} parameters */
 function encodePwm(data, offset, { periodTicks, activeTicks, direction }) {
@@ -593,8 +594,8 @@ export class CortexProbe extends EventEmitter {
                 throw new Error("Macro changed during inspection");
             const schema = parseMacroV3(manifest);
             return { loadAddress: schema.loadAddress, abi: 3, imageLimit: 65536,
-                module: { ...schema, access: schema.capability === 4 ? "cooperative" : "observe",
-                    capability: schema.capability === 4 ? "timed-digital" : schema.capability === 2 ? "timestamped-edges" : "passive-digital",
+                module: { ...schema, access: schema.capability === 4 || schema.capability === 8 ? "cooperative" : "observe",
+                    capability: schema.capability === 8 ? "hil" : schema.capability === 4 ? "timed-digital" : schema.capability === 2 ? "timestamped-edges" : "passive-digital",
                     imageBytes: schema.codeBytes, crc32: data.readUInt32LE(56) } };
         }
         if (data.length !== 72 && data.length !== 88 || data.readUInt16LE(4) !== 1 ||
@@ -774,16 +775,18 @@ export class CortexProbe extends EventEmitter {
             return { resolutionUs: data.readUInt32LE(0), measuredUncertaintyUs: uncertainty === 0xffffffff ? null : uncertainty,
                 endpoints: data.readUInt32LE(8), clockHz: data.readUInt32LE(12) };
         },
-        startV3: async (/** @type {{bindings: Record<string, number>, parameters: Record<string, number>, hz?: number, durationMs?: number, openDrain?: boolean, samples: number}} */ options) => {
+        startV3: async (/** @type {{bindings: Record<string, number>, parameters: Record<string, number>, hz?: number, durationMs?: number, periodUs?: number, durationUs?: number, openDrain?: boolean, samples?: number}} */ options) => {
             const schema = await this.macros.describeV3();
-            const { bindings, parameters, hz, durationMs, openDrain = false, samples } = options;
-            const rate = schema.capability === 4 ? durationMs : hz;
+            const { bindings, parameters, hz, durationMs, periodUs, durationUs, openDrain = false, samples } = options;
+            const hil = schema.capability === 8;
+            const rate = hil ? periodUs : schema.capability === 4 ? durationMs : hz;
             if (!bindings || !parameters || Object.keys(bindings).length !== schema.endpoints.length ||
                 Object.keys(parameters).length !== schema.parameters.length || typeof rate !== "number" || !Number.isInteger(rate) ||
-                (schema.capability === 4 ? rate < 10 || rate > 10000 : rate < 10000 || rate > 20000000) ||
+                (hil ? rate < 1 || rate > 0xffffffff : schema.capability === 4 ? rate < 10 || rate > 10000 : rate < 10000 || rate > 20000000) ||
                 (schema.capability === 2 && rate !== 1000000) || typeof openDrain !== "boolean" ||
                 (schema.capability !== 4 && openDrain) ||
-                !Number.isInteger(samples) || samples < 1 || samples > schema.maxSamples) throw new RangeError("Invalid ABI 3 start");
+                (hil ? typeof durationUs !== "number" || !Number.isInteger(durationUs) || durationUs < 1 || durationUs > 30000000 || samples !== undefined :
+                    typeof samples !== "number" || !Number.isInteger(samples) || samples < 1 || samples > schema.maxSamples)) throw new RangeError("Invalid ABI 3 start");
             const pins = schema.endpoints.map(name => {
                 if (!Object.hasOwn(bindings, name) || !Number.isInteger(bindings[name]) || bindings[name] < 0 || bindings[name] > 15)
                     throw new RangeError("Invalid ABI 3 endpoint binding");
@@ -791,9 +794,9 @@ export class CortexProbe extends EventEmitter {
             });
             if (new Set(pins).size !== pins.length) throw new RangeError("ABI 3 endpoints must be distinct");
             if (schema.capability === 4 && openDrain) pins[1] |= 0x80;
-            const data = Buffer.alloc(12 + pins.length + 4 * schema.parameters.length);
+            const data = Buffer.alloc(12 + pins.length + 4 * schema.parameters.length + (hil ? 4 : 0));
             data.writeUInt32LE(rate, 0);
-            data.writeUInt16LE(samples, 4);
+            data.writeUInt16LE(hil ? 0 : /** @type {number} */ (samples), 4);
             data[6] = pins.length; data[7] = schema.parameters.length;
             data.writeUInt32LE(schema.manifestCrc, 8);
             data.set(pins, 12);
@@ -803,6 +806,7 @@ export class CortexProbe extends EventEmitter {
                     throw new RangeError("Invalid ABI 3 parameter");
                 data.writeUInt32LE(value >>> 0, 12 + pins.length + 4 * index);
             });
+            if (hil) data.writeUInt32LE(/** @type {number} */ (durationUs), 12 + pins.length + 4 * schema.parameters.length);
             const reply = await this.request(0x0662, data);
             if (reply.length !== 4 || !reply.readUInt32LE(0)) throw new Error("Invalid ABI 3 run reply");
             return reply.readUInt32LE(0);
@@ -870,10 +874,14 @@ export class CortexProbe extends EventEmitter {
         poll: async (/** @type {number} */ id) => {
             const reply = await this.request(0x0644, macroRunId(id));
             const state = [null, "running", "done", "stopped", "failed", "overflow", "timeout", "missed"][reply[0]];
-            if (reply.length !== 9 && reply.length !== 21 || !state) throw new Error("Invalid macro status reply");
+            if (reply.length !== 9 && reply.length !== 21 && reply.length !== 39 || !state ||
+                (reply.length === 39 && (reply[25] >= hilErrors.length || reply[26] > 1))) throw new Error("Invalid macro status reply");
             return { state, result: reply.readUInt32LE(1), samplesProcessed: reply.readUInt32LE(5),
                 ...(reply.length === 21 ? { missedDeadlines: reply.readUInt32LE(9), rejectedPulses: reply.readUInt32LE(13),
-                    completedPulses: reply.readUInt32LE(17) } : {}) };
+                    completedPulses: reply.readUInt32LE(17) } : {}),
+                ...(reply.length === 39 ? { periodUs: reply.readUInt32LE(9), overruns: reply.readUInt32LE(13),
+                    maxLatencyUs: reply.readBigUInt64LE(17), error: hilErrors[reply[25]], releaseFailed: Boolean(reply[26]),
+                    deadlineUs: reply.readBigUInt64LE(27), inputMask: reply.readUInt16LE(35), outputMask: reply.readUInt16LE(37) } : {}) };
         },
         send: async (/** @type {number} */ id, /** @type {number} */ value) => {
             const data = macroRunId(id, 8);

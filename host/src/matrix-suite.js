@@ -185,9 +185,9 @@ export async function executeMatrix(probe, plan, loadModule) {
                 packages.set(item.module, { bytes, schema });
             }
             const schema = packages.get(item.module).schema;
-            if (schema.capability === 4 || !(capabilities.services & schema.capability)) {
-                results.push({ ...item, outcome: "unsupported", reason: schema.capability === 4 ?
-                    "Timed output is not supported by this suite" : "Probe does not support the requested module service" });
+            if (schema.capability === 4 || schema.capability === 8 || !(capabilities.services & schema.capability)) {
+                results.push({ ...item, outcome: "unsupported", reason: schema.capability === 4 || schema.capability === 8 ?
+                    "Output modules are not supported by this suite" : "Probe does not support the requested module service" });
                 continue;
             }
             requireValue(schema.endpoints.length === Object.keys(item.bindings).length &&

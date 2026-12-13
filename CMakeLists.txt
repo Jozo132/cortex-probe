@@ -39,6 +39,7 @@ set(PROBE_USB_VID 0x1209 CACHE STRING "USB VID (default: pid.codes development t
 set(PROBE_USB_PID 0x0001 CACHE STRING "USB PID (default: pid.codes development test pair)")
 set(PROBE_BUILD_ID local CACHE STRING "Build identity returned by Master INFO")
 option(PROBE_SYSTEM_WATCHDOG "Enable experimental progress watchdog and passive recovery" OFF)
+option(PROBE_HIL_EXPERIMENTAL "Enable unqualified real-time HIL commands" OFF)
 set(PROBE_MACRO_STORE_SERIAL "" CACHE STRING "Physical board serial for an experimental macro store build; empty disables it")
 set(PROBE_BENCH_STORE_SERIAL "" CACHE STRING "Physical board serial for an experimental bench store build; empty disables it")
 set(PROBE_PROFILE blackpill-standalone CACHE STRING "Hardware safety profile")
@@ -55,6 +56,9 @@ if(PROBE_PROFILE STREQUAL "blackpill-connected")
     set(PROBE_RUNTIME_PINOUT 1)
 else()
     set(PROBE_RUNTIME_PINOUT 0)
+endif()
+if(PROBE_HIL_EXPERIMENTAL AND NOT PROBE_RUNTIME_PINOUT)
+    message(FATAL_ERROR "Experimental HIL requires the blackpill-connected runtime pinout profile")
 endif()
 set(PROBE_CAPTURE_WORDS 4096 CACHE STRING "Finite capture buffer size in 32-bit words")
 if(NOT PROBE_CAPTURE_WORDS MATCHES "^[1-9][0-9]*$" OR PROBE_CAPTURE_WORDS LESS 4096 OR PROBE_CAPTURE_WORDS GREATER 32768)
@@ -90,7 +94,11 @@ target_compile_definitions(cortex_probe PRIVATE PROBE_USB_VID=${PROBE_USB_VID}
     PROBE_LED1_ACTIVE=${PROBE_LED1_ACTIVE} PROBE_LED2_ACTIVE=${PROBE_LED2_ACTIVE}
     PROBE_CAPTURE_WORDS=${PROBE_CAPTURE_WORDS} PROBE_PROFILE_CONNECTED=${PROBE_PROFILE_CONNECTED}
     PROBE_RUNTIME_PINOUT=${PROBE_RUNTIME_PINOUT}
-    PROBE_PROFILE_NAME="${PROBE_PROFILE}" PROBE_SYSTEM_WATCHDOG=$<BOOL:${PROBE_SYSTEM_WATCHDOG}>)
+    PROBE_PROFILE_NAME="${PROBE_PROFILE}" PROBE_SYSTEM_WATCHDOG=$<BOOL:${PROBE_SYSTEM_WATCHDOG}>
+    PROBE_HIL_EXPERIMENTAL=$<BOOL:${PROBE_HIL_EXPERIMENTAL}>)
+if(PROBE_HIL_EXPERIMENTAL)
+    target_sources(cortex_probe PRIVATE firmware/hil/rp2350.c)
+endif()
 target_link_libraries(cortex_probe PRIVATE pico_stdlib pico_bootrom pico_unique_id tinyusb_device
     pico_multicore hardware_dma hardware_pio hardware_pwm hardware_spi hardware_i2c)
 if(NOT PROBE_MACRO_STORE_SERIAL STREQUAL "")
@@ -138,3 +146,21 @@ add_library(probe_swd_compilecheck OBJECT EXCLUDE_FROM_ALL firmware/swd/transfer
 target_include_directories(probe_swd_compilecheck PRIVATE $<TARGET_PROPERTY:cortex_probe,INCLUDE_DIRECTORIES>)
 target_compile_definitions(probe_swd_compilecheck PRIVATE $<TARGET_PROPERTY:cortex_probe,COMPILE_DEFINITIONS>)
 target_compile_options(probe_swd_compilecheck PRIVATE -Wall -Wextra -Werror)
+
+add_library(probe_hil_compilecheck OBJECT EXCLUDE_FROM_ALL firmware/hil/rp2350.c)
+target_include_directories(probe_hil_compilecheck PRIVATE $<TARGET_PROPERTY:cortex_probe,INCLUDE_DIRECTORIES>)
+target_compile_definitions(probe_hil_compilecheck PRIVATE $<TARGET_PROPERTY:cortex_probe,COMPILE_DEFINITIONS>)
+target_compile_options(probe_hil_compilecheck PRIVATE -Wall -Wextra -Werror)
+
+add_executable(probe_hil_loopback EXCLUDE_FROM_ALL tests/hardware/hil_loopback.c
+               firmware/hil/rp2350.c firmware/board/onboard.c firmware/board/gpio_lease.c
+               firmware/resource/manager.c firmware/safety/session.c)
+target_include_directories(probe_hil_loopback PRIVATE firmware)
+target_compile_definitions(probe_hil_loopback PRIVATE PROBE_BUTTON_ACTIVE=${PROBE_BUTTON_ACTIVE}
+    PROBE_LED1_ACTIVE=${PROBE_LED1_ACTIVE} PROBE_LED2_ACTIVE=${PROBE_LED2_ACTIVE})
+target_compile_options(probe_hil_loopback PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(probe_hil_loopback PRIVATE pico_stdlib pico_stdio_usb hardware_watchdog)
+pico_enable_stdio_usb(probe_hil_loopback 1)
+pico_enable_stdio_uart(probe_hil_loopback 0)
+pico_set_binary_type(probe_hil_loopback no_flash)
+pico_add_extra_outputs(probe_hil_loopback)

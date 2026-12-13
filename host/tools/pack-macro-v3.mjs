@@ -41,7 +41,7 @@ if (!code || code.type !== 1 || code.address !== base || code.size < 2 || code.s
     throw new Error("ELF does not fit the ABI 3 executable and data slots");
 }
 const endpoints = schema.endpoints, parameters = schema.parameters ?? [], results = schema.results ?? [];
-const capability = schema.capture === 'timed' ? 4 : schema.capture === 'edges' ? 2 :
+const capability = schema.capture === 'hil' ? 8 : schema.capture === 'timed' ? 4 : schema.capture === 'edges' ? 2 :
     schema.capture === undefined || schema.capture === 'samples' ? 1 : 0;
 if (!Array.isArray(endpoints) || !Array.isArray(parameters) || !Array.isArray(results) ||
     !capability || !endpoints.length || endpoints.length > (capability === 2 ? 4 : 8) ||
@@ -61,8 +61,12 @@ header.writeUInt32LE(Math.max(initialized?.size ?? 0, zeroed ? zeroed.address + 
 header[52] = endpoints.length; header[53] = parameters.length; header[54] = results.length;
 header.writeUInt32LE(schema.maxSamples, 56); header.writeUInt32LE(header.length, 60);
 let offset = 64;
-for (const [index, name] of endpoints.entries()) {
-    writeName(name, offset); header.writeUInt32LE(capability === 4 ? (index ? 4 : 2) : capability, offset + 16); offset += 20;
+for (const [index, endpoint] of endpoints.entries()) {
+    const name = capability === 8 ? endpoint?.name : endpoint;
+    const type = capability === 8 ? (endpoint?.direction === 'input' ? 1 : endpoint?.direction === 'output' ? 4 : 0) :
+        capability === 4 ? (index ? 4 : 2) : capability;
+    if (!type) throw new Error("Invalid ABI 3 endpoint direction");
+    writeName(name, offset); header.writeUInt32LE(type, offset + 16); offset += 20;
 }
 for (const field of [...parameters, ...results]) {
     writeName(field.name, offset);
