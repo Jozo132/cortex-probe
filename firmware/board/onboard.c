@@ -31,9 +31,9 @@ static void passive(unsigned pin) {
 }
 
 bool board_data_prepare(uint32_t mask) {
-    if (!mask || (mask & ~UINT32_C(0xffff))) return false;
+    if (!mask || (mask & ~PROBE_BOARD_DATA_GPIO_MASK)) return false;
     data_prepared &= ~mask;
-    for (unsigned pin = 0; pin < 16; ++pin) {
+    for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
         if (mask & (UINT32_C(1) << pin)) {
             passive(pin);
             gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
@@ -46,7 +46,7 @@ bool board_data_prepare(uint32_t mask) {
 bool board_data_drive(uint32_t mask, uint32_t values) {
     if (!mask || (mask & ~data_prepared) || (values & ~mask)) return false;
     gpio_put_masked(mask, values);
-    for (unsigned pin = 0; pin < 16; ++pin) {
+    for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
         if (mask & (UINT32_C(1) << pin)) gpio_set_oeover(pin, GPIO_OVERRIDE_NORMAL);
     }
     gpio_set_dir_out_masked(mask);
@@ -54,18 +54,18 @@ bool board_data_drive(uint32_t mask, uint32_t values) {
 }
 
 bool board_data_release(uint32_t mask) {
-    if (!mask || (mask & ~UINT32_C(0xffff))) return false;
+    if (!mask || (mask & ~PROBE_BOARD_DATA_GPIO_MASK)) return false;
     data_prepared &= ~mask;
     gpio_set_dir_in_masked(mask);
-    for (unsigned pin = 0; pin < 16; ++pin) {
+    for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
         if (mask & (UINT32_C(1) << pin)) passive(pin);
     }
     return true;
 }
 
 bool board_data_inputs_valid(uint32_t mask) {
-    if (!mask || (mask & ~UINT32_C(0xffff))) return false;
-    for (unsigned pin = 0; pin < 16; ++pin) {
+    if (!mask || (mask & ~PROBE_BOARD_DATA_GPIO_MASK)) return false;
+    for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
         if (!(mask & (UINT32_C(1) << pin))) continue;
         uint32_t pad = pads_bank0_hw->io[pin];
         uint32_t io = io_bank0_hw->io[pin].status;
@@ -77,7 +77,7 @@ bool board_data_inputs_valid(uint32_t mask) {
 }
 
 uint32_t board_data_read(void) {
-    return gpio_get_all() & UINT32_C(0xffff);
+    return gpio_get_all() & PROBE_BOARD_DATA_GPIO_MASK;
 }
 
 void board_release_external(void) {

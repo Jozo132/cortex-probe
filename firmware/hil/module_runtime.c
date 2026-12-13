@@ -51,21 +51,38 @@ static bool transmit(uint8_t byte) {
     return true;
 }
 
-void module_prepare(uint32_t id, uint32_t period, uint32_t *parameters, uint32_t *results, bool tunnel) {
+void module_prepare(uint32_t id, uint32_t period, uint32_t *parameters, uint32_t *results, bool tunnel,
+                    const probe_hil_route *route) {
     memset(m, 0, sizeof *m);
     m->services = (module_services){4, sizeof(module_services),
-        MODULE_GPIO | MODULE_EVENTS | (tunnel ? MODULE_TUNNEL : 0), emit, receive, transmit, peek, available, writable, NULL, NULL, NULL, NULL, NULL};
+        MODULE_GPIO | MODULE_LOGICAL_GPIO | MODULE_EVENTS | (tunnel ? MODULE_TUNNEL : 0),
+        emit, receive, transmit, peek, available, writable, NULL, NULL, NULL, NULL, NULL};
     m->context = (module_context){.services = &m->services, .size = sizeof(module_context),
-        .run_id = id, .period_us = period, .parameters = parameters, .results = results};
+        .run_id = id, .period_us = period, .parameters = parameters, .results = results,
+        .port_count = route->port_count, .input_ports = route->input_ports, .output_ports = route->output_ports};
 }
 
-uint16_t module_capture_start(probe_session *session, const uint8_t *manifest, const uint8_t *pins) {
+bool module_rebind_baseline(const uint8_t *manifest, const probe_hil_route *route, uint32_t inputs) {
+    if (!manifest || !route || route->port_count != manifest[52] || m->context.port_count != route->port_count)
+        return false;
+    uint32_t levels = 0;
+    for (unsigned port = 0; port < route->port_count; ++port) {
+        if ((route->input_ports & (UINT32_C(1) << port)) &&
+            (inputs & (UINT32_C(1) << route->endpoint_gpio[port]))) levels |= UINT32_C(1) << port;
+    }
+    m->context.inputs = levels;
+    m->context.changed = 0;
+    return true;
+}
+
+uint16_t module_capture_start(probe_session *session, const uint8_t *manifest, const probe_hil_route *route) {
     uint8_t channels[EDGE_CAPTURE_LIMIT];
+    if (!route || route->port_count != manifest[52]) return STATUS_INVALID;
     for (unsigned i = 0; i < manifest[52]; ++i) {
         if (probe_get32(manifest + 80 + i * 20) != MACRO_V3_CAPTURE) continue;
         if (m->edge_ports >= EDGE_CAPTURE_LIMIT) return STATUS_INVALID;
         m->ports[m->edge_ports] = (uint8_t)i;
-        channels[m->edge_ports++] = pins[i];
+        channels[m->edge_ports++] = route->endpoint_gpio[i];
     }
     uint16_t status = probe_edge_stream_start(session, channels, m->edge_ports);
     if (status) return status;
@@ -109,17 +126,17 @@ void module_cleanup(void) {
     m->context.connected = 0;
 }
 
-bool module_update(const uint8_t *manifest, const uint8_t *pins, uint16_t inputs, uint16_t *outputs,
+bool module_update(const uint8_t *manifest, const probe_hil_route *route, uint32_t inputs, uint32_t *outputs,
                    uint64_t now, uint64_t scheduled, bool message, uint32_t value) {
+    if (!route || route->port_count != manifest[52] || !outputs) return false;
     module_context *c = &m->context;
     c->time_us = now;
     c->scheduled_us = scheduled;
     c->message = value;
     c->has_message = message;
-    uint32_t levels = 0, allowed = 0;
+    uint32_t levels = 0;
     for (unsigned i = 0; i < manifest[52]; ++i) {
-        if (inputs & (1u << pins[i])) levels |= 1u << i;
-        if (probe_get32(manifest + 80 + i * 20) == MACRO_V3_TIMED) allowed |= 1u << i;
+        if (inputs & (UINT32_C(1) << route->endpoint_gpio[i])) levels |= UINT32_C(1) << i;
     }
     c->changed = levels ^ c->inputs;
     c->inputs = levels;
@@ -140,11 +157,12 @@ bool module_update(const uint8_t *manifest, const uint8_t *pins, uint16_t inputs
     for (uint32_t i = 0; i < c->device_count; ++i) received |= c->devices[i].rx_count != 0;
     if (received || !m->event_only || !c->tick || c->changed || c->edge_count || patch || message || available()) {
         uint32_t status = module_invoke(MODULE_STEP);
-        if (status > MODULE_DONE || (c->outputs & ~allowed)) return false;
+        if (status > MODULE_DONE || (c->outputs & ~c->output_ports)) return false;
         m->done = status == MODULE_DONE;
     }
     for (unsigned i = 0; i < manifest[52]; ++i)
-        if (c->outputs & (1u << i)) *outputs |= (uint16_t)(1u << pins[i]);
+        if (c->outputs & (UINT32_C(1) << i))
+            *outputs |= UINT32_C(1) << route->endpoint_gpio[i];
     uint64_t end = probe_hil_rp2350_now();
     if (end < now || now < scheduled || c->tick == UINT64_MAX) return false;
     m->elapsed += end - now;

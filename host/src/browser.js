@@ -1,8 +1,11 @@
-export { replayModule } from "./module-emu.js";
+export { createReplayModel, replayModule } from "./module-emu.js";
+export { liveExperiment } from "./module-live.js";
 import { CortexProbe as Probe } from "./probe.js";
 
 export { ProbeError, stepDirQuadrature } from "./probe.js";
 export { ReplayBackend } from "./replay.js";
+export { parseMacroV3 } from "./macro-v3.js";
+export { planModuleIO } from "./modules.js";
 export * from "./targets.js";
 
 export class CortexProbe extends Probe {

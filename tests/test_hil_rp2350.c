@@ -1,7 +1,9 @@
 #include "hil/rp2350.h"
+#include "hil/route.h"
 #include "board/onboard.h"
 #include "macro/module.h"
 #include "macro/runtime.h"
+#include "hil/module_runtime.h"
 #include "analyzer/capture.h"
 #include "scheduler/edge_capture.h"
 #include "hardware/timer.h"
@@ -11,8 +13,10 @@
 #include <string.h>
 
 static uint64_t now, target;
-static uint32_t enabled, values;
-static bool policy_ok = true, alarm_claimed, watchdog, fail_prepare, fail_release;
+static uint32_t enabled, values, input_levels = 0x21, prepare_advance;
+static uint32_t module_application_steps, module_last_changed;
+static uint64_t module_last_time, module_time_delta;
+static bool policy_ok = true, alarm_claimed, watchdog, fail_prepare, fail_next_prepare, fail_release;
 static void (*alarm_callback)(uint);
 
 uint16_t probe_capture_command(probe_resources *resources, const probe_packet *request, uint8_t *reply,
@@ -65,23 +69,32 @@ void hardware_alarm_set_callback(uint alarm, void (*callback)(uint)) { assert(!a
 bool hardware_alarm_set_target(uint alarm, absolute_time_t deadline) { assert(!alarm); target = deadline; return now >= deadline; }
 void hardware_alarm_cancel(uint alarm) { assert(!alarm); target = 0; }
 void gpio_set_oeover(unsigned pin, unsigned value) { if (value == GPIO_OVERRIDE_LOW) enabled &= ~(UINT32_C(1) << pin); }
-bool board_data_inputs_valid(uint32_t mask) { return mask == 1 || mask == 0x21; }
+bool board_data_inputs_valid(uint32_t mask) { return mask == 1 || mask == 0x21 || mask == 0x50; }
 bool board_data_drive(uint32_t mask, uint32_t output) { values = output; enabled |= mask; return true; }
 bool probe_swd_master_routed_inputs(probe_session *session, uint32_t mask, uint64_t timestamp) {
     (void)session; (void)timestamp;
-    return policy_ok && (mask == 2 || mask == 0x104);
+    return policy_ok && (mask == 2 || mask == 0x104 || mask == 0x600);
 }
 bool probe_watchdog_begin_drive(void) { if (watchdog) return false; watchdog = true; return true; }
 bool probe_watchdog_progress_drive(void) { return watchdog; }
 void probe_watchdog_end_drive(bool passive) { assert(passive); watchdog = false; }
-static bool prepare(void *context, uint32_t mask) { (void)context; enabled &= ~mask; return !fail_prepare; }
+static bool prepare(void *context, uint32_t mask) {
+    (void)context;
+    enabled &= ~mask;
+    now += prepare_advance;
+    if (fail_next_prepare) {
+        fail_next_prepare = false;
+        return false;
+    }
+    return !fail_prepare;
+}
 static bool release(void *context, uint32_t mask) {
     (void)context;
     if (fail_release) return false;
     enabled &= ~mask;
     return true;
 }
-static uint32_t read_inputs(void *context) { (void)context; return 0x21; }
+static uint32_t read_inputs(void *context) { (void)context; return input_levels; }
 
 static uint16_t macro_command(probe_session *session, const probe_gpio_io *io, uint16_t command,
                               const uint8_t *data, uint32_t length, uint8_t *reply, uint32_t *size) {
@@ -93,6 +106,20 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
     uint8_t reply[PROBE_MAX_PAYLOAD], upload[4 + 202] = {0}, start[24] = {0}, id[4];
     uint32_t size = 0;
     probe_macro_init();
+    assert(!macro_command(session, io, CMD_MODULE_CAPS, NULL, 0, reply, &size));
+    assert(size == 12 && probe_get32(reply) == 4);
+    uint32_t services = probe_get32(reply + 4);
+    assert((services & (MODULE_GPIO | MODULE_LOGICAL_GPIO | MODULE_EVENTS)) ==
+           (MODULE_GPIO | MODULE_LOGICAL_GPIO | MODULE_EVENTS));
+#ifndef PROBE_BLACKPILL
+    assert(!(services & (MODULE_HAS_UART | MODULE_HAS_PWM | MODULE_HAS_SPI | MODULE_STREAM)));
+#endif
+    assert(!macro_command(session, io, CMD_MODULE_ROUTE_CAPS, NULL, 0, reply, &size));
+    assert(size == 24 && probe_get32(reply) == 1 && probe_get32(reply + 4) == 24);
+    assert(probe_get32(reply + 8) == 0xffff && probe_get32(reply + 12) == PROBE_HIL_ROUTE_PORT_LIMIT);
+    assert(probe_get32(reply + 16) ==
+           (PROBE_HIL_ROUTE_CAP_DIGITAL | PROBE_HIL_ROUTE_CAP_WARM_REBIND));
+    assert(probe_get32(reply + 20) == PROBE_HIL_ROUTE_QUAL_UNIT_TESTED);
     assert(!macro_command(session, io, CMD_MACRO_V3_CAPS, NULL, 0, reply, &size));
     uint8_t *package = upload + 4;
     memcpy(package, "MAC3", 4);
@@ -185,6 +212,54 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
     now += 4; // START transport overhead before the first dispatch.
     for (unsigned i = 0; i < 3; ++i) {
         probe_macro_service(&session->resources, now);
+        if (i == 0) {
+            assert(enabled == 0x104 && values == 0x104);
+            uint8_t rebind[13] = {0};
+            probe_put32(rebind, probe_get32(id));
+            probe_put32(rebind + 4, 0);
+            rebind[8] = 4;
+            rebind[9] = 4;
+            rebind[10] = 6;
+            rebind[11] = 9;
+            rebind[12] = 10;
+            input_levels = 0x50;
+            prepare_advance = 1;
+            assert(!macro_command(session, io, 0x0669, rebind, sizeof rebind, reply, &size));
+            assert(size == 32 && probe_get32(reply) == 1 && probe_get32(reply + 4) == 1);
+            assert(probe_get32(reply + 24) == 1 && probe_get32(reply + 28) == 0);
+            assert(enabled == 0x600 && values == 0x600);
+            assert(!macro_command(session, io, 0x066b, id, sizeof id, reply, &size));
+            assert(size == 17 && probe_get32(reply) == 1 && probe_get32(reply + 4) == probe_get32(id));
+            assert(probe_get32(reply + 8) == 1 && reply[12] == 4 && !memcmp(reply + 13, rebind + 9, 4));
+            size = 0;
+            assert(macro_command(session, io, 0x0669, rebind, sizeof rebind, reply, &size) == STATUS_CONFLICT);
+            assert(size == 0);
+            uint8_t rejected[13];
+            memcpy(rejected, rebind, sizeof rejected);
+            probe_put32(rejected + 4, 1);
+            rejected[10] = 7;
+            size = 0;
+            assert(macro_command(session, io, 0x0669, rejected, sizeof rejected, reply, &size) == STATUS_DENIED);
+            assert(size == 0);
+            uint8_t failed[13];
+            memcpy(failed, rebind, sizeof failed);
+            probe_put32(failed + 4, 1);
+            failed[11] = 2;
+            failed[12] = 8;
+            prepare_advance = 1;
+            fail_next_prepare = true;
+            size = 0;
+            assert(macro_command(session, io, 0x0669, failed, sizeof failed, reply, &size) == STATUS_DENIED);
+            assert(size == 0 && !fail_next_prepare);
+            prepare_advance = 0;
+            assert(enabled == 0x600 && values == 0x600);
+            assert(!macro_command(session, io, 0x066b, id, sizeof id, reply, &size));
+            assert(size == 17 && probe_get32(reply + 8) == 1 && !memcmp(reply + 13, rebind + 9, 4));
+        } else if (i == 1) {
+            assert(enabled == 0x600 && values == 0x600);
+            assert(module_application_steps == 2 && module_last_changed == 0);
+            assert(module_time_delta == 10);
+        }
         now += 10;
     }
     assert(!enabled && !watchdog && !alarm_claimed && !probe_macro_active());
@@ -193,24 +268,56 @@ static void check_macro_integration(probe_session *session, const probe_gpio_io 
     assert(probe_get32(reply + 56) == 1); // timestamp high word after rollover
     assert(!macro_command(session, io, CMD_MODULE_METRICS, id, 4, reply, &size));
     assert(probe_get32(reply) == 3 && probe_get32(reply + 40) == 1 && probe_get32(reply + 56) == 1);
-    assert(probe_get32(reply + 32) == 0); // initial dispatch defines the grid
 }
 #include "hil/module_runtime.h"
 uint32_t probe_module_test_call(module_context *context, uint32_t phase) {
-    if (phase == MODULE_STEP) context->services->emit(1, context->parameters[0]);
+    if (phase == MODULE_INIT) {
+        module_application_steps = 0;
+        module_last_time = module_time_delta = 0;
+    }
+    if (phase == MODULE_STEP) {
+        ++module_application_steps;
+        assert(module_application_steps == context->tick + 1);
+        module_last_changed = context->changed;
+        if (context->tick) module_time_delta = context->time_us - module_last_time;
+        module_last_time = context->time_us;
+        bool first, second;
+        assert(module_gpio_read(context, 0, &first));
+        assert(module_gpio_read(context, 1, &second));
+        assert(!module_gpio_read(context, 2, &first));
+        assert(module_gpio_write(context, 2, first));
+        assert(module_gpio_write(context, 3, second));
+        assert(!module_gpio_write(context, 0, true));
+        context->services->emit(1, context->parameters[0]);
+    }
     return MODULE_OK;
 }
 
 int main(void) {
+    probe_hil_route route = {0};
+    assert(probe_hil_route_bind(&route, 0, 9, PROBE_HIL_PORT_INPUT));
+    assert(probe_hil_route_bind(&route, 1, 3, PROBE_HIL_PORT_OUTPUT));
+    assert(route.port_count == 2 && route.endpoint_gpio[0] == 9 && route.endpoint_gpio[1] == 3);
+    assert(route.input_ports == 1 && route.output_ports == 2);
+    assert(route.input_gpios == (UINT32_C(1) << 9) && route.output_gpios == (UINT32_C(1) << 3));
+    assert(!probe_hil_route_bind(&route, 2, 9, PROBE_HIL_PORT_OUTPUT));
+    probe_hil_route wide_route = {0};
+    assert(probe_hil_route_bind(&wide_route, 0, 31, PROBE_HIL_PORT_INPUT));
+    assert(wide_route.input_gpios == UINT32_C(0x80000000));
+
     probe_session session = {0};
     assert(probe_authorize_swd(&session, 250, 0));
     const probe_gpio_io io = {.prepare = prepare, .release = release, .read = read_inputs};
+    probe_gpio_lease unsupported_lease = {0};
+    assert(!probe_gpio_acquire_mixed(&unsupported_lease, &session, &io, UINT32_C(1) << 31, 0, now));
+    assert(!unsupported_lease.session);
     probe_hil_rp2350 hil = {0};
     assert(probe_hil_rp2350_init(&hil, &session, &io));
+    assert(!probe_hil_rp2350_acquire(&hil, wide_route.input_gpios, 0) && !hil.lease.session);
     assert(probe_hil_rp2350_acquire(&hil, 1, 2));
     assert(probe_hil_rp2350_arm(&hil, 10));
     assert(watchdog && alarm_claimed && target == 10 && !enabled);
-    uint16_t inputs;
+    uint32_t inputs;
     assert(probe_hil_rp2350_valid(&hil) && probe_hil_rp2350_sample(&hil, &inputs) && inputs == 1);
     assert(probe_hil_rp2350_publish(&hil, 2) && enabled == 2 && values == 2);
     now = 10;

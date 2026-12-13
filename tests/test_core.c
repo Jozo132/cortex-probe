@@ -382,6 +382,13 @@ static void check_hil_dispatch(void) {
     assert(dispatch(&state, CMD_GPIO_INPUT, NULL, 0) == STATUS_CONFLICT);
     assert(!dispatch(&state, CMD_MACRO_POLL, NULL, 0) && hil_calls == 2);
     assert(!dispatch(&state, CMD_MACRO_STOP, NULL, 0) && hil_calls == 3);
+    uint8_t rebind[] = {0,0,0,0, 0,0,0,0, 2, 0,2};
+    assert(dispatch(&state, CMD_MODULE_REBIND, rebind, sizeof rebind) == STATUS_DENIED && hil_calls == 3);
+    rebind[10] = 1;
+    assert(!dispatch(&state, CMD_MODULE_REBIND, rebind, sizeof rebind) && hil_calls == 4);
+    assert(!dispatch(&state, CMD_MODULE_ROUTE_CAPS, NULL, 0) && hil_calls == 5);
+    const uint8_t route_id[] = {1,0,0,0};
+    assert(!dispatch(&state, CMD_MODULE_ROUTE_STATUS, route_id, sizeof route_id) && hil_calls == 6);
     assert(!dispatch(&state, CMD_CAPABILITIES, NULL, 0));
     const probe_claim claims[] = {{RES_GPIO, 0, true}, {RES_TIMER, 0, true}};
     assert(probe_claim_resources(&state.session.resources, 5, claims, 2));

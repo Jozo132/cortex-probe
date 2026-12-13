@@ -1,4 +1,5 @@
 #include "gpio_lease.h"
+#include "onboard.h"
 
 enum { GPIO_OWNER = 5 };
 
@@ -33,13 +34,14 @@ bool probe_gpio_acquire_mixed(probe_gpio_lease *lease, probe_session *session, c
     if (!lease || lease->session || !session || session->stopped || session->dap_owned ||
         (session->mode != PROBE_COOPERATIVE && (drive_mask || session->mode != PROBE_OBSERVE)) || probe_deadline_reached(session, now) ||
         !io || !io->prepare || !io->release || !io->read ||
-        !(observe_mask | drive_mask) || (observe_mask & drive_mask) || ((observe_mask | drive_mask) & ~UINT32_C(0xffff))) return false;
+        !(observe_mask | drive_mask) || (observe_mask & drive_mask) ||
+        ((observe_mask | drive_mask) & ~PROBE_BOARD_DATA_GPIO_MASK)) return false;
     for (size_t slot = 0; slot < PROBE_RESOURCE_SLOTS; ++slot) {
         if (session->resources.driver[slot] == GPIO_OWNER) return false;
     }
-    probe_claim claims[16];
+    probe_claim claims[PROBE_BOARD_DATA_GPIO_COUNT];
     size_t count = 0;
-    for (uint8_t pin = 0; pin < 16; ++pin) {
+    for (uint8_t pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
         uint32_t bit = UINT32_C(1) << pin;
         if ((observe_mask | drive_mask) & bit) claims[count++] = (probe_claim){RES_GPIO, pin, (drive_mask & bit) != 0};
     }

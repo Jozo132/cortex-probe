@@ -2,6 +2,7 @@ import { Buffer } from "buffer";
 import { EventEmitter } from "events";
 import { planDevices } from "./module-devices.js";
 import { parseMacroV3 } from "./macro-v3.js";
+import { resolveModuleIO, routePlanBindings } from "./io-routing.js";
 
 function word(value, min, max, name) {
     if (!Number.isInteger(value) || value < min || value > max) throw RangeError("Invalid " + name);
@@ -24,12 +25,77 @@ function fields(data, offset, schema, values) {
 
 export function planModule(schema, options) {
     const data = encodeModule(schema,options);
-    if (schema.stream) {
-        const [a,b] = schema.endpoints.filter((_,i)=>schema.endpointDirections[i]==="output");
-        if (options.bindings[b] !== options.bindings[a]+1) throw Error("Stream outputs must be consecutive");
-    }
-    planDevices(schema.devices ?? [],options.bindings ?? {});
+    validateModuleRoutes(schema, options.bindings ?? {});
     return data;
+}
+
+function validateModuleRoutes(schema, bindings) {
+    if (schema.stream) {
+        const outputs = schema.endpoints.filter((_,index)=>schema.endpointDirections[index]==="output");
+        if (outputs.length !== 2 || Math.abs(bindings[outputs[1]] - bindings[outputs[0]]) !== 1)
+            throw Error("Stream outputs must use exactly two adjacent GPIOs");
+    }
+    planDevices(schema.devices ?? [],bindings);
+}
+
+function partialModuleRouteError(schema, bindings, complete) {
+    try {
+        if (complete) {
+            validateModuleRoutes(schema, bindings);
+            return null;
+        }
+        if (schema.stream) {
+            const outputs = schema.endpoints.filter((_,index)=>schema.endpointDirections[index]==="output");
+            if (outputs.length === 2 && outputs.every(endpoint=>Object.hasOwn(bindings,endpoint)) &&
+                Math.abs(bindings[outputs[1]] - bindings[outputs[0]]) !== 1)
+                throw Error("Stream outputs must use adjacent GPIOs");
+        }
+        const ready = (schema.devices ?? []).filter(device => {
+            const roles = device.kind === "uart" ? ["rx","tx"] : device.kind === "pwm" ? ["out"] :
+                device.kind === "spi" ? ["rx","tx","clock",...(device.select === undefined ? [] : ["select"])] :
+                device.kind === "spiPeripheral" ? ["rx","tx","clock","select"] : [];
+            return roles.length && roles.every(role => Object.hasOwn(bindings,device[role]));
+        });
+        planDevices(ready,bindings);
+        return null;
+    } catch (error) {
+        return error.message;
+    }
+}
+
+export function planModuleIO(schema, options) {
+    const plan = resolveModuleIO(schema,{...options,
+        assignmentValidator:(bindings,complete)=>partialModuleRouteError(schema,bindings,complete)});
+    validateModuleRoutes(schema, plan.gpioBindings);
+    return plan;
+}
+
+function parseRouteCapabilities(data) {
+    if (data.length !== 24 || data.readUInt32LE(0) !== 1 || data.readUInt32LE(4) !== 24)
+        throw Error("Invalid Module route capabilities");
+    const features = data.readUInt32LE(16);
+    const qualification = data.readUInt32LE(20);
+    return {version:1,gpioMask:data.readUInt32LE(8),maxPorts:data.readUInt32LE(12),
+        digital:Boolean(features & 1),warmRebind:Boolean(features & 2),
+        unitTested:Boolean(qualification & 1),siliconQualified:Boolean(qualification & 2)};
+}
+
+async function readRouteCapabilities(probe) {
+    return parseRouteCapabilities(await probe.request(0x66a));
+}
+
+function validateFirmwareRoute(schema, bindings, capabilities, {warmRebind = false} = {}) {
+    if (!capabilities.digital) throw Error("Connected firmware does not support digital GPIO routes");
+    if (warmRebind && !capabilities.warmRebind)
+        throw Error("Connected firmware does not support warm Module rebind");
+    if (schema.endpoints.length > capabilities.maxPorts)
+        throw Error("Route exceeds connected firmware logical port capacity");
+    for (const endpoint of schema.endpoints) {
+        const gpio = bindings[endpoint];
+        if (!Number.isInteger(gpio) || gpio < 0 || gpio >= 32 ||
+            !((capabilities.gpioMask >>> gpio) & 1))
+            throw Error("Connected firmware does not advertise physical GPIO " + gpio);
+    }
 }
 
 export function encodeModule(schema, {bindings = {}, parameters = {}, periodUs, durationUs = 0, iterations = 0,
@@ -37,7 +103,7 @@ export function encodeModule(schema, {bindings = {}, parameters = {}, periodUs, 
     if (schema.abi !== 4 || !["renewable", "finite", "once"].includes(mode)) throw Error("Invalid Module or mode");
     if (mode === "once") iterations = 1;
     if (mode === "finite" && !durationUs && !iterations) throw Error("Missing finite bound");
-    const pins = schema.endpoints.map(name => word(bindings[name], 0, 15, name));
+    const pins = schema.endpoints.map(name => word(bindings[name], 0, 31, name));
     if (new Set(pins).size !== pins.length || Object.keys(bindings).length !== pins.length)
         throw Error("Conflicting or unknown pin binding");
     const offset = 12 + pins.length + 4 * schema.parameters.length;
@@ -61,7 +127,10 @@ class ModuleRun extends EventEmitter {
         this.schema = schema;
         this.id = id;
         this.values = {...options.parameters};
+        this.bindings = {...(options.bindings ?? {})};
+        this.routingPlan = options.routingPlan ?? null;
         this.revision = 0;
+        this.routeRevision = 0;
         this.key = Buffer.alloc(4);
         this.key.writeUInt32LE(id);
         if (options.renewMs) this.renew(options.renewMs);
@@ -76,6 +145,20 @@ class ModuleRun extends EventEmitter {
         }, ms);
     }
     status() { return this.probe.macros.poll(this.id); }
+    async routeStatus() {
+        const data = await this.probe.request(0x66b, this.key);
+        const count = data.length >= 13 ? data[12] : 0;
+        if (data.length !== 13 + count || data.readUInt32LE(0) !== 1 ||
+            data.readUInt32LE(4) !== this.id || count !== this.schema.endpoints.length)
+            throw Error("Invalid Module route status");
+        const pins = [...data.subarray(13)];
+        if (new Set(pins).size !== pins.length || pins.some(pin => pin > 31))
+            throw Error("Invalid Module route mapping");
+        this.routeRevision = data.readUInt32LE(8);
+        this.bindings = Object.fromEntries(this.schema.endpoints.map((name,index) => [name,pins[index]]));
+        this.routingPlan = null;
+        return {runId:this.id,routeRevision:this.routeRevision,bindings:{...this.bindings}};
+    }
     snapshot() { return this.probe.macros.resultsV3(this.id); }
     send(value) { return this.probe.macros.send(this.id, value); }
     async metrics() {
@@ -97,6 +180,44 @@ class ModuleRun extends EventEmitter {
         this.values = next;
         this.revision = revision + 1;
         return this.revision;
+    }
+    async rebind(options = {}) {
+        if (this.closed) throw Error("Module run is closed");
+        if (this.schema.stream || this.schema.edges || this.schema.devices?.length)
+            throw Error("Live rebind supports digital-only Modules");
+        const routingPlan = options.plan ?? null;
+        if (routingPlan?.requiresRewiring && options.confirmRewiring !== true)
+            throw Error("Route plan requires rewiring; confirmRewiring must be true after fixture changes");
+        const bindings = routingPlan ? routePlanBindings(this.schema, routingPlan) : options.bindings ?? options;
+        if (routingPlan) validateFirmwareRoute(this.schema, bindings, await readRouteCapabilities(this.probe),
+            {warmRebind:true});
+        const pins = this.schema.endpoints.map(name => word(bindings[name], 0, 31, name));
+        if (new Set(pins).size !== pins.length || Object.keys(bindings).length !== pins.length)
+            throw Error("Conflicting or unknown pin binding");
+        validateModuleRoutes(this.schema, bindings);
+        const data = Buffer.alloc(9 + pins.length);
+        data.set(this.key);
+        data.writeUInt32LE(word(this.routeRevision, 0, 0xffffffff, "route revision"), 4);
+        data[8] = pins.length;
+        data.set(pins, 9);
+        let reply;
+        try {
+            const reply = await this.probe.request(0x669, data);
+            if (reply.length !== 32 || reply.readUInt32LE(0) !== 1)
+                throw Error("Invalid Module rebind result");
+            const generation = reply.readUInt32LE(4);
+            const unchanged = this.schema.endpoints.every((name, index) => this.bindings[name] === pins[index]);
+            if (generation !== this.routeRevision + (unchanged ? 0 : 1))
+                throw Error("Unexpected Module route generation");
+            this.routeRevision = generation;
+            this.bindings = {...bindings};
+            this.routingPlan = routingPlan;
+            return {routeRevision:generation, releasedAtUs:reply.readBigUInt64LE(8),
+                activatedAtUs:reply.readBigUInt64LE(16), acquisitionGapUs:reply.readBigUInt64LE(24)};
+        } catch (error) {
+            try { await this.routeStatus(); } catch {}
+            throw error;
+        }
     }
     // Only one transaction can be queued in firmware. Submit the next
     // after observing application, never silently move a missed deadline.
@@ -171,13 +292,18 @@ class ModuleRun extends EventEmitter {
 
 export function modules(probe) {
     return {
+        executionContract: {kind:"physical-module",direction:"routed-gpio",ownership:"firmware-lease",
+            timing:"hardware-observed",sampledTrace:false},
         get storage() { return probe.bench; },
         list: probe.macros.list, inspect: probe.macros.inspect, remove: probe.macros.unload,
-        plan: planModule, describe: probe.macros.describeV3,
+        plan: planModule, planIO: planModuleIO, describe: probe.macros.describeV3,
         async capabilities() {
             const d = await probe.request(0x668);
             if (d.length !== 12 || d.readUInt32LE(0) !== 4) throw Error("Module ABI 4 unavailable");
             return {abi: 4, services: d.readUInt32LE(4), loadAddress: d.readUInt32LE(8)};
+        },
+        async routeCapabilities() {
+            return readRouteCapabilities(probe);
         },
         async install(bytes) {
             const schema = parseMacroV3(bytes);
@@ -189,14 +315,21 @@ export function modules(probe) {
                 3 | (schema.stream ? 128 : 0) | (schema.tunnel ? 4 : 0) | (schema.edges ? 8 : 0));
             if ((caps.services & required) !== required) throw Error("Required Module services unavailable");
             await probe.macros.load(bytes);
-            return {schema, start: options => this.start(options, schema)};
+            return {schema, plan: options => planModuleIO(schema, options),
+                start: options => this.start(options, schema)};
         },
         async start(options, schema) {
             schema ??= await this.describe();
+            const routingPlan = options.plan ?? null;
+            if (routingPlan?.requiresRewiring && options.confirmRewiring !== true)
+                throw Error("Route plan requires rewiring; confirmRewiring must be true after fixture changes");
+            const bindings = routingPlan ? routePlanBindings(schema, routingPlan) : options.bindings;
+            if (routingPlan) validateFirmwareRoute(schema, bindings, await readRouteCapabilities(probe));
+            const runOptions = routingPlan ? {...options, bindings, routingPlan} : options;
             if (options.renewMs !== undefined) word(options.renewMs, 0, 29999, "renewal interval");
-            const d = await probe.request(0x662, planModule(schema, options));
+            const d = await probe.request(0x662, planModule(schema, runOptions));
             if (d.length !== 4 || !d.readUInt32LE(0)) throw Error("Invalid Module run");
-            return new ModuleRun(probe, schema, d.readUInt32LE(0), options);
+            return new ModuleRun(probe, schema, d.readUInt32LE(0), runOptions);
         }
     };
 }

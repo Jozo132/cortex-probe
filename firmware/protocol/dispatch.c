@@ -189,7 +189,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
         status = STATUS_CONFLICT;
     } else if (state->macro_active && state->macro_active() &&
                (request->command < CMD_MACRO_INFO || request->command > CMD_MACRO_UNLOAD) &&
-               (request->command < CMD_MACRO_V3_CAPS || request->command > CMD_MODULE_CAPS) &&
+               (request->command < CMD_MACRO_V3_CAPS || request->command > CMD_MODULE_ROUTE_STATUS) &&
                request->command != CMD_INFO && request->command != CMD_CAPABILITIES &&
                request->command != CMD_STOP && request->command != CMD_RELEASE && request->command != CMD_KEEPALIVE) {
         status = STATUS_CONFLICT;
@@ -541,6 +541,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_MACRO_SAVE: case CMD_MACRO_LIST_SAVED: case CMD_MACRO_RESTORE_INACTIVE: case CMD_MACRO_REMOVE_SAVED:
             case CMD_MACRO_V3_CAPS: case CMD_MACRO_V3_DESCRIBE: case CMD_MACRO_V3_START: case CMD_MACRO_V3_RESULTS: case CMD_MACRO_V3_EDGE_INFO:
             case CMD_MODULE_PATCH: case CMD_MODULE_EVENTS: case CMD_MODULE_METRICS: case CMD_MODULE_CAPS:
+            case CMD_MODULE_REBIND: case CMD_MODULE_ROUTE_CAPS: case CMD_MODULE_ROUTE_STATUS:
             case CMD_BENCH_CAPS: case CMD_BENCH_LIST: case CMD_BENCH_UPLOAD: case CMD_BENCH_COMMIT:
             case CMD_BENCH_READ: case CMD_BENCH_RESTORE: case CMD_BENCH_REMOVE: case CMD_BENCH_SAVE: case CMD_BENCH_PROVISION:
                 if (!state->macro_command) status = STATUS_UNSUPPORTED;
@@ -553,6 +554,14 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     for (uint32_t index = 0; index < request->payload[6]; ++index) {
                         uint8_t pin = request->payload[12 + index];
                         if (pin < PINOUT_CHANNELS && !(state->pinout_mask & (1u << pin))) status = STATUS_DENIED;
+                    }
+                    if (!status) status = state->macro_command(session, state->gpio_io, request, reply->data, &reply->packet.size, now);
+                }
+                else if (state->runtime_pinout && request->command == CMD_MODULE_REBIND && request->size >= 9 &&
+                         request->payload[8] <= MACRO_V3_ENDPOINT_LIMIT && request->size >= 9u + request->payload[8]) {
+                    for (uint32_t index = 0; index < request->payload[8]; ++index) {
+                        uint8_t pin = request->payload[9 + index];
+                        if (pin >= PINOUT_CHANNELS || !(state->pinout_mask & (1u << pin))) status = STATUS_DENIED;
                     }
                     if (!status) status = state->macro_command(session, state->gpio_io, request, reply->data, &reply->packet.size, now);
                 }

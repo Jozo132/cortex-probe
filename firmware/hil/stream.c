@@ -26,7 +26,7 @@ static struct {
     uint64_t epoch;
     uint32_t issued, mask;
     source inputs[4];
-    bool reserved, cancelled, lost;
+    bool reserved, cancelled, lost, reverse_output;
 } stream;
 
 static uint32_t progress(uint channel) {
@@ -49,6 +49,13 @@ static uint32_t *reserve(void) {
 static bool submit(uint32_t count) {
     if (!stream.reserved || !count || count > MODULE_STREAM_WORDS || stream.cancelled) return false;
     stream.reserved = false;
+    if (stream.reverse_output) {
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t word = words[i];
+            words[i] = ((word & UINT32_C(0x55555555)) << 1) |
+                       ((word & UINT32_C(0xaaaaaaaa)) >> 1);
+        }
+    }
     stream.issued += count;
     __dmb();
     dma_channel_transfer_from_buffer_now(stream.tx.channels[0], words, count);
@@ -92,22 +99,29 @@ static void receive(probe_pio_dma *engine, uint index, uint channel, volatile ui
                           dma_encode_transfer_count_with_self_trigger(RELOAD), true);
 }
 
-uint16_t module_stream_start(probe_session *session, const uint8_t *manifest, const uint8_t *pins) {
-    unsigned first = 16, inputs = 0, outputs = 0;
+uint16_t module_stream_start(probe_session *session, const uint8_t *manifest, const probe_hil_route *route) {
+    unsigned first, inputs = 0, outputs = 0;
+    uint8_t output_pins[2];
     uint8_t capture[4];
     if (module_stream_active() || session->mode != PROBE_COOPERATIVE) return STATUS_DENIED;
+    if (!route || route->port_count != manifest[52]) return STATUS_INVALID;
     for (unsigned i = 0; i < manifest[52]; ++i) {
         if (probe_get32(manifest + 80 + i * 20) == MACRO_V3_CAPTURE) {
             if (inputs == 4) return STATUS_INVALID;
             stream.inputs[inputs].port = i;
-            capture[inputs++] = pins[i];
+            capture[inputs++] = route->endpoint_gpio[i];
         } else {
-            if (!outputs) first = pins[i];
-            if (pins[i] != first + outputs++) return STATUS_INVALID;
+            if (outputs == 2) return STATUS_INVALID;
+            output_pins[outputs++] = route->endpoint_gpio[i];
         }
     }
     uint32_t hz = clock_get_hz(clk_sys);
-    if (outputs != 2 || first >= 15 || hz % 6000000 || hz % 1000000) return STATUS_INVALID;
+    if (outputs != 2 ||
+        (output_pins[0] + 1 != output_pins[1] && output_pins[1] + 1 != output_pins[0]) ||
+        hz % 6000000 || hz % 1000000) return STATUS_INVALID;
+    first = output_pins[0] < output_pins[1] ? output_pins[0] : output_pins[1];
+    if (first >= 15) return STATUS_INVALID;
+    stream.reverse_output = output_pins[0] > output_pins[1];
     if (!probe_swd_master_stream_grant(session, 3u << first)) return STATUS_DENIED;
     probe_resources *r = &session->resources;
     if (!probe_pio_dma_claim(r, &stream.tx, TX_OWNER, &module_pairs_program, 1, 2, NULL, 0))

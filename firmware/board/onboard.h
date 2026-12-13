@@ -5,6 +5,8 @@
 #include <stdint.h>
 
 enum { BOARD_NONE, BOARD_SHORT, BOARD_LONG };
+enum { PROBE_BOARD_DATA_GPIO_COUNT = 16 };
+#define PROBE_BOARD_DATA_GPIO_MASK UINT32_C(0xffff)
 void board_init(void);
 void board_self_test(uint64_t now);
 unsigned board_service(uint64_t now, bool connected, bool stopped);

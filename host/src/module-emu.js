@@ -38,11 +38,14 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
         };
         for (let i = 0; i < bytes.length - header; ++i)
             e.cortex_emu_write8(h, base + i + (i >= schema.codeBytes ? 81920 - schema.codeBytes : 0), bytes[header+i]);
-        [services,112,1].forEach((value,i) => write(ctx + 4*i,value));
+        [services,120,1].forEach((value,i) => write(ctx + 4*i,value));
         write(ctx+40,periodUs);
         write(ctx+48,params);
         write(ctx+52,results);
-        [4,56,(schema.stream ? 128 : 0) | (schema.tunnel ? 7 : 3) | (schema.edges ? 8 : 0) |
+        write(ctx+108,schema.endpoints.length);
+        write(ctx+112,schema.endpointDirections.reduce((mask,direction,index)=>mask | (direction==="input" ? 1<<index : 0),0));
+        write(ctx+116,schema.endpointDirections.reduce((mask,direction,index)=>mask | (direction==="output" ? 1<<index : 0),0));
+        [4,56,256 | (schema.stream ? 128 : 0) | (schema.tunnel ? 7 : 3) | (schema.edges ? 8 : 0) |
             schema.devices.reduce((mask,d)=>mask | (d.kind==="uart"?16:d.kind==="pwm"?32:64),0)].forEach((value,i) => write(services + 4*i,value));
         const calls = schema.stream ? 11 : 6;
         for (let i=0; i<calls; ++i) write(services+12+4*i,done+3+2*i);
@@ -212,4 +215,43 @@ export async function replayModule({wasm, image, periodUs, parameters = {}, trac
         if (frames.length) for (const phase of [3,4,5]) call(phase);
         return {frames,events};
     } finally { e.cortex_emu_destroy(h); }
+}
+
+class ReplayModuleRun {
+    constructor(result, trace) {
+        this.frames = result.frames;
+        this.events = result.events.slice();
+        this.patches = trace.flatMap((sample,tick) => sample.patch ? [{tick}] : []);
+    }
+    on() { return this; }
+    async sequence(steps) {
+        if (steps.length !== this.patches.length) throw Error("Replay patch schedule mismatch");
+        return steps.map((step,index) => {
+            const frame = this.frames.find(item => item.tick === step.tick);
+            if (step.tick !== this.patches[index].tick || !frame || frame.revision !== index + 1)
+                throw Error("Replay patch was not applied at its requested tick");
+            return {revision:frame.revision,tick:BigInt(frame.tick),timeUs:frame.timeUs};
+        });
+    }
+    async status() { return {state:"done",overruns:0}; }
+    async drain() { return {dropped:0,events:this.events.splice(0,31)}; }
+    async metrics() {
+        const last = this.frames.at(-1);
+        return {tick:BigInt(this.frames.length),timeUs:last?.timeUs ?? 0n,
+            revision:last?.revision ?? 0,dropped:0,queued:0};
+    }
+    async snapshot() { return this.frames.at(-1)?.results ?? {}; }
+    async stopAndVerifyRelease() { return {state:"done",releaseFailed:false,overruns:0}; }
+}
+
+export function createReplayModel({wasm,image,exchange,instructionLimit}) {
+    return {
+        executionContract:Object.freeze({kind:"cortex-emu-replay",direction:"logical-endpoints",
+            ownership:"emulator-instance",timing:"emulated-instructions",sampledTrace:true}),
+        async start({periodUs,parameters,trace}) {
+            if (!Array.isArray(trace)) throw Error("Replay model requires a sample trace");
+            const result = await replayModule({wasm,image,periodUs,parameters,trace,exchange,instructionLimit});
+            return new ReplayModuleRun(result,trace);
+        }
+    };
 }

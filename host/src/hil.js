@@ -15,6 +15,38 @@ export function verdict(checks) {
         checks.every(c => c.verdict === "pass") ? "pass" : "inconclusive";
 }
 
+export function evaluateAssertions({frames = [], events = [], metrics = {}, results = {}}, assertions,
+    {requireMetricUncertainty = false} = {}) {
+    return assertions.map(check => {
+        const series = frames.map(frame => check.field === "outputs" ? frame.outputs : frame.results[check.field]);
+        const stat = check.stat ?? "last";
+        let value;
+        switch (stat) {
+            case "last":
+                value = Object.hasOwn(results, check.field) ? results[check.field] : series.at(-1);
+                break;
+            case "at": value = series[check.tick]; break;
+            case "min": if (series.length) value = series.reduce((a,b) => Math.min(a,b),Infinity); break;
+            case "max": if (series.length) value = series.reduce((a,b) => Math.max(a,b),-Infinity); break;
+            case "peak": if (series.length) value = series.reduce((a,b) => Math.max(a,Math.abs(b)),0); break;
+            case "mean": if (series.length) value = series.reduce((a,b) => a+b,0)/series.length; break;
+            case "events": value = events.filter(event => event.type === check.type).length; break;
+            case "metric": {
+                const metric = metrics[check.field];
+                if (typeof metric === "bigint") {
+                    const number = Number(metric);
+                    if (Number.isSafeInteger(number)) value = number;
+                } else if (Number.isFinite(metric)) value = metric;
+                break;
+            }
+            default: throw Error("Unsupported statistic");
+        }
+        const missingUncertainty = requireMetricUncertainty && stat === "metric" &&
+            String(check.field).endsWith("Us") && !Number.isFinite(check.uncertainty);
+        return {...check,value,verdict:missingUncertainty ? "inconclusive" : assess(value,check)};
+    });
+}
+
 // Compare all observable channels, including a candidate-only tail.
 export function firstDivergence(before, after) {
     const encode = item => JSON.stringify(item, (_,v) => typeof v === "bigint" ? String(v) : v);
@@ -35,21 +67,7 @@ export async function experiment(backend, scenario) {
     if (!scenario.trace?.length || scenario.trace.length > 100000) throw Error("Trace must contain 1–100000 samples");
     const {frames,events} = await replayModule({...backend, periodUs:scenario.periodUs,
         parameters:scenario.parameters, trace:scenario.trace});
-    const checks = (scenario.assertions ?? []).map(check => {
-        const series = frames.map(frame => check.field === "outputs" ? frame.outputs : frame.results[check.field]);
-        let value;
-        switch (check.stat ?? "last") {
-            case "last": value = series[scenario.trace.length-1]; break;
-            case "at": value = series[check.tick]; break;
-            case "min": value = series.reduce((a,b) => Math.min(a,b),Infinity); break;
-            case "max": value = series.reduce((a,b) => Math.max(a,b),-Infinity); break;
-            case "peak": value = series.reduce((a,b) => Math.max(a,Math.abs(b)),0); break;
-            case "mean": value = series.reduce((a,b)=>a+b,0)/series.length; break;
-            case "events": value = events.filter(e => e.type === check.type).length; break;
-            default: throw Error("Unsupported statistic");
-        }
-        return {...check,value,verdict:assess(value,check)};
-    });
+    const checks = evaluateAssertions({frames,events},scenario.assertions ?? []);
     const result = frames.length === scenario.trace.length ? verdict(checks) : "inconclusive";
     return {verdict:result, checks, frames, events};
 }

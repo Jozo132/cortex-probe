@@ -69,9 +69,10 @@ static bool init_device(device *d) {
     return true;
 }
 
-uint16_t module_devices_start(probe_session *s, const uint8_t *manifest, const uint8_t *pins) {
+uint16_t module_devices_start(probe_session *s, const uint8_t *manifest, const probe_hil_route *route) {
     unsigned count = manifest[55] >> 4;
     if (!count || count > 4 || devices.count || s->mode != PROBE_COOPERATIVE) return STATUS_DENIED;
+    if (!route || route->port_count != manifest[52]) return STATUS_INVALID;
     memset(&devices,0,sizeof devices);
     probe_claim claims[4];
     const uint8_t *descriptor = manifest + probe_get32(manifest+60) - count*16;
@@ -85,7 +86,9 @@ uint16_t module_devices_start(probe_session *s, const uint8_t *manifest, const u
         d->rate = probe_get32(descriptor+4);
         d->io = &devices.buffers[i];
         for (unsigned j=0;j<4 && descriptor[8+j]!=255;++j) {
-            unsigned pin = pins[descriptor[8+j]];
+            unsigned endpoint = descriptor[8+j];
+            if (endpoint >= route->port_count) return STATUS_INVALID;
+            unsigned pin = route->endpoint_gpio[endpoint];
             d->pins[d->count++] = pin;
             mask |= 1u << pin;
         }

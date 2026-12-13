@@ -1,22 +1,30 @@
-import { assess, verdict } from "./hil.js";
+import { evaluateAssertions, verdict } from "./hil.js";
+
+const physicalContract = Object.freeze({kind:"physical-module",direction:"routed-gpio",
+    ownership:"firmware-lease",timing:"hardware-observed",sampledTrace:false});
 
 // Caller owns the session and installed image. This adapter neither changes
 // pin routes nor invents intermediate observations from a final snapshot.
 export async function liveExperiment(model, scenario) {
     if (scenario.skip) return {verdict:"skipped"};
     const {trace,periodUs,parameters,bindings} = scenario;
+    const executionContract = model.executionContract ?? physicalContract;
+    const sampledTrace = executionContract.sampledTrace === true;
     if (!Array.isArray(trace) || !trace.length || trace.length > 100000 ||
         !Number.isInteger(periodUs) || periodUs < 1 || trace.length * periodUs > 300000000)
         throw Error("Expected 1–100000 steps and at most five minutes");
     const patches = [];
     for (const [tick,sample] of trace.entries()) {
-        if (Object.keys(sample).some(key=>key !== "patch") || (sample.patch && !tick))
+        if (!sample || typeof sample !== "object" || Array.isArray(sample) ||
+            (!sampledTrace && Object.keys(sample).some(key=>key !== "patch")) || (sample.patch && !tick && !sampledTrace))
             return {verdict:"unsupported",reason:"Physical traces accept patches after tick zero only"};
         if (sample.patch) patches.push({tick,values:sample.patch});
     }
     const timeoutMs = 3000 + Math.ceil(trace.length * periodUs / 1000);
     const start = performance.now();
-    const run = await model.start({periodUs,parameters,bindings,iterations:trace.length,renewMs:500});
+    const options = {periodUs,parameters,bindings,iterations:trace.length,renewMs:500};
+    if (sampledTrace) options.trace = trace;
+    const run = await model.start(options);
     const controller = new AbortController();
     const events = [];
     let failure, status;
@@ -42,20 +50,10 @@ export async function liveExperiment(model, scenario) {
         await sequence;
     }
     const metrics = await run.metrics(), results = await run.snapshot();
-    const checks = (scenario.assertions ?? []).map(check => {
-        let value;
-        const stat = check.stat ?? "last";
-        if (stat === "last") value = results[check.field];
-        else if (stat === "events") value = events.filter(event=>event.type === check.type).length;
-        else if (stat === "metric" && Object.hasOwn(metrics,check.field)) {
-            const n = Number(metrics[check.field]);
-            if (Number.isSafeInteger(n)) value = n;
-        }
-        const missingUncertainty = stat === "metric" && String(check.field).endsWith("Us") &&
-            !Number.isFinite(check.uncertainty);
-        return {...check,value,verdict:missingUncertainty ? "inconclusive" : assess(value,check)};
-    });
+    const checks = evaluateAssertions({frames:run.frames ?? [],results,events,metrics},scenario.assertions ?? [],
+        {requireMetricUncertainty:true});
     const complete = status.state === "done" && metrics.tick === BigInt(trace.length) &&
         !metrics.dropped && !metrics.queued && !status.overruns && metrics.revision === patches.length;
-    return {verdict:complete ? verdict(checks) : "inconclusive",checks,status,metrics,results,events};
+    return {executionContract,...(run.frames ? {frames:run.frames} : {}),
+        verdict:complete ? verdict(checks) : "inconclusive",checks,status,metrics,results,events};
 }

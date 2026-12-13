@@ -116,6 +116,30 @@ axis fell more than 6 mm behind. At F500 with 80 counts each controller
 reported only two counts of peak error. With load 800 and a one-count
 threshold both tripped at two counts, after five and four pulses respectively.
 
+## Low-speed repeat, 2026-12-13
+
+On probe `06CA3118C2203560` (`stream5`) and STM32 UID
+`0037001f3034310842313039`, the two commands below each ran both controller
+roles on the Profile A2 digital-model fixture:
+
+```sh
+node modules/tests/mirror.mjs 06CA3118C2203560 0037001f3034310842313039 300,500
+node modules/tests/mirror.mjs 06CA3118C2203560 0037001f3034310842313039 300,500,0,-1
+```
+
+Both positive and negative 80-count cases completed exactly in both roles.
+Each reported zero invalid transitions, reverse steps, backlog, alarms, or
+errors; peak following error was 2 counts. Receiver-observed high times were
+39–40 us. Nominal-rate diagnostics ranged from 829 to 835 Hz; fitted phase
+residuals were 3–4 us. The requested clocks are not independently calibrated,
+so these are repeatability observations, not absolute timing qualification.
+
+Read-only postflight matched the STM32 image hash
+`99ec35a88c7a59daad2ea815dc9fee512815d9bc87aeebfc56f4384e09075da9`, found
+the mailbox idle, flash and PA2/PA3 GPIO locks intact, receiver policy clear,
+default SWD routes restored, and D0–D4 plus D11 passive. Neither case used
+D11/GP11/PB1, so the moved Profile A2 route remains unqualified.
+
 The two clocks differed by roughly 0.4% in the burst. A short eight-period
 gate can report 533333 Hz through quantization. Prefer centerHz64.
 The 1 µs STM32 receiver could report zero for a 1 µs high. Minimum-width

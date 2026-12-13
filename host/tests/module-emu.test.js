@@ -4,7 +4,8 @@ import { readFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { buildModule } from "../tools/build-module.mjs";
-import { replayModule } from "../src/module-emu.js";
+import { createReplayModel, replayModule } from "../src/module-emu.js";
+import { liveExperiment } from "../src/module-live.js";
 
 const path = resolve(import.meta.dirname,"../../tools/cortex-emu/wasm/dist/cortex_emu.wasm");
 const skip = !existsSync(path) && "Build Cortex-emu WASM first";
@@ -21,6 +22,27 @@ test("Thumb GPIO feedback uses logical bit indices and measures widths", {skip},
     const {frames} = await run("digital",{invert:0},[{inputs:1},{},{inputs:1,patch:{invert:1}}]);
     assert.deepEqual(frames.map(f => f.outputs),[2,0,0]);
     assert.deepEqual(frames.at(-1).results,{edges:2,high_us:5000,period_us:10000});
+});
+
+test("Cortex-emu replay shares the physical experiment lifecycle without claiming hardware timing", {skip}, async () => {
+    const dir = mkdtempSync(resolve(tmpdir(), "shared-run-"));
+    try {
+        const imagePath = resolve(dir,"digital.module");
+        buildModule(resolve(import.meta.dirname,"../../modules/examples/digital.json"),imagePath,0x20002000);
+        const wasm = readFileSync(path), image = readFileSync(imagePath);
+        const trace = [{inputs:1},{},{inputs:1,patch:{invert:1}}];
+        const parameters = {invert:0};
+        const expected = await replayModule({wasm,image,periodUs:5000,parameters,trace});
+        const model = createReplayModel({wasm,image});
+        const result = await liveExperiment(model,{periodUs:5000,parameters,trace,
+            assertions:[{field:"edges",min:2,max:2},{field:"outputs",stat:"at",tick:1,min:0,max:0}]});
+        assert.equal(result.verdict,"pass");
+        assert.equal(result.executionContract.timing,"emulated-instructions");
+        assert.equal(result.metrics.tick,3n);
+        assert.deepEqual(result.frames,expected.frames);
+        assert.deepEqual(result.events,expected.events);
+        assert.deepEqual(result.results,expected.frames.at(-1).results);
+    } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
 test("C++ serial controller and register protocol preserve fragmented requests", {skip}, async () => {

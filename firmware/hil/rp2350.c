@@ -17,8 +17,8 @@ static probe_hil_rp2350 *alarm_owner;
 
 static void revoke_locked(probe_hil_rp2350 *hil) {
     hil->revoked = true;
-    for (unsigned pin = 0; pin < 16; ++pin)
-        if (hil->outputs & (UINT16_C(1) << pin)) gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
+    for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin)
+        if (hil->outputs & (UINT32_C(1) << pin)) gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
 }
 
 static void cutoff_irq(uint alarm) {
@@ -74,19 +74,19 @@ bool probe_hil_rp2350_valid(probe_hil_rp2350 *hil) {
     return hardware_valid(hil) && probe_gpio_service(&hil->lease, time_us_64()) && hardware_valid(hil);
 }
 
-bool probe_hil_rp2350_sample(probe_hil_rp2350 *hil, uint16_t *levels) {
+bool probe_hil_rp2350_sample(probe_hil_rp2350 *hil, uint32_t *levels) {
     if (!hil->lease.session && levels) {
         *levels = 0;
         return !hil->outputs && probe_hil_rp2350_valid(hil);
     }
     uint32_t value;
     if (!levels || !probe_gpio_read(&hil->lease, &value, time_us_64())) return false;
-    *levels = (uint16_t)value;
+    *levels = value;
     return true;
 }
 
-bool probe_hil_rp2350_publish(probe_hil_rp2350 *hil, uint16_t outputs) {
-    uint16_t mask = hil->outputs;
+bool probe_hil_rp2350_publish(probe_hil_rp2350 *hil, uint32_t outputs) {
+    uint32_t mask = hil->outputs;
     if (!mask) return !outputs && probe_hil_rp2350_valid(hil);
 #if PROBE_BLACKPILL
     if (module_stream_active()) {
@@ -150,7 +150,7 @@ bool probe_hil_rp2350_init(probe_hil_rp2350 *hil, probe_session *session, const 
     return true;
 }
 
-bool probe_hil_rp2350_acquire(probe_hil_rp2350 *hil, uint16_t inputs, uint16_t outputs) {
+bool probe_hil_rp2350_acquire(probe_hil_rp2350 *hil, uint32_t inputs, uint32_t outputs) {
     if (!hil || hil->lease.session || hil->alarm >= 0 || (inputs & outputs) ||
         (inputs && !board_data_inputs_valid(inputs)) ||
         (outputs && !probe_swd_master_routed_inputs(hil->session, outputs, time_us_64()))) return false;

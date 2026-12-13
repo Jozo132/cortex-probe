@@ -108,14 +108,14 @@ bool probe_hil_rp2350_init(probe_hil_rp2350 *hil, probe_session *session, const 
     (void)hil; (void)session; (void)io;
     return true;
 }
-bool probe_hil_rp2350_acquire(probe_hil_rp2350 *hil, uint16_t inputs, uint16_t outputs) {
+bool probe_hil_rp2350_acquire(probe_hil_rp2350 *hil, uint32_t inputs, uint32_t outputs) {
     (void)hil;
     return !hil_acquire_fails && inputs == 2 && outputs == 4;
 }
 bool probe_hil_rp2350_arm(probe_hil_rp2350 *hil, uint64_t deadline) { (void)hil; return !hil_arm_fails && hil_now < deadline; }
 bool probe_hil_rp2350_valid(probe_hil_rp2350 *hil) { (void)hil; return !hil_valid_fails; }
-bool probe_hil_rp2350_sample(probe_hil_rp2350 *hil, uint16_t *inputs) { (void)hil; *inputs = 2; return !hil_sample_fails; }
-bool probe_hil_rp2350_publish(probe_hil_rp2350 *hil, uint16_t outputs) {
+bool probe_hil_rp2350_sample(probe_hil_rp2350 *hil, uint32_t *inputs) { (void)hil; *inputs = 2; return !hil_sample_fails; }
+bool probe_hil_rp2350_publish(probe_hil_rp2350 *hil, uint32_t outputs) {
     (void)hil; if (hil_publish_fails) return false; hil_driven = outputs; return true;
 }
 bool probe_hil_rp2350_release(probe_hil_rp2350 *hil) {

@@ -101,6 +101,7 @@ Use `blackpill-bluepill-profile-a` for the soldered target harness. Reserve `bla
 | Task | Start here |
 | --- | --- |
 | Integrate the probe into a tool | [Host SDK](host/src/index.js) · [Master protocol](docs/protocol.md) |
+| Plan logical Module I/O and review current routing limits | [Universal I/O routing status](docs/io-routing.md) · [Module SDK and rebind limits](docs/modules.md) |
 | Build and replace a passive SRAM module | [Native Macro Programs](docs/macro-programs.md) |
 | Write a firmware regression | [ELF comparison walkthrough](docs/characterization.md#offline-baseline-versus-candidate-elf) · [Timer and DMA examples](docs/characterization.md#timer-and-dma-firmware-cases) |
 | Add a target or experiment | [Target profiles](host/targets/) · [Target firmware](targets/) · [Shared ADC experiment](docs/characterization.md#shared-adc1-experiment) |

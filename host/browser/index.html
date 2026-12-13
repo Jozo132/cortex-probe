@@ -21,9 +21,13 @@
     pre { margin: 0 0 .75rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.5 'Courier New', monospace; }
     fieldset { border: 0; padding: 0; margin: .75rem 0; display: flex; flex-wrap: wrap; gap: .75rem; }
     label { display: grid; gap: .25rem; font-size: .9rem; }
+    label.check { display: flex; align-items: center; gap: .5rem; }
+    label.check input { margin: 0; }
     input { font: inherit; max-width: 100%; padding: .5rem; border: 1px solid var(--line); border-radius: 4px; }
     input[type=number] { width: 10rem; }
+    select { font: inherit; max-width: 100%; padding: .5rem; border: 1px solid var(--line); border-radius: 4px; background: white; color: var(--ink); }
     #module-log { max-height: 22rem; overflow: auto; }
+    #module-route-plan { max-height: 22rem; overflow: auto; }
     #module-stop { color: #962e12; }
   </style>
   <script type="module" src="./app.js"></script>
@@ -41,9 +45,17 @@
     </header>
     <section>
       <h2>Modules</h2>
-      <p>Install only trusted native code. This panel runs pin-free modules in an observe session.</p>
+      <p>Install only trusted native code. Firmware validates host-planned endpoint routes before activation.</p>
+      <fieldset id="module-plan-files">
+        <label>Module package<input id="module-file" type="file" accept=".module"></label>
+        <label>Route profile<input id="module-route-file" type="file" accept=".json,application/json"></label>
+        <button id="module-plan" disabled>Plan routes</button>
+      </fieldset>
+      <p id="module-route-source">No local Module selected</p>
+      <fieldset id="module-route-controls" disabled></fieldset>
+      <pre id="module-route-plan" aria-label="Host route plan">No route plan</pre>
+      <label id="module-rewire-ack" class="check" hidden><input id="module-rewiring-confirmed" type="checkbox">I have completed the required fixture rewiring</label>
       <fieldset id="module-files" disabled>
-        <input id="module-file" aria-label="Module package" type="file" accept=".module">
         <button id="module-install">Install inactive</button>
         <button id="module-inspect">Inspect slot</button>
         <button id="module-remove">Remove</button>

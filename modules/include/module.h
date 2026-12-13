@@ -6,7 +6,8 @@
 enum { MODULE_INIT, MODULE_START, MODULE_STEP, MODULE_STOP, MODULE_RESET, MODULE_DESTROY };
 enum { MODULE_OK, MODULE_DONE, MODULE_ERROR };
 enum { MODULE_GPIO = 1, MODULE_EVENTS = 2, MODULE_TUNNEL = 4, MODULE_EDGES = 8,
-       MODULE_HAS_UART = 16, MODULE_HAS_PWM = 32, MODULE_HAS_SPI = 64, MODULE_STREAM = 128 };
+    MODULE_HAS_UART = 16, MODULE_HAS_PWM = 32, MODULE_HAS_SPI = 64, MODULE_STREAM = 128,
+    MODULE_LOGICAL_GPIO = 256, MODULE_LOGICAL_PORT_LIMIT = 8 };
 enum { MODULE_STREAM_WORDS = 4096, MODULE_STREAM_BATCH = 512 };
 // Atomic two-pin value and hold time, 1..178956971 microseconds.
 static inline uint32_t module_pair(uint32_t levels, uint32_t us) {
@@ -59,7 +60,30 @@ typedef struct {
     uint32_t device_count;
     uint64_t stream_us;
     const uint32_t *edge_ticks; // 4 MHz, modulo 2^32, parallel to edges
+    uint32_t port_count, input_ports, output_ports;
 } module_context;
+
+typedef uint32_t module_port_id;
+
+static inline bool module_gpio_read(const module_context *context, module_port_id port, bool *level) {
+    if (!context || !level || !context->services || context->size < sizeof(*context) ||
+        context->services->abi < 4 || !(context->services->features & MODULE_LOGICAL_GPIO) ||
+        port >= MODULE_LOGICAL_PORT_LIMIT || port >= context->port_count ||
+        !(context->input_ports & (UINT32_C(1) << port))) return false;
+    *level = (context->inputs & (UINT32_C(1) << port)) != 0;
+    return true;
+}
+
+static inline bool module_gpio_write(module_context *context, module_port_id port, bool level) {
+    if (!context || !context->services || context->size < sizeof(*context) ||
+        context->services->abi < 4 || !(context->services->features & MODULE_LOGICAL_GPIO) ||
+        port >= MODULE_LOGICAL_PORT_LIMIT || port >= context->port_count ||
+        !(context->output_ports & (UINT32_C(1) << port))) return false;
+    uint32_t mask = UINT32_C(1) << port;
+    if (level) context->outputs |= mask;
+    else context->outputs &= ~mask;
+    return true;
+}
 
 #ifdef __cplusplus
 extern "C"

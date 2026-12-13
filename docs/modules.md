@@ -79,6 +79,13 @@ receiver checks. Map endpoint names to D0–D15 by number in bindings.
 Bit i in inputs, changed and outputs corresponds to endpoint i in the
 manifest. Outputs start low and release to passive. The service table
 in modules/include/module.h is valid during synchronous calls only.
+ABI 4 Modules may use `module_gpio_read(context, port, &level)` and
+`module_gpio_write(context, port, level)` for logical endpoint IDs. They do
+not take GPIO or D-channel numbers. Check each helper result: it validates
+the negotiated `MODULE_LOGICAL_GPIO` feature, context size, endpoint range,
+and endpoint direction. The extension appends endpoint metadata to the
+size-tagged context; existing context fields and existing Module binaries
+remain unchanged. The digital example demonstrates this interface.
 INIT and START precede the first STEP. STOP, RESET and DESTROY run after
 output inhibition. Use mode once, finite with durationUs or iterations,
 or renewable with explicit renewMs below the session watchdog. Zero limits
@@ -95,6 +102,33 @@ run.events(). Sequence numbers wrap at 32 bits. Timestamps use 64-bit probe
 microseconds. The two 512-byte Tunnel FIFOs discard buffered bytes on
 disconnect. Tunnel ownership conflicts with loopback. Master disconnect
 ends the run. Use probe.modules.storage for the existing bench library.
+
+An active digital-only run can change physical GPIO bindings with
+`await run.rebind({bindings: {sense: 4, drive: 6}})`, or with a new planner
+result via `run.rebind({plan})`. The per-run route generation rejects stale
+updates. Firmware acquires and validates the replacement route before
+committing it; on candidate failure it attempts to restore the prior route.
+Module memory, parameters, results, logical output latches, queues, and tick
+state are not reinitialized. Inputs are sampled into a new baseline, so the
+route change itself does not create logical `changed` bits. Rebind is accepted
+only before the next scheduled Module update. Old outputs are inhibited and
+released to passive during acquisition. After receiver validation, preserved
+logical output latches are published on the new route before commit. The
+result reports `routeRevision`, `releasedAtUs`, `activatedAtUs`, and the
+measured `acquisitionGapUs`. The transition still has an acquisition gap and
+no gapless or physical timing guarantee.
+`await run.routeStatus()` reads back the current generation and physical
+GPIO bindings. If the rebind reply is lost, the SDK attempts this readback to
+reconcile its local route before rethrowing the transport error.
+
+This operation is limited to GPIO 0–15 and digital-only Modules. Edge capture,
+streaming, and peripheral-device Modules are rejected because their drivers
+do not yet have migration hooks. Firmware still enforces the active runtime
+pinout, receiver policy, GPIO lease, watchdog, and cutoff. Host board/target/
+fixture profiles are not yet approved or identified by the firmware.
+`probe.modules.routeCapabilities()` reports this firmware route envelope;
+its unit-test flag does not imply silicon qualification. Pass the returned
+record to `planIO` as `routeCapabilities` to constrain host planning.
 
 ## Reference models and portable replay
 

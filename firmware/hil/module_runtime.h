@@ -2,6 +2,7 @@
 #define PROBE_MODULE_RUNTIME_H
 #include "../../modules/include/module.h"
 #include "protocol/dispatch.h"
+#include "hil/route.h"
 
 typedef struct {
     uint8_t bytes[512];
@@ -24,10 +25,12 @@ typedef struct {
 } module_runtime;
 
 extern module_runtime instance;
-void module_prepare(uint32_t id, uint32_t period, uint32_t *parameters, uint32_t *results, bool tunnel);
-bool module_update(const uint8_t *manifest, const uint8_t *pins, uint16_t inputs, uint16_t *outputs,
+void module_prepare(uint32_t id, uint32_t period, uint32_t *parameters, uint32_t *results, bool tunnel,
+                    const probe_hil_route *route);
+bool module_update(const uint8_t *manifest, const probe_hil_route *route, uint32_t inputs, uint32_t *outputs,
                    uint64_t now, uint64_t scheduled, bool message, uint32_t value);
-uint16_t module_capture_start(probe_session *session, const uint8_t *manifest, const uint8_t *pins);
+bool module_rebind_baseline(const uint8_t *manifest, const probe_hil_route *route, uint32_t inputs);
+uint16_t module_capture_start(probe_session *session, const uint8_t *manifest, const probe_hil_route *route);
 uint8_t module_capture_service(void);
 void module_cleanup(void);
 uint16_t module_command(const probe_packet *request, uint8_t *reply, uint32_t *size, bool active,

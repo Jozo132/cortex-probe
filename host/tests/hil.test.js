@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assess, discover, sweep, verdict, reportArtifacts } from "../src/hil.js";
+import { assess, discover, evaluateAssertions, sweep, verdict, reportArtifacts } from "../src/hil.js";
 
 test("Uncertainty and missing critical data prevent a pass", () => {
     assert.equal(assess(5,{max:5,uncertainty:1}),"inconclusive");
@@ -8,6 +8,17 @@ test("Uncertainty and missing critical data prevent a pass", () => {
     assert.equal(assess(7,{max:5,uncertainty:1}),"fail");
     assert.equal(assess(undefined,{max:5}),"inconclusive");
     assert.equal(verdict([]),"inconclusive");
+});
+
+test("Replay and physical observations share assertion evaluation", () => {
+    const assertions = [{field:"position",min:2,max:4},
+        {field:"events",stat:"events",type:1,min:1,max:1}];
+    const replay = evaluateAssertions({frames:[{results:{position:3}}],events:[{type:1}]},assertions);
+    const physical = evaluateAssertions({results:{position:3},events:[{type:1}]},assertions);
+    assert.deepEqual(physical,replay);
+    assert.equal(evaluateAssertions({metrics:{maxStepUs:10n}},
+        [{field:"maxStepUs",stat:"metric",max:12}],{requireMetricUncertainty:true})[0].verdict,"inconclusive");
+    assert.equal(evaluateAssertions({},[{field:"position",stat:"peak",min:0}])[0].verdict,"inconclusive");
 });
 
 test("Boundary reduction preserves the failing stimulus", async () => {

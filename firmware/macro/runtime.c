@@ -8,6 +8,7 @@
 #include "hil/module_runtime.h"
 #include "hil/devices.h"
 #include "hil/stream.h"
+#include "board/onboard.h"
 #include "diagnostics/internal.h"
 #endif
 #if PROBE_MACRO_PERSISTENCE
@@ -42,10 +43,12 @@ static struct {
     macro_v3_context v3_context;
     uint32_t parameters[MACRO_V3_FIELD_LIMIT], results[MACRO_V3_FIELD_LIMIT];
     uint8_t pins[MACRO_V3_ENDPOINT_LIMIT];
-    uint16_t levels;
+    uint32_t levels;
 #if PROBE_HIL_EXPERIMENTAL
-    uint16_t hil_inputs, hil_outputs;
-    uint64_t hil_next, hil_last, hil_max_latency;
+    probe_hil_route route;
+    uint32_t hil_inputs, hil_outputs;
+    uint32_t route_generation;
+    uint64_t hil_next, hil_last, hil_max_latency, hil_time_offset;
     uint32_t hil_period, hil_overruns;
     uint8_t hil_error;
     bool hil, hil_owned, hil_initialized, hil_release_failed;
@@ -93,7 +96,7 @@ static bool v3_level(macro_v3_context *context, uint32_t endpoint, bool *value) 
 #if PROBE_HIL_EXPERIMENTAL
 static bool v3_output(macro_v3_context *context, uint32_t endpoint, bool value) {
     if (context != &run.v3_context || !run.hil_owned || !endpoint || endpoint > manifest[52]) return false;
-    uint16_t mask = (uint16_t)(UINT16_C(1) << run.pins[endpoint - 1]);
+    uint32_t mask = UINT32_C(1) << run.pins[endpoint - 1];
     if (!(run.hil_outputs & mask)) return false;
     if (value) run.levels |= mask;
     else run.levels &= (uint16_t)~mask;
@@ -193,8 +196,28 @@ uint32_t module_invoke(uint32_t phase) {
 
 bool probe_macro_hil_active(void) { return run.hil_owned; }
 
+static bool probe_macro_hil_route_build(const uint8_t *pins, uint32_t pin_count, probe_hil_route *route) {
+    if (!pins || !route || pin_count != manifest[52]) return false;
+    *route = (probe_hil_route){0};
+    for (uint32_t index = 0; index < pin_count; ++index) {
+        uint32_t kind = probe_get32(manifest + MACRO_V3_FIXED_HEADER + index * MACRO_V3_ENDPOINT_BYTES + 16);
+        probe_hil_port_direction direction;
+        if (kind == MACRO_V3_CAPTURE) direction = PROBE_HIL_PORT_INPUT;
+        else if (kind == MACRO_V3_TIMED) direction = PROBE_HIL_PORT_OUTPUT;
+        else return false;
+        if (!probe_hil_route_bind(route, (probe_module_port_id)index, (probe_gpio_id)pins[index], direction))
+            return false;
+    }
+    return true;
+}
+
+static void probe_macro_hil_put64(uint8_t *out, uint64_t value) {
+    probe_put32(out, (uint32_t)value);
+    probe_put32(out + 4, (uint32_t)(value >> 32));
+}
+
 static uint16_t probe_macro_hil_prepare(const uint8_t *pins, uint32_t pin_count, const uint32_t *parameters,
-                                 uint32_t parameter_count, uint32_t manifest_crc, uint16_t *inputs, uint16_t *outputs) {
+                                 uint32_t parameter_count, uint32_t manifest_crc, uint32_t *inputs, uint32_t *outputs) {
     if (probe_macro_active() || received) return STATUS_CONFLICT;
     if (!manifest[0] || probe_get16(manifest + 4) < MACRO_V3_ABI || probe_get16(manifest + 6) != MACRO_V3_HIL)
         return STATUS_UNSUPPORTED;
@@ -202,31 +225,26 @@ static uint16_t probe_macro_hil_prepare(const uint8_t *pins, uint32_t pin_count,
         (parameter_count && !parameters)) return STATUS_INVALID;
     uint32_t header = probe_get32(manifest + 60);
     if (manifest_crc != probe_crc32(manifest, header)) return STATUS_CONFLICT;
-    uint16_t used = 0, input_mask = 0, output_mask = 0;
-    for (uint32_t index = 0; index < pin_count; ++index) {
-        if (pins[index] >= 16 || (used & (UINT16_C(1) << pins[index]))) return STATUS_INVALID;
-        uint16_t mask = (uint16_t)(UINT16_C(1) << pins[index]);
-        used |= mask;
-        if (probe_get32(manifest + MACRO_V3_FIXED_HEADER + index * MACRO_V3_ENDPOINT_BYTES + 16) == MACRO_V3_CAPTURE)
-            input_mask |= mask;
-        else output_mask |= mask;
-    }
+    probe_hil_route route;
+    if (!probe_macro_hil_route_build(pins, pin_count, &route)) return STATUS_INVALID;
+    if (route.claimed_gpios & ~PROBE_BOARD_DATA_GPIO_MASK) return STATUS_DENIED;
     for (uint32_t index = 0; index < parameter_count; ++index)
         if (!v3_in_range(v3_field(false, index), parameters[index])) return STATUS_INVALID;
     run.edges = run.timed = run.began = false;
     run.offset = 0;
-    run.hil_inputs = input_mask;
-    run.hil_outputs = output_mask;
+    run.route = route;
+    run.hil_inputs = route.input_gpios;
+    run.hil_outputs = route.output_gpios;
     init_v3(pins, pin_count, parameters, parameter_count, &v3_hil_services);
     run.hil_owned = true;
-    *inputs = input_mask;
-    *outputs = output_mask;
+    *inputs = route.input_gpios;
+    *outputs = route.output_gpios;
     return 0;
 }
 
-static bool probe_macro_hil_update(uint16_t inputs, uint32_t timestamp_us, uint16_t *outputs) {
+static bool probe_macro_hil_update(uint32_t inputs, uint32_t timestamp_us, uint32_t *outputs) {
     if (!run.hil_owned || !outputs || (inputs & ~run.hil_inputs)) return false;
-    run.levels = (uint16_t)((run.levels & run.hil_outputs) | inputs);
+    run.levels = (run.levels & run.hil_outputs) | inputs;
     macro_event event = {.kind = MACRO_BEGIN, .sample_index = run.offset, .timestamp_us = timestamp_us};
     if ((!run.began && call_v3(&event) != MACRO_CONTINUE) ||
         (event.kind = MACRO_HIL_UPDATE, call_v3(&event) != MACRO_CONTINUE)) return false;
@@ -315,6 +333,156 @@ static void hil_fail(probe_resources *resources, uint8_t state, uint8_t error) {
     finish(resources, state);
 }
 
+static bool probe_macro_hil_activate_route(const probe_hil_route *route, uint64_t cutoff, uint32_t *inputs) {
+    probe_session *session = hil.session;
+    const probe_gpio_io *io = hil.io;
+    if (!probe_hil_rp2350_init(&hil, session, io) ||
+        !probe_hil_rp2350_acquire(&hil, route->input_gpios, route->output_gpios) ||
+        !probe_hil_rp2350_arm(&hil, cutoff) || !probe_hil_rp2350_valid(&hil) ||
+        !probe_hil_rp2350_sample(&hil, inputs)) return false;
+    return probe_hil_rp2350_valid(&hil);
+}
+
+static uint32_t probe_macro_hil_output_levels(const probe_hil_route *route) {
+    uint32_t levels = 0;
+    for (uint32_t port = 0; port < route->port_count; ++port)
+        if (instance.context.outputs & (UINT32_C(1) << port))
+            levels |= UINT32_C(1) << route->endpoint_gpio[port];
+    return levels;
+}
+
+static bool probe_macro_hil_advance_simulation(uint64_t gap) {
+    if (UINT64_MAX - run.hil_time_offset < gap ||
+        (instance.duration_end && UINT64_MAX - instance.duration_end < gap)) return false;
+    run.hil_time_offset += gap;
+    if (instance.duration_end) instance.duration_end += gap;
+    return true;
+}
+
+static bool probe_macro_hil_shift_schedule(uint64_t gap) {
+    if (UINT64_MAX - run.hil_next < gap) return false;
+    uint64_t next = run.hil_next + gap;
+    uint64_t deadline = hil.session->deadline_us;
+    if (instance.duration_end) {
+        if (UINT64_MAX - instance.duration_end < gap) return false;
+        uint64_t duration_end = instance.duration_end + gap;
+        if (duration_end < deadline) deadline = duration_end;
+    }
+    if (next >= deadline) return false;
+    uint64_t cutoff = UINT64_MAX - next < run.hil_period ? deadline : next + run.hil_period;
+    if (cutoff > deadline) cutoff = deadline;
+    if (cutoff <= probe_hil_rp2350_now() || !probe_hil_rp2350_arm(&hil, cutoff)) return false;
+    run.hil_next = next;
+    run.deadline = deadline;
+    return true;
+}
+
+static uint16_t probe_macro_hil_rebind(probe_resources *resources, const uint8_t *data, uint32_t size,
+                                       uint8_t *reply, uint32_t *reply_size) {
+    if (!data || size < 9) return STATUS_INVALID;
+    if (!is_module() || !run.hil || !run.hil_owned || run.state != RUN_ACTIVE || probe_get32(data) != run.id)
+        return STATUS_CONFLICT;
+    if ((manifest[55] & 6) || (manifest[55] >> 4)) return STATUS_UNSUPPORTED;
+    uint32_t count = data[8];
+    if (count != manifest[52] || size != 9u + count) return STATUS_INVALID;
+    if (probe_get32(data + 4) != run.route_generation) return STATUS_CONFLICT;
+
+    probe_hil_route candidate;
+    if (!probe_macro_hil_route_build(data + 9, count, &candidate)) return STATUS_INVALID;
+    if (candidate.claimed_gpios & ~PROBE_BOARD_DATA_GPIO_MASK) return STATUS_DENIED;
+    bool unchanged = true;
+    for (uint32_t port = 0; port < count; ++port)
+        unchanged &= candidate.endpoint_gpio[port] == run.route.endpoint_gpio[port];
+    if (unchanged) {
+        probe_put32(reply, 1);
+        probe_put32(reply + 4, run.route_generation);
+        probe_macro_hil_put64(reply + 8, 0);
+        probe_macro_hil_put64(reply + 16, 0);
+        probe_macro_hil_put64(reply + 24, 0);
+        *reply_size = 32;
+        return 0;
+    }
+    if (run.route_generation == UINT32_MAX) return STATUS_CONFLICT;
+
+    uint64_t current;
+    if (!hil_time(&current) || current >= run.hil_next || current >= run.deadline ||
+        !probe_hil_rp2350_valid(&hil) || UINT64_MAX - run.hil_next < run.hil_period) return STATUS_DENIED;
+    uint64_t cutoff = run.hil_next + run.hil_period;
+    if (cutoff > run.deadline) cutoff = run.deadline;
+    if (cutoff <= current) return STATUS_DENIED;
+
+    probe_hil_route previous = run.route;
+    if (!probe_hil_rp2350_release(&hil)) {
+        hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
+        return STATUS_DENIED;
+    }
+    uint64_t released_at;
+    if (!hil_time(&released_at) || released_at >= cutoff) {
+        hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK);
+        return STATUS_DENIED;
+    }
+
+    uint32_t candidate_inputs = 0;
+    uint64_t activated_at = 0;
+    uint32_t output_levels = probe_macro_hil_output_levels(&candidate);
+    bool ready = probe_macro_hil_activate_route(&candidate, cutoff, &candidate_inputs) &&
+                 probe_hil_rp2350_valid(&hil) &&
+                 probe_hil_rp2350_publish(&hil, output_levels) &&
+                 module_rebind_baseline(manifest, &candidate, candidate_inputs) &&
+                 hil_time(&activated_at) && activated_at < run.hil_next && activated_at < cutoff &&
+                 probe_hil_rp2350_valid(&hil);
+    uint64_t acquisition_gap = 0;
+    if (ready) {
+        ready = activated_at >= released_at;
+        if (ready) {
+            acquisition_gap = activated_at - released_at;
+            ready = UINT64_MAX - run.hil_time_offset >= acquisition_gap &&
+                    (!instance.duration_end || UINT64_MAX - instance.duration_end >= acquisition_gap);
+        }
+        if (ready) ready = probe_macro_hil_shift_schedule(acquisition_gap);
+    }
+    if (!ready) {
+        if (!probe_hil_rp2350_release(&hil)) {
+            hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
+            return STATUS_DENIED;
+        }
+        uint32_t previous_inputs = 0;
+        if (!probe_macro_hil_activate_route(&previous, cutoff, &previous_inputs) ||
+            !probe_hil_rp2350_valid(&hil) ||
+            !probe_hil_rp2350_publish(&hil, probe_macro_hil_output_levels(&previous)) ||
+            !module_rebind_baseline(manifest, &previous, previous_inputs) ||
+            !hil_time(&current) || current >= run.hil_next || current >= cutoff ||
+            !probe_hil_rp2350_valid(&hil)) {
+            hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
+            return STATUS_DENIED;
+        }
+        if (current < released_at || !probe_macro_hil_shift_schedule(current - released_at) ||
+            !probe_macro_hil_advance_simulation(current - released_at)) {
+            hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK);
+            return STATUS_DENIED;
+        }
+        return STATUS_DENIED;
+    }
+
+    if (!probe_macro_hil_advance_simulation(acquisition_gap)) {
+        hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK);
+        return STATUS_DENIED;
+    }
+    run.route = candidate;
+    run.hil_inputs = candidate.input_gpios;
+    run.hil_outputs = candidate.output_gpios;
+    memcpy(run.pins, data + 9, count);
+            run.levels = output_levels | (candidate_inputs & candidate.input_gpios);
+    ++run.route_generation;
+            probe_put32(reply, 1);
+            probe_put32(reply + 4, run.route_generation);
+            probe_macro_hil_put64(reply + 8, released_at);
+            probe_macro_hil_put64(reply + 16, activated_at);
+            probe_macro_hil_put64(reply + 24, activated_at - released_at);
+            *reply_size = 32;
+    return 0;
+}
+
 static void service_hil(probe_resources *resources) {
     if (run.state != RUN_ACTIVE) {
         if (run.hil_owned) finish(resources, run.state);
@@ -375,7 +543,7 @@ static void service_hil(probe_resources *resources) {
     if (!probe_hil_rp2350_valid(&hil)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED); return; }
     if (!probe_hil_rp2350_arm(&hil, cutoff)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CUTOFF); return; }
     if (!probe_hil_rp2350_valid(&hil)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED); return; }
-    uint16_t inputs, outputs = 0;
+    uint32_t inputs, outputs = 0;
     if (!probe_hil_rp2350_sample(&hil, &inputs)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_SAMPLE); return; }
     if (!hil_time(&now)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK); return; }
 #if PROBE_BLACKPILL
@@ -384,8 +552,17 @@ static void service_hil(probe_resources *resources) {
         return;
     }
 #endif
+    uint64_t module_now = now, module_scheduled = run.hil_next;
+    if (is_module()) {
+        if (run.hil_time_offset > module_now || run.hil_time_offset > module_scheduled) {
+            hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK);
+            return;
+        }
+        module_now -= run.hil_time_offset;
+        module_scheduled -= run.hil_time_offset;
+    }
     bool updated = is_module() ?
-        module_update(manifest, run.pins, inputs & run.hil_inputs, &outputs, now, run.hil_next, run.pending, run.message) :
+        module_update(manifest, &run.route, inputs & run.hil_inputs, &outputs, module_now, module_scheduled, run.pending, run.message) :
         probe_macro_hil_update(inputs & run.hil_inputs, (uint32_t)now, &outputs);
 #if PROBE_BLACKPILL
     if (updated && is_module() && instance.context.device_count) updated = module_devices_submit();
@@ -632,6 +809,8 @@ static void begin_run(uint32_t count, uint32_t parameter, uint64_t deadline, boo
     run.edges = false;
 #if PROBE_HIL_EXPERIMENTAL
     run.hil = run.hil_initialized = run.hil_release_failed = false;
+    run.route_generation = 0;
+    run.hil_time_offset = 0;
 #endif
     run.began = run.pending = run.reply_pending = run.pulse_allowed = false;
     run.state = RUN_ACTIVE;
@@ -847,11 +1026,44 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
     if (request->command == CMD_MODULE_CAPS) {
         if (request->size) return STATUS_INVALID;
         probe_put32(reply, 4);
-        probe_put32(reply + 4, MODULE_GPIO | MODULE_EVENTS | MODULE_TUNNEL | MODULE_EDGES |
-                    MODULE_HAS_UART | MODULE_HAS_PWM | MODULE_HAS_SPI | MODULE_STREAM);
+        uint32_t services = MODULE_GPIO | MODULE_LOGICAL_GPIO | MODULE_EVENTS | MODULE_TUNNEL | MODULE_EDGES;
+    #if PROBE_BLACKPILL
+        services |= MODULE_HAS_UART | MODULE_HAS_PWM | MODULE_HAS_SPI | MODULE_STREAM;
+    #endif
+        probe_put32(reply + 4, services);
         probe_put32(reply + 8, (uint32_t)(uintptr_t)memory.image);
         *size = 12;
         return 0;
+    }
+    if (request->command == CMD_MODULE_ROUTE_CAPS) {
+        if (request->size) return STATUS_INVALID;
+        probe_put32(reply, PROBE_HIL_ROUTE_CAPS_VERSION);
+        probe_put32(reply + 4, 24);
+        probe_put32(reply + 8, PROBE_BOARD_DATA_GPIO_MASK);
+        probe_put32(reply + 12, PROBE_HIL_ROUTE_PORT_LIMIT);
+        probe_put32(reply + 16, PROBE_HIL_ROUTE_CAP_DIGITAL | PROBE_HIL_ROUTE_CAP_WARM_REBIND);
+        probe_put32(reply + 20, PROBE_HIL_ROUTE_QUAL_UNIT_TESTED);
+        *size = 24;
+        return 0;
+    }
+    if (request->command == CMD_MODULE_ROUTE_STATUS) {
+        if (request->size != 4) return STATUS_INVALID;
+        if (!is_module() || !run.hil || run.state == RUN_NONE || probe_get32(data) != run.id)
+            return STATUS_CONFLICT;
+        probe_put32(reply, 1);
+        probe_put32(reply + 4, run.id);
+        probe_put32(reply + 8, run.route_generation);
+        reply[12] = manifest[52];
+        memcpy(reply + 13, run.pins, manifest[52]);
+        *size = 13 + manifest[52];
+        return 0;
+    }
+    if (request->command == CMD_MODULE_REBIND) {
+#if PROBE_HIL_EXPERIMENTAL
+        return probe_macro_hil_rebind(resources, data, request->size, reply, size);
+#else
+        return STATUS_UNSUPPORTED;
+#endif
     }
     if (request->command >= CMD_MODULE_PATCH && request->command <= CMD_MODULE_METRICS) {
         if (!is_module() || !run.hil || run.state == RUN_NONE) return STATUS_CONFLICT;
@@ -919,8 +1131,8 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 reply[26] = run.hil_release_failed;
                 probe_put32(reply + 27, (uint32_t)run.deadline);
                 probe_put32(reply + 31, (uint32_t)(run.deadline >> 32));
-                probe_put16(reply + 35, run.hil_inputs);
-                probe_put16(reply + 37, run.hil_outputs);
+                probe_put16(reply + 35, (uint16_t)run.hil_inputs);
+                probe_put16(reply + 37, (uint16_t)run.hil_outputs);
                 *size = 39;
             }
 #endif
@@ -972,7 +1184,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                     for (unsigned i = 0; i < manifest[52]; ++i)
                         if (probe_get32(manifest + 80 + i * 20) != MACRO_V3_CAPTURE) return STATUS_DENIED;
                 }
-                uint16_t inputs, outputs;
+                uint32_t inputs, outputs;
                 uint16_t status = probe_macro_hil_prepare(data + 12, data[6], parameters, data[7],
                                                            probe_get32(data + 8), &inputs, &outputs);
                 if (status) return status;
@@ -980,7 +1192,8 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 run.v3 = run.hil = true;
                 run.hil_period = probe_get32(data);
                 if (module) {
-                    module_prepare(run.id, run.hil_period, run.parameters, run.results, manifest[55] & 1);
+                    module_prepare(run.id, run.hil_period, run.parameters, run.results, manifest[55] & 1,
+                                   &run.route);
                     instance.event_only = data[4];
                     instance.limit = probe_get32(limits + 8) | ((uint64_t)probe_get32(limits + 12) << 32);
                     instance.duration_end = duration ? now + duration : 0;
@@ -997,7 +1210,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 }
                 if (module && (manifest[55] >> 4)) {
 #if PROBE_BLACKPILL
-                    status = module_devices_start(session,manifest,run.pins);
+                    status = module_devices_start(session,manifest,&run.route);
 #else
                     status = STATUS_UNSUPPORTED;
 #endif
@@ -1008,7 +1221,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 }
                 if (module && (manifest[55] & 4)) {
 #if PROBE_BLACKPILL
-                    status = module_stream_start(session, manifest, run.pins);
+                    status = module_stream_start(session, manifest, &run.route);
 #else
                     status = STATUS_UNSUPPORTED;
 #endif
@@ -1017,7 +1230,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                         return status;
                     }
                 } else if (module && (manifest[55] & 2)) {
-                    status = module_capture_start(session, manifest, run.pins);
+                    status = module_capture_start(session, manifest, &run.route);
                     if (status) {
                         hil_fail(resources, RUN_FAILED, HIL_ERROR_ACQUIRE);
                         return status;
