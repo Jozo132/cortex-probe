@@ -48,7 +48,8 @@ static probe_state state = {.gpio_status = board_gpio_status,
     .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce,
     .macro_command = probe_macro_command, .macro_active = probe_macro_active
 #if PROBE_RUNTIME_PINOUT
-    , .runtime_pinout = true, .pinout_routes = probe_swd_master_routes, .pinout_swdio = 16, .pinout_swclk = 17
+        , .runtime_pinout = true, .pinout_routes = probe_swd_master_routes, .set_receiver_policy = probe_swd_master_receiver_policy,
+            .pinout_swdio = 16, .pinout_swclk = 17
 #endif
 #if PROBE_PROFILE_CONNECTED
     , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver

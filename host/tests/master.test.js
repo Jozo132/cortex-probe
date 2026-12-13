@@ -515,6 +515,30 @@ test("Master uses separate commands for RAM and saved macro programs", async () 
     assert.deepEqual(commands, [0x0640, 0x0648, 0x0649, 0x064a, 0x064b]);
 });
 
+test("receiver policies round-trip and reject incomplete or malformed checks", async () => {
+    const probe = new CortexProbe({ onData() {}, onDisconnect() {} });
+    let stored = Buffer.alloc(0);
+    probe.request = async (command, payload) => {
+        if (command === 0x0124) { stored = payload ?? Buffer.alloc(0); return Buffer.alloc(0); }
+        if (command === 0x0125) return stored;
+        throw new Error("Unexpected command");
+    };
+    const policy = { channels: 3, checks: [
+        { kind: "identity", channels: 0, address: 0x1000, mask: 0xff, expected: 0x42 },
+        { kind: "input", channels: 3, address: 0x1004, mask: 0xff, expected: 0x44 },
+        { kind: "protection", channels: 3, address: 0x1008, mask: 3, expected: 3 },
+    ] };
+    await probe.system.setReceiverPolicy(policy);
+    assert.deepEqual(await probe.system.getReceiverPolicy(), policy);
+    await assert.rejects(probe.system.setReceiverPolicy({ ...policy, checks: policy.checks.slice(0, 2) }), /cover/);
+    await assert.rejects(probe.system.setReceiverPolicy({ ...policy, checks: [
+        ...policy.checks.slice(0, 2), { ...policy.checks[2], address: 0x1009 },
+    ] }), /Invalid/);
+    assert.deepEqual(await probe.system.getReceiverPolicy(), policy);
+    await probe.system.setReceiverPolicy(null);
+    assert.equal(await probe.system.getReceiverPolicy(), null);
+});
+
 test("STM32F1 debug ID decoding preserves raw supplied evidence", () => {
     assert.deepEqual(decodeStm32F1DebugId(0x10010410), {
         raw: 0x10010410, deviceId: 0x410, revisionId: 0x1001, reservedBits: 0, authenticity: "unverified"

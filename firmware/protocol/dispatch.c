@@ -57,7 +57,8 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"swdPioClock\":" SWD_CONFIGURED ",\"swdAdaptiveClock\":" SWD_CONFIGURED ",\"jtag\":" SWD_CONFIGURED ",\"jtagPioClock\":" SWD_CONFIGURED ",\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true,"
-    "\"runtimePinout\":" PINOUT_CONFIGURED ",\"routedStimulus\":" ROUTED_DRIVE_CONFIGURED "}";
+    "\"runtimePinout\":" PINOUT_CONFIGURED ",\"routedStimulus\":" ROUTED_DRIVE_CONFIGURED ","
+    "\"receiverPolicy\":" PINOUT_CONFIGURED "}";
 
 static uint16_t pinout_mask(const uint8_t *data) {
     bool ended = false;
@@ -207,8 +208,16 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_PINOUT_GET:
             case CMD_PINOUT_ROUTES_SET:
             case CMD_PINOUT_ROUTES_GET:
+            case CMD_RECEIVER_POLICY_SET:
+            case CMD_RECEIVER_POLICY_GET:
                 if (!state->runtime_pinout) {
                     status = STATUS_UNSUPPORTED;
+                } else if (request->command == CMD_RECEIVER_POLICY_GET) {
+                    if (request->size) status = STATUS_INVALID;
+                    else {
+                        memcpy(reply->data, state->receiver_policy, state->receiver_policy_size);
+                        reply->packet.size = state->receiver_policy_size;
+                    }
                 } else if (request->command == CMD_PINOUT_GET || request->command == CMD_PINOUT_ROUTES_GET) {
                     if (request->size) status = STATUS_INVALID;
                     else if (request->command == CMD_PINOUT_ROUTES_GET) {
@@ -225,6 +234,15 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     status = STATUS_CONFLICT;
                 } else if (!state->pinout_routes) {
                     status = STATUS_UNSUPPORTED;
+                } else if (request->command == CMD_RECEIVER_POLICY_SET) {
+                    if (!state->set_receiver_policy) status = STATUS_UNSUPPORTED;
+                    else if (!state->pinout_mask || state->pinout_outputs || request->size > sizeof state->receiver_policy ||
+                        !state->set_receiver_policy(request->payload, request->size, state->pinout + PINOUT_NAME_BYTES)) {
+                        status = STATUS_INVALID;
+                    } else {
+                        if (request->size) memcpy(state->receiver_policy, request->payload, request->size);
+                        state->receiver_policy_size = request->size;
+                    }
                 } else if (request->command == CMD_PINOUT_ROUTES_SET) {
                     if (request->size != 4 || request->payload[0] > 17 || request->payload[1] > 17 ||
                         request->payload[0] == request->payload[1]) {
@@ -250,6 +268,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                         status = STATUS_INVALID;
                     }
                     else {
+                        if (state->set_receiver_policy) state->set_receiver_policy(NULL, 0, NULL);
+                        state->receiver_policy_size = 0;
                         memcpy(state->pinout, request->payload, PINOUT_BYTES);
                         state->pinout_mask = mask;
                         state->pinout_outputs = 0;

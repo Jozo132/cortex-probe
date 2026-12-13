@@ -226,6 +226,58 @@ export class CortexProbe extends EventEmitter {
             if (data.length !== 4) throw new Error("Invalid runtime pin route reply");
             return { swdio: data[0], swclk: data[1], outputs: data.readUInt16LE(2) };
         },
+        /** @param {{ channels: number, checks: {kind: 'identity'|'input'|'protection', channels: number, address: number, mask: number, expected: number}[] } | null} policy */
+        setReceiverPolicy: async policy => {
+            if (policy === null) return void await this.request(0x0124);
+            const kinds = { identity: 0, input: 1, protection: 2 };
+            const uint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+            if (!policy || !Number.isInteger(policy.channels) || policy.channels < 1 || policy.channels > 0xffff ||
+                !Array.isArray(policy.checks) || !policy.checks.length || policy.checks.length > 48) {
+                throw new RangeError("Invalid receiver policy");
+            }
+            let inputs = 0, protection = 0, identity = false;
+            const data = Buffer.alloc(4 + 16 * policy.checks.length);
+            data[0] = 1;
+            data[1] = policy.checks.length;
+            data.writeUInt16LE(policy.channels, 2);
+            policy.checks.forEach((check, index) => {
+                if (!check || !Object.hasOwn(kinds, check.kind) || !uint32(check.address) || (check.address & 3) ||
+                    !uint32(check.mask) || !check.mask || !uint32(check.expected) ||
+                    ((check.expected & ~check.mask) >>> 0) || !Number.isInteger(check.channels) ||
+                    check.channels < 0 || check.channels > 0xffff || (check.channels & ~policy.channels)) {
+                    throw new RangeError("Invalid receiver policy check");
+                }
+                if (check.kind === "identity" && !check.channels) identity = true;
+                else if (check.kind === "input" && check.channels) inputs |= check.channels;
+                else if (check.kind === "protection" && check.channels) protection |= check.channels;
+                else throw new RangeError("Invalid receiver policy check scope");
+                const offset = 4 + 16 * index;
+                data.writeUInt32LE(check.address, offset);
+                data.writeUInt32LE(check.mask, offset + 4);
+                data.writeUInt32LE(check.expected, offset + 8);
+                data.writeUInt16LE(check.channels, offset + 12);
+                data[offset + 14] = kinds[check.kind];
+            });
+            if (!identity || inputs !== policy.channels || protection !== policy.channels) {
+                throw new RangeError("Receiver policy must cover identity, inputs and protection");
+            }
+            await this.request(0x0124, data);
+        },
+        getReceiverPolicy: async () => {
+            const data = await this.request(0x0125);
+            if (!data.length) return null;
+            if (data.length < 4 || data[0] !== 1 || !data[1] || data[1] > 48 || data.length !== 4 + 16 * data[1]) {
+                throw new Error("Invalid receiver policy reply");
+            }
+            const kinds = ["identity", "input", "protection"];
+            const checks = Array.from({ length: data[1] }, (_, index) => {
+                const offset = 4 + 16 * index;
+                if (data[offset + 14] > 2 || data[offset + 15]) throw new Error("Invalid receiver policy reply");
+                return { kind: kinds[data[offset + 14]], channels: data.readUInt16LE(offset + 12),
+                    address: data.readUInt32LE(offset), mask: data.readUInt32LE(offset + 4), expected: data.readUInt32LE(offset + 8) };
+            });
+            return { channels: data.readUInt16LE(2), checks };
+        },
         /** @param {{ confirm: true }} options */
         enterBootsel: async options => {
             if (options?.confirm !== true) throw new Error("Explicit BOOTSEL confirmation is required");

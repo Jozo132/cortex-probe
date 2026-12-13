@@ -101,6 +101,24 @@ static void expect(unsigned index, char op, unsigned pin, unsigned value) {
 }
 
 int main(void) {
+    uint8_t pads[PINOUT_CHANNELS * 2] = {0};
+    probe_put16(pads, 1);
+    assert(!probe_swd_master_routes(16, 17, 1, pads));
+    uint8_t policy[52] = {1, 3, 1, 0};
+    for (unsigned index = 0; index < 3; ++index) {
+        uint8_t *entry = policy + 4 + 16 * index;
+        probe_put32(entry, 0x1000 + 4 * index);
+        probe_put32(entry + 4, 1);
+        probe_put32(entry + 8, 1);
+        probe_put16(entry + 12, index ? 1 : 0);
+        entry[14] = (uint8_t)index;
+    }
+    assert(probe_swd_master_receiver_policy(policy, sizeof policy, pads));
+    assert(probe_swd_master_routes(16, 17, 1, pads));
+    assert(!probe_swd_master_routes(16, 17, 2, pads));
+    probe_put16(pads, 2);
+    assert(!probe_swd_master_routes(16, 17, 1, pads));
+    assert(probe_swd_master_receiver_policy(NULL, 0, NULL));
     probe_session session = {0};
     probe_packet request = {PROBE_VERSION, 0, CMD_SWD_BEGIN, 1, 0, NULL};
     uint8_t response[5];

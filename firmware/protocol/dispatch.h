@@ -11,6 +11,7 @@ enum {
     CMD_INTERNAL_TEST, CMD_PLATFORM_REPORT, CMD_CPU_ACTIVITY, CMD_RECOVERY_STATUS,
     CMD_GPIO_INPUT = 0x0100, CMD_GPIO_STATUS, CMD_GPIO_RECEIVE, CMD_GPIO_SNAPSHOT, CMD_GPIO_RELEASE, CMD_GPIO_DRIVE_BATCH,
     CMD_PINOUT_SET = 0x0120, CMD_PINOUT_GET, CMD_PINOUT_ROUTES_SET, CMD_PINOUT_ROUTES_GET,
+    CMD_RECEIVER_POLICY_SET, CMD_RECEIVER_POLICY_GET,
     CMD_SWD_BEGIN = 0x0400, CMD_SWD_SELECT, CMD_SWD_TRANSFER, CMD_SWD_STATS, CMD_SWD_BATCH, CMD_SWD_CLOCK,
     CMD_JTAG_BEGIN = 0x0410, CMD_JTAG_SEQUENCE,
     CMD_TIMING_START = 0x0500, CMD_TIMING_READ, CMD_TIMING_CANCEL,
@@ -46,7 +47,10 @@ typedef struct {
     uint16_t pinout_outputs;
     uint8_t pinout_swdio, pinout_swclk;
     uint8_t pinout[PINOUT_BYTES];
+    uint8_t receiver_policy[4 + 16 * 48];
+    uint16_t receiver_policy_size;
     bool (*pinout_routes)(uint8_t dio, uint8_t clock, uint16_t outputs, const uint8_t *pads);
+    bool (*set_receiver_policy)(const uint8_t *data, size_t size, const uint8_t *pads);
     const probe_gpio_io *gpio_io;
     uint16_t (*gpio_drive_batch)(probe_gpio_lease *, const probe_packet *);
     uint16_t (*stimulus_command)(probe_gpio_lease *, const probe_packet *, uint8_t *, uint32_t *);

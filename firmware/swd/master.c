@@ -4,6 +4,9 @@
 #include "controller.h"
 #include "jtag/sequence.h"
 #include "rp2350_pio.h"
+#include "receiver_policy.h"
+
+#include <string.h>
 
 static probe_swd_backend backend;
 static probe_swd_controller controller;
@@ -15,8 +18,29 @@ static bool jtag_active;
 static uint8_t swdio_pin = 16, swclk_pin = 17;
 static uint16_t routed_outputs;
 static uint8_t receiver_gpio[PINOUT_CHANNELS];
+static probe_receiver_policy receiver_policy;
+static uint8_t receiver_policy_pads[2 * PINOUT_CHANNELS];
+static bool receiver_policy_configured, routed_policy;
 static const probe_swd_backend jtag_backend = {.release = probe_jtag_pio_release};
 static void idle_release(void *context) { (void)context; }
+
+bool probe_swd_master_receiver_policy(const uint8_t *data, size_t size, const uint8_t *pads) {
+    if (lease.controller) return false;
+    if (!size) {
+        receiver_policy_configured = false;
+        routed_policy = false;
+        return true;
+    }
+    static probe_receiver_policy candidate;
+    if (!pads || !probe_receiver_policy_parse(&candidate, data, size)) return false;
+    for (unsigned channel = 0; channel < PINOUT_CHANNELS; ++channel)
+        if ((candidate.channels & (1u << channel)) && !probe_get16(pads + 2 * channel)) return false;
+    receiver_policy = candidate;
+    memcpy(receiver_policy_pads, pads, sizeof receiver_policy_pads);
+    receiver_policy_configured = true;
+    routed_policy = false;
+    return true;
+}
 
 bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint16_t outputs, const uint8_t *pads) {
     static const uint8_t package_pins[] = {
@@ -24,10 +48,16 @@ bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint16_t outputs, const
         18, 19, 20, 0, 40, 41, 42, 43, 45, 46, 21, 22, 25, 26, 27, 28,
     };
     if (lease.controller || dio > 17 || clock > 17 || dio == clock || ((1u << dio | 1u << clock) & outputs)) return false;
+    bool use_policy = receiver_policy_configured && !memcmp(pads, receiver_policy_pads, sizeof receiver_policy_pads);
+    if (use_policy && (outputs & ~receiver_policy.channels)) return false;
     uint8_t resolved[PINOUT_CHANNELS] = {0};
     for (unsigned channel = 0; channel < PINOUT_CHANNELS; ++channel) {
         if (!(outputs & (1u << channel))) continue;
         uint16_t pad = probe_get16(pads + 2 * channel);
+        if (use_policy) {
+            if (!pad) return false;
+            continue;
+        }
         unsigned gpio_index = 0;
         while (gpio_index < sizeof(package_pins) && package_pins[gpio_index] != pad) ++gpio_index;
         if (!pad || gpio_index == sizeof(package_pins)) return false;
@@ -37,6 +67,7 @@ bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint16_t outputs, const
     swdio_pin = dio;
     swclk_pin = clock;
     routed_outputs = outputs;
+    routed_policy = use_policy;
     return true;
 }
 
@@ -194,9 +225,16 @@ static bool memory_prepare(void) {
            transfer((uint8_t[]){0, 1, 12}, &value) == PROBE_SWD_OK;
 }
 
+static bool receiver_read(void *context, uint32_t address, uint32_t *value) {
+    (void)context;
+    return memory_read32(address, value);
+}
+
 bool probe_swd_master_routed_inputs(probe_session *session, uint32_t mask, uint64_t now) {
     uint32_t chip, flash, locks[2], modes[4];
-    if (!mask || (mask & ~routed_outputs) || !probe_swd_master_encoder_lease(session, now) || !memory_prepare() ||
+    if (!mask || (mask & ~routed_outputs) || !probe_swd_master_encoder_lease(session, now) || !memory_prepare()) return false;
+    if (routed_policy) return probe_receiver_policy_check(&receiver_policy, (uint16_t)mask, receiver_read, NULL);
+    if (
         !memory_read32(0xe0042000u, &chip) || (chip & 0xfffu) != 0x410u ||
         !memory_read32(0x40022010u, &flash) || !(flash & 0x80u) ||
         !memory_read32(0x40010818u, &locks[0]) || !memory_read32(0x40010c18u, &locks[1]) ||

@@ -324,6 +324,40 @@ static uint16_t dispatch(probe_state *state, uint16_t command, const uint8_t *da
     return reply.packet.flags & PROBE_ERROR ? probe_get16(reply.packet.payload) : 0;
 }
 
+static bool policy_routes(uint8_t dio, uint8_t clock, uint16_t outputs, const uint8_t *pads) {
+    (void)dio; (void)clock; (void)outputs; (void)pads;
+    return true;
+}
+
+static bool policy_set(const uint8_t *data, size_t size, const uint8_t *pads) {
+    (void)pads;
+    return !size || (size == 1 && data[0] == 1);
+}
+
+static void check_receiver_policy_dispatch(void) {
+    probe_state state = {.runtime_pinout = true, .pinout_routes = policy_routes,
+        .set_receiver_policy = policy_set, .pinout_swdio = 16, .pinout_swclk = 17};
+    uint8_t pinout[PINOUT_BYTES] = {0};
+    memcpy(pinout, "fixture", 7);
+    probe_put16(pinout + PINOUT_NAME_BYTES, 1);
+    const uint8_t valid[] = {1}, invalid[] = {2};
+    assert(dispatch(&state, CMD_RECEIVER_POLICY_SET, valid, 1) == STATUS_INVALID);
+    assert(!dispatch(&state, CMD_PINOUT_SET, pinout, sizeof pinout));
+    assert(!dispatch(&state, CMD_RECEIVER_POLICY_SET, valid, 1));
+    assert(state.receiver_policy_size == 1 && state.receiver_policy[0] == 1);
+    assert(dispatch(&state, CMD_RECEIVER_POLICY_SET, invalid, 1) == STATUS_INVALID);
+    assert(state.receiver_policy_size == 1 && state.receiver_policy[0] == 1);
+    probe_packet request = {PROBE_VERSION, 0, CMD_RECEIVER_POLICY_GET, 1, 0, NULL};
+    probe_reply reply;
+    probe_dispatch(&state, &request, &reply, 0);
+    assert(reply.packet.size == 1 && reply.packet.payload[0] == 1);
+    state.pinout_outputs = 1;
+    assert(dispatch(&state, CMD_RECEIVER_POLICY_SET, valid, 1) == STATUS_INVALID);
+    state.pinout_outputs = 0;
+    assert(!dispatch(&state, CMD_PINOUT_SET, pinout, sizeof pinout));
+    assert(state.receiver_policy_size == 0);
+}
+
 static uint8_t mock_internal(probe_resources *resources, uint8_t test, uint32_t *detail) {
     (void)resources;
     *detail = UINT32_C(123) + test;
@@ -624,6 +658,7 @@ static void check_cnc_dispatch(void) {
 }
 
 int main(void) {
+    check_receiver_policy_dispatch();
     check_swd(false);
     check_swd(true);
     check_swd_ownership();
