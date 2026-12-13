@@ -137,19 +137,22 @@ test("VCP S-curve accepts fragments, rejects malformed motion and checks feedbac
         ...Array.from({length:155},()=>({}))];
     const {frames} = await run("mirror",params,trace);
     assert.equal(Buffer.from(frames.flatMap(f=>f.tx)).toString(),"error\r\nok\r\n");
-    const rises = frames.filter(f=>f.outputs & 4);
+    const wave = frames.flatMap(f=>f.transitions);
+    const rises = wave.filter(f=>f.outputs & 4);
     assert.equal(rises.length,20);
     assert.equal(frames.at(-1).results.command,-20);
     assert.equal(frames.at(-1).results.peak,20);
     for (const [i,f] of rises.entries()) {
         assert.equal(f.outputs,4);
-        const u=(f.tick-1)/150;
+        assert.equal(wave[2*i+2].cycle-f.cycle,240n);
+        const u=Number(f.cycle-wave[0].cycle)/4500000;
         const x=20*u**3*(10-15*u+6*u*u);
-        assert(Math.abs(x-i-0.5)<0.26);
+        assert(Math.abs(x-i-0.5)<0.002);
     }
     const fault = await run("mirror",{...params,trip:2,width_us:10000},trace);
-    const trip = fault.frames.findIndex(f=>f.results.alarm);
-    assert.deepEqual(fault.frames.slice(trip,trip+3).map(f=>f.outputs),[4,4,0]);
+    const stopped = fault.frames.flatMap(f=>f.transitions);
+    assert.equal(stopped.at(-1).outputs,0);
+    assert.equal(stopped.at(-1).cycle-stopped.at(-2).cycle,60000n);
     assert.equal(fault.frames.at(-1).results.pulses,3);
     assert.equal(fault.frames.at(-1).results.alarm,1);
 });
@@ -164,5 +167,24 @@ test("Mirror driver retains a burst and serializes signed feedback", {skip}, asy
     assert.equal(r.min_high,24);
     assert.equal(r.lag_or_period,48);
     assert(r.peak>=5);
-    for (let i=1;i<frames.length;++i) assert.notEqual(frames[i].outputs ^ frames[i-1].outputs,12);
+    const wave = frames.flatMap(f=>f.transitions);
+    assert(wave.length>=6);
+    for (let i=1;i<wave.length;++i) assert.notEqual(wave[i].outputs ^ wave[i-1].outputs,12);
+});
+
+test("DMA emits a whole 500 kHz burst between callbacks and reports delivered counts", {skip}, async () => {
+    const {frames} = await run("mirror",{controller:1,load:0,width_us:1,trip:100},
+        [{rx:Buffer.from("G1 X0.80 F300000\n")},...Array.from({length:15},()=>({}))]);
+    const wave = frames.flatMap(f=>f.transitions);
+    assert.equal(wave.length,161);
+    assert.equal(wave[0].outputs,8);
+    assert.equal(frames.at(-1).results.pulses,80);
+    assert.equal(frames.at(-1).results.lag_or_period,0);
+    assert.equal(frames.find(f=>f.transitions.length===1).results.command,0);
+    for (let i=1;i<wave.length;i+=2) {
+        assert.equal(wave[i].outputs,12);
+        assert.equal(wave[i+1].outputs,8);
+        assert.equal(wave[i+1].cycle-wave[i].cycle,6n);
+    }
+    assert.equal(wave[81].cycle-wave[79].cycle,12n);
 });

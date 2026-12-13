@@ -13,7 +13,7 @@ It must not be used to drive a machine.
 
 Positive DIR is high. PA2 and PA3 remain locked pull-down inputs in both
 roles. The receiver policy verifies the F1 identity, flash lock, GPIO lock
-and PA0–4 modes on every publication. SWD runs at 5 MHz. The fixture
+and PA0–4 modes at acquisition. SWD runs at 5 MHz. The fixture
 requires a low baseline before each run, and holds its final output until
 the host clears the request. The runner checks the UID and release of D0–4.
 Use a free board. Programming replaces up to the first four flash pages.
@@ -21,19 +21,21 @@ The test removes its RAM Module and clears its receiver grant and policy.
 
 ## Reproduce
 
-Build the probe as in modules.md with PROBE_BUILD_ID=mirror-grid.
+Build the probe as in modules.md with PROBE_BUILD_ID=stream5.
 Use the Wicro checkout with the STM32 programmer dependency installed.
 The following commands run from the repository root.
 
 ```sh
 node modules/tests/program-a2.mjs SERIAL UID WICRO --write-profile-a2 mirror
-node modules/tests/mirror.mjs SERIAL UID 600,500 600,500,700,-1 600,1500
-node modules/tests/mirror.mjs SERIAL UID 600,10000 600,500 600,500,800,1,40,1
+node modules/tests/mirror.mjs SERIAL UID 300,500 300,500,700,-1 300,6000
+node modules/tests/mirror.mjs SERIAL UID 300,300000,0,1,1,1000,640 300,300000,0,-1,1,1000,640
+node modules/tests/mirror.mjs SERIAL UID 110,20000,0,1,10 100,20000,0,1,10 300,500,800,1,40,1
 node --test host/tests/module-emu.test.js
 ```
 
-Each case is period_us,feed[,load,sign,width_us,trip_counts]. Defaults
-are load 0, sign +1, width 40 and trip 100. Keep a batch within the
+Each case is period_us,feed[,load,sign,width_us,trip_counts,count]. Defaults
+are load 0, sign +1, width 40 trip 100 and count 80. The paired runner accepts 16–640 counts and
+up to one second of planned motion. Keep a batch within the
 30-second cooperative session. Results are JSON lines on stdout. Paired
 differences on stderr subtract the STM32 controller result from the RP2350
 controller result. Exit 1 flags any incomplete count check, including
@@ -53,7 +55,7 @@ The RP2350 controller reads the Tunnel VCP. Send uppercase ASCII, e.g.
 `G21 G90 G1 X0.80 F500` followed by LF. CRLF also works. A block must
 include G1, X and a positive integer F in mm/min. G21, G90 and G91 are
 optional, block-local, defaults are mm and absolute. X has 0.01 mm
-resolution. A move spans at most 20 mm, 60 seconds and F60000. Wait for
+resolution. A move spans at most 20 mm, 60 seconds and F300000. Wait for
 idle between blocks. Responses are ok or error. Send ? for state, command,
 encoder and peak following error in counts. In reverse the runner writes
 the same ASCII block into the target SRAM mailbox over SWD before START.
@@ -65,72 +67,69 @@ Both controllers use the same fixed-point minimum-jerk position law
 10u³ − 15u⁴ + 6u⁵ for normalized time u. Velocity and acceleration
 vanish at both endpoints. F sets peak speed. Duration is 1.875 times
 distance divided by peak speed. Pulses occur at half-count crossings.
-Each block starts and ends at rest without lookahead. Under saturation
-the generator retains overdue steps and stretches the move. The RP2350
-can publish one transition per callback, hence at most one pulse per two
-callbacks. Its requested width is quantized by callback and publication time.
+Each block starts and ends at rest without lookahead. The RP2350
+computes crossings in batches before starting the block and submits one
+PIO waveform. DMA receipts give the command position. The STM32 uses
+TIM2 compare toggles and DMA. Both enforce minimum high and low times,
+stretching the trajectory when necessary. At width 1 µs the ceiling is
+500 kHz. Planning delay is excluded from relative phase measurements.
 
 The drive integrates position and velocity in 100 µs increments. The
 acceleration demand is half the position error minus velocity, clipped to
-±3000 millicounts/ms². Drag opposes velocity up to load. Position rounds
-to encoder counts and Gray output advances at most one transition per
-update. The RP2350 batches PIO input edges at 4 µs resolution and applies
-the batch before integration. The STM32 polls continuously. These different
-sample and publication delays are part of the measured feedback loop.
-This is a numerical servo model without measured motor constants.
+±3000 millicounts/ms². Drag opposes velocity up to load. This is a
+numerical model without measured motor constants. The STM32 plant emits
+at most one Gray transition per integration update. The RP2350 plant
+schedules intermediate Gray states over the callback interval using DMA.
+The resulting encoder bandwidth and lag are asymmetric. Following error
+is sampled, so a peak between observations can be missed. Trip response
+includes observation latency and a hold already in progress.
 
-The STM32 records up to 256 rising edges and 256 encoder transitions in
-SRAM using TIM2 at nominal 1 MHz from the internal oscillator and PLL.
-The host solves the half-count crossings independently by bisection.
-Phase residuals are relative to the first rise, excluding startup latency.
-peakHz8 uses the shortest eight consecutive pulse intervals. maxLagUs
-pairs each encoder edge with its same-index pulse for monotone moves.
-following is the controller peak absolute count difference. backlog counts
-overdue pulses at emission. The RP2350 additionally reports callback
-jitter and execution time. Its lag_or_period result is pulse backlog as
-controller or minimum captured period as driver.
+The STM32 captures both polarities with TIM2 input capture and DMA
+(1 µs nominal tick, HSI and PLL). In reverse, RP2350 PIO timestamps
+physical edges at 0.25 µs resolution and DMA stores them. The runner
+requires the actual rise trace for a pass. Scheduled compare times
+supply an additional diagnostic and the local reference for encoder lag.
+The STM32 records up to 1024 rises and 1024 encoder transitions.
+See [Module streaming](modules.md#timed-digital-output-and-capture).
 
-## Physical measurements
+## Profile A2 results with stream5
 
-Profile A2, RP2350 mirror-grid (scheduler b517623), STM32F103 at nominal
-64 MHz, 2880-byte image SHA-256
-5302583c27db579e218234d39dcc39780fedc1355840ccade7ae861b50f0b525.
-Each case used 80 pulses (0.80 mm). The table shows individual runs with
-600 µs callbacks and 40 µs requested width. Each pair lists RP2350 first,
-then STM32 as controller. Peak rates are local eight-interval estimates,
-not sustained throughput. Times use nominal microseconds.
+The STM32 image read back as 3356 bytes, SHA-256
+`99ec35a88c7a59daad2ea815dc9fee512815d9bc87aeebfc56f4384e09075da9`.
+At 300 µs callbacks, five consecutive positive 640-count pairs and a
+negative pair completed with exact endpoints and legal Gray transitions.
+A further positive pair at F300000 gave the following measurements.
 
-| F | Peak pulses/s | Worst phase residual | Peak following counts | Worst feedback lag |
-| ---: | ---: | ---: | ---: | ---: |
-| 500 | 838 / 833 | 564 / 14 | 2 / 3 | 2178 / 2773 |
-| 750 | 839 / 1248 | 16993 / 5 | 3 / 4 | 2186 / 2736 |
-| 1000 | 839 / 1665 | 31175 / 9 | 2 / 5 | 2172 / 2757 |
-| 1500 | 840 / 2498 | 49417 / 6 | 3 / 18 | 2168 / 10437 |
-| 2400 | 839 / 4002 | 64651 / 4 | 3 / 37 | 2179 / 22052 |
-| 5000 | 840 / 8333 | 79645 / 4 | 3 / 58 | 2182 / 34481 |
+| 6.40 mm, nominal 2.4 ms block | RP2350 controller | STM32 controller |
+| --- | ---: | ---: |
+| Measured central 64 intervals | 500000 Hz | 498054 Hz |
+| Maximum absolute phase relative to first rise | 9 µs | 9 µs |
+| Maximum residual after fitting clock rate, rounded up | 1 µs | 1 µs |
+| Peak following error | 633 counts | 635 counts |
+| Maximum encoder lag | 63470 µs | 33625 µs |
+| Encoder transitions including reverse | 640 | 702 |
+| Overshoot | 0 counts | 30 counts |
 
-- Five paired runs at 575,520 completed without lost counts or pulse
-  backlog. Peak following error was three counts on each side. RP2350
-  phase residual maxima were 426–452 µs, STM32 9–10 µs. A 545,550 pair
-  completed, but at 550,540 only two of three pairs completed. At 540,
-  525 and 500 µs both roles stopped at startup in the final sweep.
-  Use 600,500 as a starting point with additional scheduling margin.
-- At 600,500,700 peak lag increased to 4701 / 4983 µs. The negative
-  direction case ended at −80 counts on both chips. At 600,500,800,1,40,1
-  both controllers tripped at two counts of error and emitted four pulses.
-  Minimum high intervals were 584 / 43 µs. An earlier build truncated
-  the final pulse. The regression checks completion of that interval.
-- With STM32 generating, F5000 completed three times at 8333–8342 Hz
-  peak. F5500 completed twice in three attempts. F6000 overflowed capture
-  three times. At F60000 with 8 µs requested width STM32 reached a short
-  45198 Hz burst with 32 pulses overdue and RP2350 capture overflow.
-  The subsequent 600,500 pair completed. These are overload observations.
-  At F5000 the RP2350 controller itself had 66 overdue pulses despite
-  finishing with exact feedback. A low following error alone hides this.
-- The timer tick is 1 µs. In the table runs maximum STM32 polling gaps
-  were 6–10 µs. PIO capture resolution is 4 µs. The internal oscillator,
-  register-write delay and polling phase are uncalibrated. Absolute timing
-  tolerances remain inconclusive. The two clocks are independent. The
-  evidence covers short moves and workload-specific stress, not endurance.
-- 182 host tests and 26 native tests passed. Hardware teardown verified
-  D0–4 passive, no receiver policy, zero output grant and normal SWD routes.
+Both reported zero pulse backlog. The trip threshold was deliberately
+raised to 1000 counts. These are burst limits. At peak speed the simulated
+axis fell more than 6 mm behind. At F500 with 80 counts each controller
+reported only two counts of peak error. With load 800 and a one-count
+threshold both tripped at two counts, after five and four pulses respectively.
+
+The two clocks differed by roughly 0.4% in the burst. A short eight-period
+gate can report 533333 Hz through quantization. Prefer centerHz64.
+The 1 µs STM32 receiver could report zero for a 1 µs high. Minimum-width
+compliance there is inconclusive. The fit is a relative diagnostic and
+does not establish calibrated absolute accuracy.
+
+At F20000, 80 counts and width 10 µs, a callback sweep passed both roles
+down to 110 µs. Periods of 100, 90, 80 and 60 µs failed. At 150 µs both
+roles also passed an 80-count F300000 burst. These are individual trials,
+not guaranteed scheduling bounds. The runner adds time for planning and
+trace export at long callback periods. With that allowance both roles
+passed at 2000 µs and 640 counts at F300000. The RP2350 controller
+passed through 5000 µs. As receiver it reported sample faults at 2500,
+3000 and 5000 µs. Depending on alignment, the 1280-edge train can lap
+the 1024-entry input ring between reads. A subsequent 300 µs F500 pair
+passed. After cleanup the output mask was zero, the receiver policy was
+clear and D0–4 were passive.

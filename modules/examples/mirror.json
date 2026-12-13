@@ -1,7 +1,7 @@
 {
   "abi": 4,
   "name": "mirror",
-  "version": 1,
+  "version": 2,
   "sources": [
     "mirror.c"
   ],
@@ -42,7 +42,7 @@
     {
       "name": "width_us",
       "type": "u32",
-      "min": 4,
+      "min": 1,
       "max": 10000
     },
     {
@@ -102,5 +102,6 @@
       "max": 4294967295
     }
   ],
+  "stream": true,
   "edges": true
 }

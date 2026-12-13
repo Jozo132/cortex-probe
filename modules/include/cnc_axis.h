@@ -22,7 +22,7 @@ static inline bool plan_line(trajectory *m, const char *s, uint32_t now) {
         if (*s < '0' || *s > '9') return false;
         int v = 0;
         while (*s >= '0' && *s <= '9') {
-            if (v > 10000) return false;
+            if (v > 30000) return false;
             v = v * 10 + *s++ - '0';
         }
         if (key == 'X' && !have_x) {
@@ -43,7 +43,7 @@ static inline bool plan_line(trajectory *m, const char *s, uint32_t now) {
     }
     if (relative) x += m->sent;
     int32_t delta = x - m->sent;
-    if (!motion || !have_x || feed < 1 || feed > 60000 || x < -1000000 || x > 1000000 ||
+    if (!motion || !have_x || feed < 1 || feed > 300000 || x < -1000000 || x > 1000000 ||
         !delta || delta < -2000 || delta > 2000) return false;
     // Peak derivative of 10u^3 - 15u^4 + 6u^5 is 1.875 at u=0.5.
     uint32_t duration = ((delta < 0 ? -delta : delta) * 1125000u + feed - 1) / feed;
@@ -66,6 +66,16 @@ static inline uint32_t profile_q16(uint32_t elapsed, uint32_t duration) {
     int64_t q = 10 * 65536 - 15 * u + ((6LL * u * u) >> 16);
     for (unsigned i = 0; i < 3; ++i) q = (q * u + 32768) >> 16;
     return reflect ? 65536 - q : q;
+}
+
+static inline unsigned crossing_us(unsigned i, unsigned n, unsigned duration) {
+    unsigned lo = 0, hi = 65536;
+    while (lo < hi) {
+        unsigned u = (lo + hi) / 2;
+        if (profile_q16(u,65536) * n < (2*i+1)*32768) lo = u+1;
+        else hi = u;
+    }
+    return ((uint64_t)lo * duration + 32768) >> 16;
 }
 
 static inline uint32_t pulse_output(trajectory *m, uint32_t now, uint32_t width) {

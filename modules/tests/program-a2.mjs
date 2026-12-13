@@ -37,7 +37,7 @@ try {
     else await programmer.resetAndRun();
     assert((await memory.readMemory(0x08000000,image.length)).equals(image));
     assert((await memory.read32(0x40022010)) & 0x80);
-    assert.equal(await memory.read32(0x20000000),mirror ? 0xa2cafe08 : 0xa2cafe04);
+    assert.equal(await memory.read32(0x20000000),mirror ? 0xa2cafe0b : 0xa2cafe04);
     assert.equal((await memory.read32(0x40010818)) & 0x1000c,0x1000c);
     assert.equal((await memory.read32(0x40010800)) & 0xfffff,0x28822);
     console.log({uid,bytes:image.length,sha256:createHash("sha256").update(image).digest("hex")});

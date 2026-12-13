@@ -72,3 +72,20 @@ test("Run streams report lost records and reject an unacknowledged sequence", as
     assert.deepEqual(gaps,[{expected:2,actual:4,missing:2}]);
     await assert.rejects(run.sequence([{values:{x:2}}]),/ended before patch/);
 });
+
+test("DMA pair output requires ordered adjacent leases and edge capture", () => {
+    const dir = mkdtempSync(resolve(tmpdir(), "stream-"));
+    try {
+        const path = resolve(dir,"mirror.module");
+        const schema = buildModule(resolve(import.meta.dirname,"../../modules/examples/mirror.json"),path,0x20002000);
+        const parameters = {controller:1,load:0,width_us:5,trip:100};
+        const plan = (out0,out1) => planModule(schema,{periodUs:300,parameters,bindings:{in0:0,in1:1,out0,out1}});
+        assert(schema.stream && schema.edges);
+        assert.doesNotThrow(()=>plan(2,3));
+        assert.throws(()=>plan(2,4),/consecutive/);
+        assert.throws(()=>plan(3,2),/consecutive/);
+        const image = readFileSync(path);
+        image[55] &= ~2;
+        assert.throws(()=>parseMacroV3(image),/timestamped/);
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+});
