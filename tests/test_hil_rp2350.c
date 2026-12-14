@@ -331,6 +331,16 @@ int main(void) {
     assert(route.input_ports == 1 && route.output_ports == 2);
     assert(route.input_gpios == (UINT32_C(1) << 9) && route.output_gpios == (UINT32_C(1) << 3));
     assert(!probe_hil_route_bind(&route, 2, 9, PROBE_HIL_PORT_OUTPUT));
+
+    probe_hil_route all = {0};
+    for (unsigned port = 0; port < 16; ++port) {
+        assert(probe_hil_route_bind(&all, port, 15 - port,
+                                   port < 8 ? PROBE_HIL_PORT_INPUT : PROBE_HIL_PORT_OUTPUT));
+    }
+    assert(all.input_ports == 0x00ff && all.output_ports == 0xff00);
+    assert(all.input_gpios == 0xff00 && all.output_gpios == 0x00ff);
+    assert(!probe_hil_route_bind(&all, 16, 16, PROBE_HIL_PORT_INPUT));
+
     probe_hil_route wide_route = {0};
     assert(probe_hil_route_bind(&wide_route, 0, 31, PROBE_HIL_PORT_INPUT));
     assert(wide_route.input_gpios == UINT32_C(0x80000000));

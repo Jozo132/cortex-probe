@@ -52,7 +52,7 @@ static struct {
     uint32_t late, rejected, pulses;
     macro_v3_context v3_context;
     uint32_t parameters[MACRO_V3_FIELD_LIMIT], results[MACRO_V3_FIELD_LIMIT];
-    uint8_t pins[MACRO_V3_ENDPOINT_LIMIT];
+    uint8_t pins[MODULE_ENDPOINT_LIMIT];
     uint32_t levels;
 #if PROBE_HIL_EXPERIMENTAL
     probe_hil_route route;

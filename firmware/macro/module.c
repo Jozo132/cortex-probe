@@ -28,7 +28,7 @@ static bool valid_v3(const uint8_t *package, size_t size, uint32_t load_address)
     uint32_t initial = probe_get32(package + 40), data = probe_get32(package + 44);
     uint32_t endpoints = package[52], parameters = package[53], results = package[54];
     uint32_t samples = probe_get32(package + 56), header = probe_get32(package + 60);
-    if ((!module && !endpoints) || endpoints > (capability == MACRO_V3_EDGES ? MACRO_V3_EDGE_LIMIT : MACRO_V3_ENDPOINT_LIMIT) ||
+    if ((!module && !endpoints) || endpoints > (module ? MODULE_ENDPOINT_LIMIT : capability == MACRO_V3_EDGES ? MACRO_V3_EDGE_LIMIT : MACRO_V3_ENDPOINT_LIMIT) ||
         (capability == MACRO_V3_TIMED && endpoints != 2) || parameters > MACRO_V3_FIELD_LIMIT ||
         results > MACRO_V3_FIELD_LIMIT || header != MACRO_V3_FIXED_HEADER + (package[55] & 240) + endpoints * MACRO_V3_ENDPOINT_BYTES +
         (parameters + results) * MACRO_V3_FIELD_BYTES || header > size || code < 2 || code > MACRO_V3_IMAGE_LIMIT ||

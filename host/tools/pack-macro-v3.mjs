@@ -51,7 +51,7 @@ const endpoints = schema.endpoints, parameters = schema.parameters ?? [], result
 const capability = schema.capture === 'hil' ? 8 : schema.capture === 'timed' ? 4 : schema.capture === 'edges' ? 2 :
     schema.capture === undefined || schema.capture === 'samples' ? 1 : 0;
 if (!Array.isArray(endpoints) || !Array.isArray(parameters) || !Array.isArray(results) ||
-    !capability || (!module && !endpoints.length) || endpoints.length > (capability === 2 ? 4 : 8) ||
+    !capability || (!module && !endpoints.length) || endpoints.length > (module ? 16 : capability === 2 ? 4 : 8) ||
     (capability === 4 && endpoints.length !== 2) || parameters.length > 8 || results.length > 8 ||
     !Number.isInteger(schema.version) || schema.version < 1 || schema.version > 0xffffffff ||
     !Number.isInteger(schema.maxSamples) || schema.maxSamples < 1 || schema.maxSamples > 4096) throw new Error("Invalid ABI 3 schema");

@@ -29,7 +29,7 @@ export function parseMacroV3(input) {
     const codeBytes = data.readUInt32LE(32), entry = data.readUInt32LE(36), initialBytes = data.readUInt32LE(40);
     const dataBytes = data.readUInt32LE(44), endpointCount = data[52], parameterCount = data[53], resultCount = data[54];
     const maxSamples = data.readUInt32LE(56), headerBytes = data.readUInt32LE(60);
-    if ((!module && !endpointCount) || endpointCount > (capability === 2 ? 4 : 8) || (capability === 4 && endpointCount !== 2) ||
+    if ((!module && !endpointCount) || endpointCount > (module ? 16 : capability === 2 ? 4 : 8) || (capability === 4 && endpointCount !== 2) ||
         parameterCount > 8 || resultCount > 8 ||
         headerBytes !== 64 + (data[55] & 240) + endpointCount * 20 + (parameterCount + resultCount) * 28 || headerBytes > data.length ||
         codeBytes < 2 || codeBytes > 65536 || entry % 2 || entry > codeBytes - 2 || initialBytes > dataBytes ||
