@@ -34,12 +34,13 @@ function replay(image) {
         e.cortex_emu_load_flash(h,0,sp);
         e.cortex_emu_load_flash(h,4,pc+1);
         e.cortex_emu_reset(h);
+        for(let i=0;i<128;i+=4) e.cortex_emu_write32(h,result+i,0);
         image.forEach((v,i)=>e.cortex_emu_write8(h,pc+i,v));
         e.cortex_emu_run(h,60000000);
         return Array.from({length:32},(_,i)=>e.cortex_emu_read32(h,result+i*4)>>>0);
     } finally { e.cortex_emu_destroy(h); }
 }
-const lines={UART:[1,5],SPI:[8,9],ADDRESS:[6,5],PWM:[11],RAIL:[]};
+const lines={DEADTIME:[],BLDC:[],UART:[1,5],SPI:[8,9],ADDRESS:[6,5],PWM:[11],RAIL:[]};
 async function observe(m,name) {
     const probe=m.probe;
     await m.close();
@@ -78,17 +79,96 @@ async function observe(m,name) {
         }
     } finally {
         try { await probe.safety.release(); }
-        finally {
-            const deadline=performance.now()+8000;
-            for(;;) {
-                try { await m.open({clockHz:250000}); break; }
-                catch(error) {
-                    if(performance.now()>deadline) throw error;
-                    await new Promise(resolve=>setTimeout(resolve,200));
-                }
-            }
+        finally { await reopen(m); }
+    }
+}
+async function reopen(m) {
+    const deadline=performance.now()+8000;
+    for(;;) {
+        try { await m.open({clockHz:250000}); break; }
+        catch(error) {
+            if(performance.now()>deadline) throw error;
+            await new Promise(resolve=>setTimeout(resolve,200));
         }
     }
+}
+async function captureStep(m,step,pins,count) {
+    const probe=m.probe;
+    await m.write32(result,step);
+    const deadline=performance.now()+500;
+    while(await m.read32(result+12)!==step) assert.ok(performance.now()<deadline,'TIM1 update timeout');
+    await m.close();
+    let samples;
+    try {
+        await probe.safety.observe();
+        const w=await probe.ioSession.capture({version:1,hz:2000000,count,
+            signals:pins.map(pin=>({name:'GP'+pin,pin}))});
+        assert.equal(w.state,'done');
+        assert.equal(w.sampleHz,2000000);
+        assert.equal(w.samples.length,count);
+        samples=w.samples;
+    } finally {
+        try { await probe.safety.release(); }
+        finally { await reopen(m); }
+    }
+    return samples;
+}
+
+async function deadTime(m) {
+    const widths=[];
+    for(let code=0;code<256;code++){
+        const samples=await captureStep(m,code+1,[9,10],1600);
+        const gaps=[];
+        let start=-1,previous=0;
+        for(const [i,sample] of samples.entries()){
+            const state=(sample>>9)&3;
+            assert.notEqual(state,3,'Complementary overlap at '+code);
+            if(state){
+                if(previous && previous!==state) gaps.push(i-start-1);
+                start=i;
+                previous=state;
+            }
+        }
+        assert.ok(gaps.length>=2,'Missing edges at '+code);
+        widths.push(gaps.reduce((a,b)=>a+b)/gaps.length/2);
+        if(code%32===31) console.log('DTG',code,widths.at(-1));
+    }
+    await m.write32(result,257);
+    console.log('Dead time us',JSON.stringify(widths));
+}
+// Averaged two-phase conduction model. One captured duty vector drives
+// one millisecond of virtual time, integrated in ten electrical substeps.
+async function motor(m) {
+    let angle=0, speed=0, current=0, peak=0;
+    const visited=new Set(), pins=[9,11,13,10,12,14];
+    for(let step=1;step<=120;step++){
+        const sector=Math.floor(angle*7*3/Math.PI)%6;
+        visited.add(sector);
+        await m.write32(result+4,sector);
+        await m.write32(result+8,Math.round(speed));
+        const samples=await captureStep(m,step,pins,600);
+        const duty=pins.map(pin=>samples.reduce((n,x)=>n+((x>>>pin)&1),0)/samples.length);
+        for(let k=0;k<3;k++){
+            const mask=(1<<pins[k])|(1<<pins[k+3]);
+            assert.ok(samples.every(x=>(x&mask)!==mask),'Overlapping complementary outputs');
+            const off=1-duty[k]-duty[k+3];
+            assert.ok(off>0.02 && off<0.06,'Missing dead time '+JSON.stringify(duty));
+        }
+        const high=Math.floor(sector/2), low=Math.floor(((sector+3)%6)/2);
+        const drive=duty[high]-duty[low];
+        if(step===1 || step%20===0) console.log({step,sector,duty,speed,current});
+        assert.ok(drive>0.04 && Math.abs(duty[3-high-low]-0.48)<0.04,'Unexpected physical commutation');
+        for(let i=0;i<10;i++){
+            const load=step>60?0.12:0.03;
+            current+=(12*drive-0.8*current-0.04*speed)*0.0001/0.001;
+            speed+=(0.04*current-load-0.0002*speed)*0.0001/0.00015;
+            angle+=speed*0.0001;
+            peak=Math.max(peak,current);
+        }
+    }
+    await m.write32(result,121);
+    console.log({speed,peak,angle,sectors:visited.size});
+    assert.equal(visited.size,6);
 }
 async function physical(m,image,resetFlag=0,line) {
     async function wait(mask) {
@@ -111,6 +191,8 @@ async function physical(m,image,resetFlag=0,line) {
         }
         if(line) await m.write32(debug+12,0);
         await m.write32(debug,0xa05f0001);
+        if(line==="DEADTIME") await deadTime(m);
+        if(line==="BLDC") await motor(m);
         if(line && lines[line].length) await observe(m,line);
         await wait(0x20000);
         if(resetFlag) {

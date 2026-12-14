@@ -28,7 +28,122 @@ void main(void) {
     R(0xe000e010)=0;
     R(0xe000e180)=~0u;
     R(0xe000e280)=~0u;
-#if defined(WAKE)
+#if defined(RANGES)
+    APB=14;
+    for(unsigned t=0;t<3;t++){
+        unsigned b=t==0?0x40012c00:t==1?0x40000400:0x40014000;
+        for(unsigned i=0;i<65536;i++){
+            R(b+40)=i;
+            R(b+44)=i;
+            R(b+36)=i;
+            R(b+52)=i;
+            if(R(b+40)!=i) out[t*4]++;
+            if(R(b+44)!=i) out[t*4+1]++;
+            if(R(b+36)!=i) out[t*4+2]++;
+            if(R(b+52)!=i) out[t*4+3]++;
+        }
+        out[12+t]=R(b+52);
+    }
+    for(unsigned i=0;i<256;i++){
+        R(0x40012c44)=i;
+        R(0x40012c30)=i;
+        if(R(0x40012c44)!=i) out[15]++;
+        if(R(0x40012c30)!=i) out[16]++;
+    }
+#elif defined(DIVISORS)
+    APB=0x231000;
+    for(unsigned i=0;i<65536;i++){
+        for(unsigned j=0;j<5;j++){
+            unsigned a=j==0?0x40013820:j==1?0x40004420:j==2?0x40013020:j==3?0x40005414:0x40005418;
+            R(a)=i;
+            unsigned v=R(a);
+            out[j]|=v;
+            if(v!=i) out[5+j]++;
+            out[j+10]=(out[j+10]^v)*16777619;
+        }
+    }
+    for(unsigned i=0;i<256;i++){
+        R(0x40013824)=i;
+        R(0x40004424)=i;
+        out[15]|=R(0x40013824);
+        out[16]|=R(0x40004424);
+    }
+#elif defined(FILTERS)
+    APB=14;
+    for(unsigned t=0;t<3;t++){
+        unsigned b=t==0?0x40012c00:t==1?0x40000400:0x40014000;
+        for(unsigned i=0;i<256;i++){
+            R(b+24)=i;
+            out[t]|=R(b+24);
+            out[t+3]+=R(b+24)!=i;
+        }
+        for(unsigned i=0;i<65536;i++){
+            R(b+24)=i;
+            R(b+28)=i;
+            out[6+t]|=R(b+24);
+            out[9+t]|=R(b+28);
+            out[12+t]+=R(b+24)!=i;
+            out[15+t]+=R(b+28)!=i;
+        }
+    }
+#elif defined(SEQ) || defined(SINGLE)
+    APB=512;
+    R(0x40012404)=0x71;
+    R(0x40012468)=1;
+    for(unsigned i=0;i<512;i++){
+        unsigned x=i&7,y=(i>>3)&7,z=i>>6;
+        R(0x4001245c)=x|(y<<4)|(z<<8);
+        R(0x40012464)=2;
+        R(0x40012414)=1;
+#ifdef SINGLE
+        R(0x40012408)=257;
+#else
+        R(0x40012408)=769;
+#endif
+        for(unsigned k=0;k<10000 && !(R(0x40012414)&1);k++) {}
+        unsigned v=R(0x40012400);
+        out[0]+=!!(v&0x200000);
+        out[1]+=((v>>16)&15)==z;
+        out[2]+=((v>>16)&15)==x;
+    }
+#elif defined(ONESHOT)
+    APB=4;
+    unsigned b=0x40012c00;
+    R(b+44)=15;
+    for(unsigned cms=0;cms<4;cms++) for(unsigned rep=0;rep<256;rep++){
+        R(b)=0;
+        R(b+48)=rep;
+        R(b+20)=1;
+        R(b+16)=0;
+        R(b)=9|(cms<<5);
+        for(unsigned n=0;n<1024 && (R(b)&1);n++) {}
+        if(R(b)&1) out[cms]++;
+        if(!(R(b+16)&1)) out[4+cms]++;
+        if(R(b+36)!=(cms && !(rep&1)?15:0)) out[8+cms]++;
+        out[12+cms]++;
+    }
+#elif defined(MODES)
+    APB=4;
+    unsigned b=0x40012c00;
+    for(unsigned i=0;i<2048;i++){
+        unsigned mode=i&7, cms=(i>>3)&3, dir=(i>>5)&1;
+        R(b)=0;
+        R(b+32)=0;
+        R(b+24)=(mode<<4)|((i>>6&1)<<3);
+        R(b+32)=1|((i>>7&1)<<1);
+        R(b+44)=31;
+        R(b+52)=(i>>8)*6;
+        R(b+20)=1;
+        R(b+16)=0;
+        R(b)=(cms<<5)|(dir<<4)|1;
+        for(volatile int j=0;j<64;j++) {}
+        R(b)=0;
+        if(!(i&0xe7) && (i>>8)<4) out[12+(i>>8)*4+cms]=R(b+16);
+        out[30]++;
+        out[mode]=(out[mode]^R(b+16))*16777619;
+        out[8+cms]+=!!(R(b+16)&1);
+    }
+#elif defined(WAKE)
     APB=1u<<30;
     R(0x2000003c)=(unsigned)wake|1;
     R(0x40010000)=3;
@@ -61,7 +176,49 @@ void main(void) {
     R(0x40003000)=0xaaaa;
     R(0x40003000)=0xcccc;
     AHB|=1u<<17;
-#ifdef RAIL
+#if defined(BLDC) || defined(DEADTIME)
+    APB=4;
+    // PA6 through PA10 and PA15 on AF1. Keep the two debug pins untouched.
+    R(0x48000020)=(R(0x48000020)&~0xff000000u)|0x11000000;
+    R(0x48000024)=(R(0x48000024)&~0xf0000fffu)|0x10000111;
+    R(0x48000000)=(R(0x48000000)&~0xff000000u)|0xbb000000;
+    R(0x48000004)=(R(0x48000004)&~0xf0000fffu)|0xb0000bbb;
+    unsigned b=0x40012c00;
+    R(b+44)=400;
+    R(b+24)=0x6868;
+    R(b+28)=0x68;
+    R(b+32)=0x555;
+#ifdef DEADTIME
+    R(b+44)=1600;
+    R(b+52)=800;
+    R(b+32)=5;
+    R(b+20)=1;
+    R(b)=0x61;
+    for(unsigned step=1;step<=256;step++) {
+        while(out[0]!=step) {}
+        R(0x40003000)=0xaaaa;
+        R(b+68)=0x8000|(step-1);
+        out[3]=step;
+    }
+    while(out[0]!=257) {}
+#else
+    R(b+68)=0x8010;
+    R(b+20)=1;
+    R(b)=0x61;
+    for(unsigned step=1;step<=120;step++){
+        while(out[0]!=step) {}
+        R(0x40003000)=0xaaaa;
+        unsigned sector=out[1],speed=out[2];
+        unsigned d=speed>=160?20:20+(160-speed);
+        unsigned hi=sector/2,lo=((sector+3)%6)/2;
+        for(unsigned k=0;k<3;k++) R(b+52+4*k)=k==hi?200+d:k==lo?200-d:200;
+        out[3]=step;
+    }
+    while(out[0]!=121) {}
+#endif
+    R(b+68)=0;
+    R(b)=0;
+#elif defined(RAIL)
     AHB|=1u<<18;
     APB=512;
     R(0x48000000)=0x24442244;
@@ -124,7 +281,7 @@ void main(void) {
     R(0x40005418)=80;
     R(0x4000546c)=1;
 #endif
-#ifndef RAIL
+#if !defined(RAIL) && !defined(BLDC) && !defined(DEADTIME)
     for(unsigned i=0;i<300;i++){
 #ifdef UART
         R(0x40013800)=0x55;
