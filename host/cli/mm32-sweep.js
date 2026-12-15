@@ -40,10 +40,13 @@ function loadReplay(image) {
     return h;
 }
 
-function replay(image) {
+function replay(image, name) {
     const h=loadReplay(image);
+    if(name==="FLASHHALF")
+        for(let offset=0x3c00;offset<0x4000;offset+=4) e.cortex_emu_load_flash(h,offset,0xffffffff);
     try {
         e.cortex_emu_run(h,60000000);
+        if(name==="IRQLOCKUP") return lockupWords(Boolean(e.cortex_emu_is_lockup(h)));
         return Array.from({length:32},(_,i)=>e.cortex_emu_read32(h,result+i*4)>>>0);
     } finally { e.cortex_emu_destroy(h); }
 }
@@ -278,7 +281,14 @@ async function motor(m) {
     console.log({speed,peak,angle,sectors:visited.size});
     assert.equal(visited.size,6);
 }
-async function physical(m,image,resetFlag=0,line) {
+function lockupWords(locked) {
+    const words=Array(32).fill(0);
+    words[0]=Number(locked);
+    words[31]=0x1234cafe;
+    return words;
+}
+
+async function physical(m,image,resetFlag=0,line,lockup=false) {
     async function wait(mask) {
         const deadline=performance.now()+8000;
         while(performance.now()<deadline) if(await m.read32(debug)&mask) return;
@@ -304,6 +314,10 @@ async function physical(m,image,resetFlag=0,line) {
         if(line==="DEADTIME") await deadTime(m);
         if(line==="BLDC") await motor(m);
         if(line && lines[line].length) await observe(m,line);
+        if(lockup){
+            await wait(1<<19);
+            return lockupWords(true);
+        }
         await wait(0x20000);
         if(resetFlag) {
             const flags=await m.read32(0x40021024);
@@ -317,6 +331,12 @@ async function physical(m,image,resetFlag=0,line) {
         await m.write32(0xe000ed0c,0x05fa0004);
     }
 }
+async function readTargetFlash(m) {
+    const pages=[];
+    for(let offset=0;offset<0x4000;offset+=512) pages.push(await m.readMemory(0x08000000+offset,512));
+    return Buffer.concat(pages);
+}
+
 const reference=JSON.parse(readFileSync(resolve(root,"host/tests/mm32-silicon.json"),"utf8"));
 if(selected) assert.ok(Object.hasOwn(reference,selected) || ['TIMERROUTES','UARTROUTES'].includes(selected) || (serial && isolated && Object.hasOwn(lines,selected)),'Unknown replay case');
 const p=serial && await CortexProbe.connect({serial});
@@ -359,13 +379,23 @@ try {
     for(const name of selected?(Object.hasOwn(reference,selected)?[selected]:[]):Object.keys(reference)) {
         try {
             const image=build(name);
-            const model=replay(image);
+            const model=replay(image,name);
             // The core can run below the regular SWD rate during the prescaler sweep.
             if(m && name==="CLOCKPWR" && !selected){
                 await m.close();
                 await m.open({clockHz:10000});
             }
-            const actual=m && await physical(m,image);
+            let previousFlash;
+            if(m && name==="FLASHHALF"){
+                if(!selected) continue; // Scratch writes require an explicit case selection.
+                previousFlash=await readTargetFlash(m);
+                assert.ok(previousFlash.subarray(0x3c00).every(value=>value===255),'Scratch flash page is not erased');
+            }
+            const actual=m && await physical(m,image,0,undefined,name==="IRQLOCKUP");
+            if(previousFlash){
+                assert.deepEqual(await readTargetFlash(m),previousFlash,'The scratch-page test did not preserve the complete flash image');
+                console.log('Scratch page erased and all 16 KiB verified unchanged');
+            }
             const expected=Array(32).fill(0);
             reference[name].split(' ').forEach((word,i)=>expected[i]=parseInt(word,16));
             expected[31]=0x1234cafe;

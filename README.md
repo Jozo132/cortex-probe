@@ -67,7 +67,7 @@ Require pull requests as well if direct pushes must not bypass hosted CI.
 
 <!-- hardware-coverage:start -->
 
-**12 MCU profiles** · [Coverage specification](docs/hardware-coverage.md) · [Inventory](https://github.com/Jozo132/cortex-emu/blob/1e4a68b425dadfe9701f129a49586dcb05660c94/coverage/mcu-matrix.json)
+**12 MCU profiles** · [Coverage specification](docs/hardware-coverage.md) · [Inventory](https://github.com/Jozo132/cortex-emu/blob/3ed4207cf77a33726bd7ef2eab4d29846bdf35ed/coverage/mcu-matrix.json)
 
 Each fraction counts entries marked `verified` out of the entries listed in the pinned Cortex-emu inventory. The last column counts peripheral entries without that label. These are inventory status counts. See the separate physical results for MM32F0010A1T and STM32F103.
 
@@ -76,7 +76,7 @@ Each fraction counts entries marked `verified` out of the entries listed in the 
 | STM32C011F6 | M0+ | 6/7 | 11/24 | 7/19 | 13 |
 | STM32F103C8 | M3 | 1/7 | 15/30 | 18/24 | 15 |
 | STM32F401RC | M4 | 0/7 | 3/37 | 1/14 | 34 |
-| MM32F0010 | M0 | 3/5 | 10/17 | 22/26 | 7 |
+| MM32F0010 | M0 | 4/5 | 11/17 | 23/27 | 6 |
 | RP2350A | M33 | 0/7 | 0/27 | 0/12 | 27 |
 | STM32H743VIT6 | M7 | 0/7 | 0/34 | 0/12 | 34 |
 | STM32H723VGT6 | M7 | 0/7 | 0/31 | 0/10 | 31 |
@@ -123,7 +123,7 @@ The primary campaign records **16 timing-qualified routes**. These overlap funct
 
 Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.cjs --watch` while editing.
 
-**MM32F0010A1T** · 24 archived silicon signatures cover CPU and interrupts, timers, GPIO, ADC sequencing, serial registers, CRC, and clock and power registers. See the [campaign results and measurement limits](docs/mm32-sweep.md).
+**MM32F0010A1T** · 26 archived silicon signatures cover CPU and interrupts, timers, GPIO, ADC sequencing, serial registers, CRC, clock and power registers, and scratch flash. The same campaign notes record input routes and relative timing. See the [campaign results and measurement limits](docs/mm32-sweep.md).
 
 <!-- hardware-coverage:end -->
 

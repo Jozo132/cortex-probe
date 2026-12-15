@@ -44,7 +44,43 @@ void main(void) {
     R(0xe000e010)=0;
     R(0xe000e180)=~0u;
     R(0xe000e280)=~0u;
-#if defined(IRQTHUMB)
+#if defined(FLASHHALF)
+    const unsigned f=0x40022000, page=0x08003c00;
+    out[0]=R(f+12);
+    out[1]=R(f+16);
+    R(f+4)=0x45670123;
+    R(f+4)=0xcdef89ab;
+    out[2]=R(f+16);
+    if(!(R(f+16)&128)){
+        for(unsigned i=0;i<8;i++){
+            unsigned address=page+146*i;
+            R(f+12)=0x34;
+            R(f+16)=1;
+            *(volatile uint16_t *)address=(uint16_t)(0x5aa5^(i*0x1111u));
+            for(unsigned n=0;n<100000 && (R(f+12)&1);n++) {}
+            out[3+i]=R(f+12);
+            out[11+i]=*(volatile uint16_t *)address;
+        }
+        R(f+12)=0x34;
+        R(f+16)=2;
+        R(f+20)=page;
+        R(f+16)=0x42;
+        for(unsigned n=0;n<100000 && (R(f+12)&1);n++) {}
+        out[19]=R(f+12);
+        for(unsigned i=0;i<256;i++) out[20]+=R(page+4*i)!=0xffffffffu;
+        R(f+16)=128;
+        out[21]=R(f+16);
+    }
+#elif defined(IRQLOCKUP)
+    APB=1u<<30;
+    R(0x2000000c)=0;
+    R(0x20000040)=0;
+    R(0x40010000)=3;
+    R(0xe000e100)=1;
+    R(0xe000e200)=1;
+    __asm volatile("cpsie i\nisb":::"memory");
+    for(;;) {}
+#elif defined(IRQTHUMB)
     APB=1u<<30;
     R(0x2000000c)=(unsigned)hard_fault_target|1;
     R(0x20000040)=(unsigned)bad_irq_target&~1u;

@@ -74,13 +74,12 @@ ordinary 250 kHz debug clock during the sweep.
 | CRC32 | Reset state, all 256 independent data register byte values, and 16 word inputs tested with varied attempted seed values at offset 0x10. Reset reloads a fixed all-ones seed. | Word writes only |
 | EXTIRQ | Software triggers on lines 0–15 with interrupts masked and enabled at EXTI, write-one-to-clear, NVIC group pending, and two EXTICR patterns per register | Pending flags and mux readback. External edges and ISR timing remain open |
 | CLOCKPWR | 16 AHB/APB prescaler combinations, PWR reset reads, and low control field values 0–3 | Register readback only. No absolute clock measurement or deep-sleep test |
-| IRQTHUMB | IRQ0 with an even handler address escalates to HardFault, and the intended IRQ handler never runs | A valid HardFault vector was installed. Double-fault lockup remains emulator-only. |
+| IRQTHUMB | IRQ0 with an even handler address escalates to HardFault, and the intended IRQ handler never runs | A valid HardFault vector was installed. The separate IRQLOCKUP case covers double-fault lockup. |
 
 A preliminary PWR reset-bit experiment retained the control bits on
 silicon and cleared them in the model. A subsequent run that read the
 reset register while asserted lost SWD access during the case at 250 kHz.
-The final slower case excludes reset assertion. PWR reset behavior needs
-an isolated follow-up before changing the model.
+The final slower case excludes reset assertion. The isolated reset probe below resolves the control retention discrepancy without changing the clock prescalers.
 
 ## Timer and UART route matrix
 
@@ -122,6 +121,31 @@ have 0.5 µs sample spacing and no independent clock calibration. Neither
 classifier qualifies edge-to-edge jitter, output drive strength or
 absolute frequency accuracy. TIMERIRQ checks pending state, and
 TIMERBREAK does not exercise a physical break input.
+
+## Input and scratch-flash milestone
+
+Run `node host/cli/mm32-input-sweep.js SERIAL` on the isolated fixture or
+substitute `--replay` to validate the [archived observations](../host/tests/mm32-input-silicon.json).
+The runner uses temporary GPIO input locks, a receiver policy and a
+cooperative stimulus lease. It releases the lease, clears routing grants
+and resets the target. The target runs from SRAM during the driven tests.
+
+| Experiment | Result | Boundary |
+| --- | --- | --- |
+| Timer inputs | 768 mux points, seven direct capture routes | Six TIM1 routes and PA2 AF4 TIM3 CH2. These share existing alternate functions with PWM and are counted once in the inventory. Filters and encoder behavior remain open. |
+| TIM1 external break | PA4 AF2 low pulse set BIF and cleared MOE. 16 points started with MOE set and 240 did not. | Points starting with MOE clear are inconclusive. The campaign checks register state, with no loaded bridge attached. |
+| EXTI | All 16 bonded inputs, two polarities and two interrupt mask states matched | Pending register and NVIC group bits. The stimulus includes both edges and selects one polarity per case. ISR latency was outside scope. |
+| TIM1 input intervals | 16 measured intervals matched within one counter tick | PA8 AF1 with paired rising/falling capture and four prescalers. The stimulus uses the probe clock without independent frequency calibration. |
+| UART receive | 512 stimulus frames across the pin and function matrix did not establish a working receive path | Inconclusive. No UART RX coverage credit. |
+| PWR reset | Control bits read 3 before and after the RCC APB bit 28 reset pulse | Control retention only. Deep sleep and wake remain open. |
+| IRQLOCKUP | Invalid IRQ and HardFault vectors produced hardware debug lockup and the same emulator state | The runner observes DHCSR S_LOCKUP directly and resets the device from SWD. |
+| FLASHHALF | Eight halfword programs and one 1 KiB page erase agreed with the emulator | Only run on an erased final page. The runner checks all 16 KiB against pre-test readback after cleanup. No option bytes, erase timing or endurance claims. |
+
+The full isolated SRAM command skips physical scratch-flash writes.
+Select them explicitly with `--case=FLASHHALF`. The silicon and emulator
+lockup observations are normalized to a boolean in the signature format.
+The emulator models functional flash completion without a busy-time
+bound.
 
 ## Additional silicon cases
 

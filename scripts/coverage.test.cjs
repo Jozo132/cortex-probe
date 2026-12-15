@@ -35,6 +35,6 @@ test('new targets propagate and inconsistent totals fail', () => {
 test('MM32 cases stay synchronized with the signature archive', () => {
     const {renderMm32} = require('./coverage-sources.cjs');
     const signatures = require('../host/tests/mm32-silicon.json');
-    assert.match(renderMm32(signatures), /24 archived silicon signatures/);
+    assert.match(renderMm32(signatures), /26 archived silicon signatures/);
     assert.throws(() => renderMm32({...signatures, FUTURE: '0'}), /Review MM32 coverage claims/);
 });
