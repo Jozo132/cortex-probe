@@ -1,0 +1,6 @@
+[
+  {"timer": 1, "af": 1, "routes": [{"pin": 9, "duty": 10}, {"pin": 10, "duty": 90}, {"pin": 11, "duty": 20}, {"pin": 12, "duty": 80}, {"pin": 13, "duty": 30}, {"pin": 14, "duty": 70}]},
+  {"timer": 1, "af": 2, "routes": [{"pin": 0, "duty": 20}, {"pin": 6, "duty": 70}, {"pin": 9, "duty": 90}, {"pin": 10, "duty": 80}, {"pin": 12, "duty": 10}, {"pin": 13, "duty": 20}, {"pin": 15, "duty": 80}]},
+  {"timer": 1, "af": 4, "routes": [{"pin": 9, "duty": 30}, {"pin": 10, "duty": 40}]},
+  {"timer": 3, "af": 4, "routes": [{"pin": 0, "duty": 10}, {"pin": 6, "duty": 30}, {"pin": 11, "duty": 10}, {"pin": 14, "duty": 30}, {"pin": 15, "duty": 20}]}
+]

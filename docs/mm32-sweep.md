@@ -65,7 +65,7 @@ things.
 ## Expanded SRAM coverage
 
 Use `--case=CRC32`, `--case=EXTIRQ`, `--case=CLOCKPWR` or `--case=IRQTHUMB`
-for a focused run. Omit the selector to run all 22 program signatures. The
+for a focused run. Omit the selector to run the full program signature suite. The
 clock prescaler case uses 10 kHz SWD because the core can slow below the
 ordinary 250 kHz debug clock during the sweep.
 
@@ -81,6 +81,47 @@ silicon and cleared them in the model. A subsequent run that read the
 reset register while asserted lost SWD access during the case at 250 kHz.
 The final slower case excludes reset assertion. PWR reset behavior needs
 an isolated follow-up before changing the model.
+
+## Timer and UART route matrix
+
+The complete hardware batch matched 24 SRAM signatures and both timer
+and UART route archives, passed both watchdog reset-source checks, and
+repeated the 256 dead-time windows and six-sector HIL exercise. The
+matrix now records 22 matched AF entries among 26 listed routes. The
+previous 13-entry inventory contained timer candidates that this sweep
+did not reproduce. The remaining four listed entries are unverified
+UART receive or I2C routes.
+
+Run the full isolated campaign to include both route matrices. For a
+focused hardware run use `--isolated-lines --case=TIMERROUTES` or
+`--isolated-lines --case=UARTROUTES` with the probe serial. Omitting the
+serial replays the selected SRAM program in Cortex-emu against the
+archived silicon signature.
+
+| Batch | Design points | Observed and replayed |
+| --- | ---: | --- |
+| Timer PWM routing | 3 timers × 16 AF selectors × 16 bonded signals = 768 | 20 active TIM1 and TIM3 routes. Distinct 10%, 20%, 30% and 40% duties identify main channels. Inverted duties identify complementary outputs. |
+| UART TX routing | 2 UARTs × 16 AF selectors × 16 bonded signals = 512 | UART1 PA12 AF1 and UART2 PA1 AF2 reproduced repeated 0x55 transitions. |
+| TIMERIRQ | 3 timers × 8 software event selectors = 24 | Event status and NVIC pending with each source isolated. Includes TIM14 update, compare 1, commutation and break pending. |
+| TIMERBREAK | 4 TIM1 lock levels | BDTR, CCMR and CCER writes after configuration, software-break flag, and MOE behavior with break input disabled. |
+
+The probe observes pins without drive grants. The archived [timer
+signatures](../host/tests/mm32-timer-routes.json) and [UART
+signatures](../host/tests/mm32-uart-routes.json) use probe GPIO numbers
+from the fixture map above. The replay runs the same SRAM program and
+extracts those signatures from emulator pin output state. The matrix
+contains the observed TX and PWM routes. The tested waveform, fixture
+and AF configurations bound negative results. No TIM14 PWM route was
+observed at the selected stimulus, and RX and I2C routes remain open.
+
+Captures use nominal 2 MHz sampling, 2048 points for timer PWM and 4096
+for UART. The timer classifier checks complete periods within 1.5% of
+200 µs and compares integer percent duty. The UART classifier requires
+eight successive alternating intervals within 4% of 50 µs. Measurements
+have 0.5 µs sample spacing and no independent clock calibration. Neither
+classifier qualifies edge-to-edge jitter, output drive strength or
+absolute frequency accuracy. TIMERIRQ checks pending state, and
+TIMERBREAK does not exercise a physical break input.
 
 ## Additional silicon cases
 

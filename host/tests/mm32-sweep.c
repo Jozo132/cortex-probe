@@ -105,6 +105,45 @@ void main(void) {
         R(reg)=0x0101;
         out[20+i]=R(reg);
     }
+#elif defined(TIMERIRQ)
+    APB=14;
+    const unsigned bases[]={0x40012c00,0x40000400,0x40014000};
+    for(unsigned timer=0;timer<3;timer++){
+        unsigned base=bases[timer];
+        for(unsigned event=0;event<8;event++){
+            R(base+12)=0;
+            R(base+16)=0;
+            R(0xe000e280)=~0u;
+            R(base+12)=1u<<event;
+            R(base+20)=1u<<event;
+            out[timer*8+event]=R(0xe000e200);
+            if(R(base+16)&(1u<<event)) out[24+timer]|=1u<<event;
+            R(base+12)=0;
+            R(base+16)=0;
+            (void)R(base+16);
+        }
+    }
+#elif defined(TIMERBREAK)
+    APB=4;
+    const unsigned base=0x40012c00;
+    for(unsigned lock=0;lock<4;lock++){
+        R(0x40021010)=4;
+        R(0x40021010)=0;
+        R(base+68)=0x8421|(lock<<8);
+        R(base+24)=0x6060;
+        R(base+32)=0x0055;
+        out[lock*6]=R(base+68);
+        R(base+20)=128;
+        out[lock*6+1]=R(base+68);
+        out[lock*6+2]=R(base+16);
+        R(base+68)=0xaefe;
+        R(base+24)=0x7070;
+        R(base+32)=0xaa;
+        out[lock*6+3]=R(base+68);
+        out[lock*6+4]=R(base+24);
+        out[lock*6+5]=R(base+32);
+
+    }
 #elif defined(CLOCKPWR)
     const unsigned rcc=0x40021000, pwr=0x40007000;
     APB=1u<<28;
@@ -268,7 +307,67 @@ void main(void) {
     R(0x40003000)=0xaaaa;
     R(0x40003000)=0xcccc;
     AHB|=1u<<17;
-#if defined(BLDC) || defined(DEADTIME)
+#if defined(UARTROUTES)
+    AHB|=1u<<18;
+    APB=0x30000;
+    const unsigned bases[]={0x40013800,0x40004400};
+    R(0x48000000)=0xbbbbbbbb;
+    R(0x48000004)=(R(0x48000004)&0x0ff00000)|0xb00bbbbb;
+    R(0x48000400)=(R(0x48000400)&~255u)|0xbb;
+    for(unsigned step=1;step<=32;step++){
+        while(out[0]!=step) {}
+        R(0x40003000)=0xaaaa;
+        for(unsigned i=0;i<2;i++) R(bases[i]+24)=0;
+        unsigned af=(step-1)%16, repeated=af*0x11111111u;
+        R(0x48000020)=repeated;
+        R(0x48000024)=(R(0x48000024)&0x0ff00000)|(repeated&0xf00fffff);
+        R(0x48000420)=(R(0x48000420)&~255u)|(repeated&255u);
+        unsigned base=bases[(step-1)/16];
+        R(base+32)=25;
+        R(base+28)=48;
+        R(base+24)=17;
+        out[3]=step;
+        while(out[0]==step){
+            R(base)=0x55;
+            for(volatile unsigned i=0;i<1000;i++) {}
+        }
+    }
+    for(unsigned i=0;i<2;i++) R(bases[i]+24)=0;
+#elif defined(TIMERROUTES)
+    AHB|=1u<<18;
+    APB=14;
+    const unsigned bases[]={0x40012c00,0x40000400,0x40014000};
+    R(0x48000000)=0xbbbbbbbb;
+    R(0x48000004)=(R(0x48000004)&0x0ff00000)|0xb00bbbbb;
+    R(0x48000400)=(R(0x48000400)&~255u)|0xbb;
+    for(unsigned step=1;step<=48;step++){
+        while(out[0]!=step) {}
+        R(0x40003000)=0xaaaa;
+        for(unsigned i=0;i<3;i++) R(bases[i])=0;
+        unsigned af=(step-1)%16, repeated=af*0x11111111u;
+        R(0x48000020)=repeated;
+        R(0x48000024)=(R(0x48000024)&0x0ff00000)|(repeated&0xf00fffff);
+        R(0x48000420)=(R(0x48000420)&~255u)|(repeated&255u);
+        unsigned timer=(step-1)/16, base=bases[timer];
+        R(base+40)=7;
+        R(base+44)=199;
+        R(base+24)=timer==2?0x60:0x6060;
+        R(base+52)=20;
+        if(timer!=2){
+            R(base+28)=0x6060;
+            R(base+56)=40;
+            R(base+60)=60;
+            R(base+64)=80;
+        }
+        R(base+32)=timer==0?0x1555:timer==1?0x1111:1;
+        if(!timer) R(base+68)=0x8000;
+        R(base+20)=1;
+        R(base)=1;
+        out[3]=step;
+    }
+    while(out[0]!=49) {}
+    for(unsigned i=0;i<3;i++) R(bases[i])=0;
+#elif defined(BLDC) || defined(DEADTIME)
     APB=4;
     // PA6 through PA10 and PA15 on AF1. Keep the two debug pins untouched.
     R(0x48000020)=(R(0x48000020)&~0xff000000u)|0x11000000;
@@ -373,7 +472,7 @@ void main(void) {
     R(0x40005418)=80;
     R(0x4000546c)=1;
 #endif
-#if !defined(RAIL) && !defined(BLDC) && !defined(DEADTIME)
+#if !defined(RAIL) && !defined(BLDC) && !defined(DEADTIME) && !defined(TIMERROUTES) && !defined(UARTROUTES)
     for(unsigned i=0;i<300;i++){
 #ifdef UART
         R(0x40013800)=0x55;

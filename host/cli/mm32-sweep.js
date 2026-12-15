@@ -28,21 +28,26 @@ function build(name) {
         return image;
     } finally { rmSync(dir,{recursive:true}); }
 }
-function replay(image) {
+function loadReplay(image) {
     const h=e.cortex_emu_create();
+    e.cortex_emu_configure(h,0,0x08000000,16384,0x20000000,2048,8000000);
+    assert.equal(e.cortex_emu_set_mm32f0010(h,1),1);
+    e.cortex_emu_load_flash(h,0,sp);
+    e.cortex_emu_load_flash(h,4,pc+1);
+    e.cortex_emu_reset(h);
+    for(let i=0;i<128;i+=4) e.cortex_emu_write32(h,result+i,0);
+    image.forEach((v,i)=>e.cortex_emu_write8(h,pc+i,v));
+    return h;
+}
+
+function replay(image) {
+    const h=loadReplay(image);
     try {
-        e.cortex_emu_configure(h,0,0x08000000,16384,0x20000000,2048,8000000);
-        assert.equal(e.cortex_emu_set_mm32f0010(h,1),1);
-        e.cortex_emu_load_flash(h,0,sp);
-        e.cortex_emu_load_flash(h,4,pc+1);
-        e.cortex_emu_reset(h);
-        for(let i=0;i<128;i+=4) e.cortex_emu_write32(h,result+i,0);
-        image.forEach((v,i)=>e.cortex_emu_write8(h,pc+i,v));
         e.cortex_emu_run(h,60000000);
         return Array.from({length:32},(_,i)=>e.cortex_emu_read32(h,result+i*4)>>>0);
     } finally { e.cortex_emu_destroy(h); }
 }
-const lines={DEADTIME:[],BLDC:[],UART:[1,5],SPI:[8,9],ADDRESS:[6,5],PWM:[11],RAIL:[]};
+const lines={TIMERROUTES:[],UARTROUTES:[],DEADTIME:[],BLDC:[],UART:[1,5],SPI:[8,9],ADDRESS:[6,5],PWM:[11],RAIL:[]};
 async function observe(m,name) {
     const probe=m.probe;
     await m.close();
@@ -98,7 +103,7 @@ async function captureStep(m,step,pins,count) {
     const probe=m.probe;
     await m.write32(result,step);
     const deadline=performance.now()+500;
-    while(await m.read32(result+12)!==step) assert.ok(performance.now()<deadline,'TIM1 update timeout');
+    while(await m.read32(result+12)!==step) assert.ok(performance.now()<deadline,'Target update timeout');
     await m.close();
     let samples;
     try {
@@ -114,6 +119,107 @@ async function captureStep(m,step,pins,count) {
         finally { await reopen(m); }
     }
     return samples;
+}
+
+// Compare complete high/low cycles so an arbitrary capture phase cannot bias duty.
+function timerPulse(samples, pin, timestamps, expectedPeriod=400) {
+    const edges = [];
+    let previous = samples[0] >>> pin & 1;
+    for (let i=1;i<samples.length;i++){
+        const level=samples[i]>>>pin&1;
+        if(level!==previous){ edges.push({i:timestamps?.[i] ?? i,level}); previous=level; }
+    }
+    const periods=[], duties=[];
+    for(let i=0;i+2<edges.length;i++){
+        const [rise,fall,next]=edges.slice(i,i+3);
+        if(!rise.level) continue;
+        const period=next.i-rise.i;
+        periods.push(period);
+        duties.push(Math.round(100*(fall.i-rise.i)/period));
+    }
+    if(periods.length<3 || periods.some(n=>Math.abs(n-expectedPeriod)>expectedPeriod*0.015)) return null;
+    return duties.sort((a,b)=>a-b)[duties.length>>1];
+}
+
+const routePins=Array.from({length:16},(_,i)=>i);
+const bondedPins=[11,12,3,16,17,1,0,4,5,6,7,8,9,10,15,2];
+const timerRouteReference=JSON.parse(readFileSync(resolve(root,'host/tests/mm32-timer-routes.json'),'utf8'));
+function recordTimerRoutes(records, step, samples, timestamps, period) {
+    const routes=routePins.flatMap(pin=>{
+        const duty=timerPulse(samples,pin,timestamps,period);
+        return duty===null?[]:[{pin,duty}];
+    });
+    if(routes.length) records.push({timer:[1,3,14][Math.floor((step-1)/16)],af:(step-1)%16,routes});
+}
+
+async function timerRoutes(m) {
+    const records=[];
+    for(let step=1;step<=48;step++){
+        recordTimerRoutes(records,step,await captureStep(m,step,routePins,2048));
+    }
+    await m.write32(result,49);
+    assert.deepEqual(records,timerRouteReference,'Physical timer pin routes');
+    console.log('Timer mux silicon pass, 48 configurations across 16 pins');
+}
+
+function uartPins(samples, timestamps, bitTime=100) {
+    return routePins.filter(pin=>{
+        let previous=samples[0]>>>pin&1, last, alternating=0;
+        for(let i=1;i<samples.length;i++){
+            const level=samples[i]>>>pin&1;
+            if(level===previous) continue;
+            const time=timestamps?.[i] ?? i;
+            alternating=Math.abs(time-last-bitTime)<=bitTime*0.04?alternating+1:0;
+            if(alternating>=8) return true;
+            previous=level;
+            last=time;
+        }
+        return false;
+    });
+}
+
+const uartRouteReference=JSON.parse(readFileSync(resolve(root,'host/tests/mm32-uart-routes.json'),'utf8'));
+function recordUartRoutes(records,step,samples,timestamps,bitTime) {
+    const pins=uartPins(samples,timestamps,bitTime);
+    if(pins.length) records.push({uart:Math.floor((step-1)/16)+1,af:(step-1)%16,pins});
+}
+
+async function uartRoutes(m) {
+    const records=[];
+    for(let step=1;step<=32;step++){
+        recordUartRoutes(records,step,await captureStep(m,step,routePins,4096));
+    }
+    await m.write32(result,33);
+    assert.deepEqual(records,uartRouteReference,'Physical UART TX pin routes');
+    console.log('UART TX mux silicon pass, 32 configurations across 16 pins');
+}
+
+function replayRoutes(image, steps, duration, record, reference, label) {
+    const h=loadReplay(image);
+    try {
+        const records=[];
+        for(let step=1;step<=steps;step++){
+            e.cortex_emu_write32(h,result,step);
+            for(let block=0;e.cortex_emu_read32(h,result+12)!==step;block++){
+                assert.ok(block<2000,'Emulated target update timeout at step '+step);
+                e.cortex_emu_run(h,512);
+            }
+            const samples=[], timestamps=[];
+            let time=0;
+            while(time<duration){
+                const levels=e.cortex_emu_get_gpio_output(h,0)|(e.cortex_emu_get_gpio_output(h,1)<<16);
+                let sample=0;
+                for(let pin=0;pin<16;pin++) sample|=(levels>>>bondedPins[pin]&1)<<pin;
+                samples.push(sample);
+                timestamps.push(time);
+                time+=e.cortex_emu_run(h,4);
+                assert.ok(time>timestamps.at(-1),'Emulated capture stopped');
+            }
+            record(records,step,samples,timestamps);
+        }
+        assert.deepEqual(records,reference,'Emulated '+label+' pin routes');
+        console.log(label+' mux replay pass, '+steps+' configurations across 16 pins');
+    } finally { e.cortex_emu_destroy(h); }
 }
 
 async function deadTime(m) {
@@ -193,6 +299,8 @@ async function physical(m,image,resetFlag=0,line) {
         }
         if(line) await m.write32(debug+12,0);
         await m.write32(debug,0xa05f0001);
+        if(line==="UARTROUTES") await uartRoutes(m);
+        if(line==="TIMERROUTES") await timerRoutes(m);
         if(line==="DEADTIME") await deadTime(m);
         if(line==="BLDC") await motor(m);
         if(line && lines[line].length) await observe(m,line);
@@ -210,7 +318,7 @@ async function physical(m,image,resetFlag=0,line) {
     }
 }
 const reference=JSON.parse(readFileSync(resolve(root,"host/tests/mm32-silicon.json"),"utf8"));
-if(selected) assert.ok(Object.hasOwn(reference,selected),'Unknown replay case');
+if(selected) assert.ok(Object.hasOwn(reference,selected) || ['TIMERROUTES','UARTROUTES'].includes(selected) || (serial && isolated && Object.hasOwn(lines,selected)),'Unknown replay case');
 const p=serial && await CortexProbe.connect({serial});
 const m=p && new SwdMemory(p);
 try {
@@ -227,7 +335,7 @@ try {
         assert.equal(await m.read32(0xe000ed00),0x410cc200);
         assert.equal(await m.read32(0x40013400),0x8c4350d1);
     }
-    if(m && isolated && !selected) for(const name of Object.keys(lines)) {
+    if(m && isolated) for(const name of Object.keys(lines).filter(name=>!selected || name===selected)) {
         const words=await physical(m,build(name),0,name);
         assert.equal(words[31],0x1234cafe);
         if(name==='RAIL'){
@@ -238,13 +346,17 @@ try {
             }
         }
     }
+    if(!selected || selected==='TIMERROUTES')
+        replayRoutes(build('TIMERROUTES'),48,8192,(...args)=>recordTimerRoutes(...args,1600),timerRouteReference,'Timer');
+    if(!selected || selected==='UARTROUTES')
+        replayRoutes(build('UARTROUTES'),32,16384,(...args)=>recordUartRoutes(...args,400),uartRouteReference,'UART TX');
     if(m && !selected) for(const [name,flag] of [['WWDG',0x40000000],['IWDG',0x20000000]]) {
         try {
             await physical(m,build(name),flag);
             console.log(name,'silicon reset source pass');
         } catch(error) { console.error(name,error.message); process.exitCode=1; }
     }
-    for(const name of selected?[selected]:Object.keys(reference)) {
+    for(const name of selected?(Object.hasOwn(reference,selected)?[selected]:[]):Object.keys(reference)) {
         try {
             const image=build(name);
             const model=replay(image);

@@ -65,6 +65,70 @@ Require pull requests as well if direct pushes must not bypass hosted CI.
 
 ## Hardware coverage
 
+<!-- hardware-coverage:start -->
+
+**12 MCU profiles** · [Coverage specification](docs/hardware-coverage.md) · [Inventory](https://github.com/Jozo132/cortex-emu/blob/1e4a68b425dadfe9701f129a49586dcb05660c94/coverage/mcu-matrix.json)
+
+Each fraction counts entries marked `verified` out of the entries listed in the pinned Cortex-emu inventory. The last column counts peripheral entries without that label. These are inventory status counts. See the separate physical results for MM32F0010A1T and STM32F103.
+
+| Target | Core | CPU features | Peripherals | AF routes | Peripheral gaps |
+| --- | --- | ---: | ---: | ---: | ---: |
+| STM32C011F6 | M0+ | 6/7 | 11/24 | 7/19 | 13 |
+| STM32F103C8 | M3 | 1/7 | 15/30 | 18/24 | 15 |
+| STM32F401RC | M4 | 0/7 | 3/37 | 1/14 | 34 |
+| MM32F0010 | M0 | 3/5 | 10/17 | 22/26 | 7 |
+| RP2350A | M33 | 0/7 | 0/27 | 0/12 | 27 |
+| STM32H743VIT6 | M7 | 0/7 | 0/34 | 0/12 | 34 |
+| STM32H723VGT6 | M7 | 0/7 | 0/31 | 0/10 | 31 |
+| STM32G431CB | M4 | 0/6 | 0/35 | 0/12 | 35 |
+| STM32WB55CG | M4 | 0/7 | 0/29 | 0/10 | 29 |
+| Air105 (MH1903S) | M4 | 0/7 | 0/31 | 0/22 | 31 |
+| STM32N657X0 | M55 | 0/8 | 0/28 | 0/10 | 28 |
+| Renesas RA8M1 (R7FA8M1AF) | M85 | 0/9 | 0/29 | 0/11 | 29 |
+
+<details>
+<summary>Compare selected peripheral groups by MCU</summary>
+
+A dot means no entry in this group. Serial includes UART, USART, SCI, SPI and I²C. Expand each target’s inventory for specific instances and modes.
+
+| Target | GPIO | Timer | Serial | Analog | DMA | CRC |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| STM32C011F6 | 3/4 | 2/5 | 1/3 | 1/1 | 1/2 | 1/1 |
+| STM32F103C8 | 3/4 | 4/4 | 3/7 | 1/2 | 1/1 | 0/1 |
+| STM32F401RC | 1/5 | 1/8 | 0/10 | 0/1 | 0/2 | 1/1 |
+| MM32F0010 | 2/2 | 3/3 | 0/4 | 1/1 | · | 1/1 |
+| RP2350A | 0/2 | 0/3 | 0/6 | 0/1 | 0/1 | · |
+| STM32H743VIT6 | 0/5 | 0/6 | 0/6 | 0/1 | 0/2 | 0/1 |
+| STM32H723VGT6 | 0/5 | 0/5 | 0/4 | 0/1 | 0/1 | 0/1 |
+| STM32G431CB | 0/3 | 0/7 | 0/8 | 0/2 | 0/2 | 0/1 |
+| STM32WB55CG | 0/4 | 0/4 | 0/4 | 0/1 | 0/2 | 0/1 |
+| Air105 (MH1903S) | 0/1 | 0/1 | 0/11 | 0/2 | 0/1 | 0/1 |
+| STM32N657X0 | 0/5 | 0/3 | 0/4 | 0/1 | 0/2 | 0/1 |
+| Renesas RA8M1 (R7FA8M1AF) | 0/1 | 0/4 | 0/6 | 0/3 | 0/1 | 0/1 |
+
+</details>
+
+### Recorded STM32F103 Profile A results
+
+[Archived evidence](evidence/stm32f103/profile-a-gpio-af-summary-20261205.json) from 2026-12-05 against Cortex-emu `88318229`. Repeated controls count toward replay totals. Each row has its own denominator.
+
+| Campaign | Unit | Matched | Mismatch | Inconclusive | Blocked | Untested | Unsupported |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GPIO/AF | Cases | 352/354 | 0 | 2 | 0 | 0 | 0 |
+| Held-out GPIO/AF | Cases | 352/354 | 0 | 2 | 0 | 0 | 0 |
+| GPIO/AF alone | Routes | 36/43 | 0 | 2 | 4 | 1 | 0 |
+| Baseline | Frames | 558/566 | 0 | 8 | 0 | 0 | 0 |
+
+The primary campaign records **16 timing-qualified routes**. These overlap functional results. See the [route breakdown](docs/profile-a-gpio-af-20261205.md) for the separate ADC campaign.
+
+Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.cjs --watch` while editing.
+
+**MM32F0010A1T** · 24 archived silicon signatures cover CPU and interrupts, timers, GPIO, ADC sequencing, serial registers, CRC, and clock and power registers. See the [campaign results and measurement limits](docs/mm32-sweep.md).
+
+<!-- hardware-coverage:end -->
+
+### Profile A bench details
+
 **37 of the 43 routes in the Profile A matrix have matched silicon observations in emulator replay.** The GPIO and alternate-function campaign covers 36 routes, and the separate ADC campaign adds one. Two I²C routes are inconclusive and four entries are blocked by wiring or debug access. These counts describe the connected bench; they are not a percentage of the entire STM32F103. [Route matrix](host/targets/profile-a-gpio-af-matrix.json) · [Coverage by route](docs/profile-a-gpio-af-20261205.md)
 
 | Area | Verified on Profile A | Current limits |
