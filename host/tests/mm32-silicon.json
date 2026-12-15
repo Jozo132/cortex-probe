@@ -16,5 +16,9 @@
   "FILTERS": "ff ff ff 0 0 0 ffff ffff ff ffff ffff 0 0 0 ff00 0 0 ffff",
   "SEQ": "200 200 40",
   "SINGLE": "200 40 200",
-  "ONESHOT": "0 0 0 0 0 0 0 0 0 0 0 0 100 100 100 100"
+  "ONESHOT": "0 0 0 0 0 0 0 0 0 0 0 0 100 100 100 100",
+  "CRC32": "ffffffff 0 0 0 100 0 c3aac5d4 57be0986 b7a04059 436870 8fd41f3a e7de06f7 fe5b190b 88f3692b ac337064 ff2c57d b07e25db b25f3699 e7336f4e 9364d38b ccd5fd7b 4e69bb7d",
+  "EXTIRQ": "0 0 0 0 ffff ffff 0 e0 ffff ffff 0 0 ffff ffff 5555 aaaa 1010 1010 1010 1010 101 101 101 101",
+  "CLOCKPWR": "0 0 0 1 2 3 0 0 0 110 220 330 440 550 660 770 80 190 2a0 3b0 4c0 5d0 6e0 7f0",
+  "IRQTHUMB": "3"
 }

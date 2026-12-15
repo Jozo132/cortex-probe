@@ -22,13 +22,105 @@ static void wake(void) {
     R(0xe000e010)=0;
 }
 
+#ifdef IRQTHUMB
+static void bad_irq_target(void) {
+    out[1]=1;
+    for(;;) {}
+}
+
+static void hard_fault_target(void) {
+    unsigned ipsr;
+    __asm volatile("mrs %0, ipsr":"=r"(ipsr));
+    out[0]=ipsr;
+    out[31]=0x1234cafe;
+    __asm volatile("bkpt #0");
+    for(;;) {}
+}
+#endif
+
 void main(void) {
     __asm volatile("cpsid i");
     uint32_t s=0x2350a17, h=0x811c9dc5;
     R(0xe000e010)=0;
     R(0xe000e180)=~0u;
     R(0xe000e280)=~0u;
-#if defined(RANGES)
+#if defined(IRQTHUMB)
+    APB=1u<<30;
+    R(0x2000000c)=(unsigned)hard_fault_target|1;
+    R(0x20000040)=(unsigned)bad_irq_target&~1u;
+    R(0x40010000)=3;
+    R(0xe000e100)=1;
+    R(0xe000e200)=1;
+    __asm volatile("cpsie i\nisb":::"memory");
+    for(;;) {}
+#elif defined(CRC32)
+    const unsigned crc=0x40023000;
+    AHB|=1u<<6;
+    out[0]=R(crc);
+    out[1]=R(crc+4);
+    out[2]=R(crc+8);
+    out[3]=R(crc+16);
+    for(unsigned i=0;i<256;i++){
+        R(crc+4)=i|0x100;
+        out[4]+=R(crc+4)==i;
+    }
+    for(unsigned i=0;i<16;i++){
+        s^=s<<13; s^=s>>17; s^=s<<5;
+        R(crc+16)=s;
+        R(crc+8)=1;
+        out[5]+=R(crc)==s;
+        R(crc)=~s;
+        out[6+i]=R(crc);
+    }
+#elif defined(EXTIRQ)
+    APB=1u<<30;
+    const unsigned ext=0x40010400, pending=0xe000e200, clear=0xe000e280;
+    out[0]=R(ext+0);
+    out[1]=R(ext+4);
+    out[2]=R(ext+8);
+    out[3]=R(ext+12);
+    for(unsigned mode=0;mode<2;mode++){
+        for(unsigned i=0;i<16;i++){
+            const unsigned bit=1u<<i;
+            R(ext)=mode?bit:0;
+            R(clear)=~0u;
+            R(ext+20)=0xffff;
+            R(ext+16)=bit;
+            out[4+mode]|=R(ext+20);
+            out[6+mode]|=R(pending);
+            out[8+mode]|=R(ext+16);
+            R(ext+20)=bit;
+            out[10+mode]|=R(ext+16);
+        }
+    }
+    R(ext)=0xffff;
+    R(ext+4)=0xffff;
+    R(ext+8)=0x5555;
+    R(ext+12)=0xaaaa;
+    for(unsigned i=0;i<4;i++) out[12+i]=R(ext+4*i);
+    for(unsigned i=0;i<4;i++){
+        const unsigned reg=0x40010008+4*i;
+        R(reg)=0x1010;
+        out[16+i]=R(reg);
+        R(reg)=0x0101;
+        out[20+i]=R(reg);
+    }
+#elif defined(CLOCKPWR)
+    const unsigned rcc=0x40021000, pwr=0x40007000;
+    APB=1u<<28;
+    out[0]=R(pwr);
+    out[1]=R(pwr+4);
+    for(unsigned i=0;i<4;i++){
+        R(pwr)=i;
+        out[2+i]=R(pwr);
+    }
+    unsigned original=R(rcc+4);
+    for(unsigned i=0;i<16;i++){
+        R(rcc+4)=(original&~0xff0u)|(i<<4)|((i&7)<<8);
+        out[8+i]=R(rcc+4)&0xfff;
+    }
+    R(rcc+4)=original;
+#elif defined(RANGES)
     APB=14;
     for(unsigned t=0;t<3;t++){
         unsigned b=t==0?0x40012c00:t==1?0x40000400:0x40014000;

@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
-const serial=process.argv[2];
+const serial=process.argv.slice(2).find(arg=>!arg.startsWith('--'));
+const selected=process.argv.find(arg=>arg.startsWith('--case='))?.slice(7);
+const isolated=process.argv.includes('--isolated-lines');
 const root=resolve(import.meta.dirname,'../..');
 const {instance:{exports:e}}=await WebAssembly.instantiate(
     readFileSync(resolve(root,'tools/cortex-emu/wasm/dist/cortex_emu.wasm')),
@@ -208,11 +210,12 @@ async function physical(m,image,resetFlag=0,line) {
     }
 }
 const reference=JSON.parse(readFileSync(resolve(root,"host/tests/mm32-silicon.json"),"utf8"));
+if(selected) assert.ok(Object.hasOwn(reference,selected),'Unknown replay case');
 const p=serial && await CortexProbe.connect({serial});
 const m=p && new SwdMemory(p);
 try {
     if(m) {
-        if(process.argv[3]==='--isolated-lines') {
+        if(isolated) {
             assert.deepEqual(await p.system.getPinoutRoutes(),{swdio:16,swclk:17,outputs:0});
             for(let i=0;i<16;i++){
                 const state=await p.gpio.status(i);
@@ -220,11 +223,11 @@ try {
             }
             await p.system.setPinout({name:'mm32-tssop20',pads:[1,2,3,5,6,8,10,11,12,13,14,15,16,17,19,20]});
         }
-        await m.open({clockHz:250000});
+        await m.open({clockHz:selected==="CLOCKPWR"?10000:250000});
         assert.equal(await m.read32(0xe000ed00),0x410cc200);
         assert.equal(await m.read32(0x40013400),0x8c4350d1);
     }
-    if(m && process.argv[3]==='--isolated-lines') for(const name of Object.keys(lines)) {
+    if(m && isolated && !selected) for(const name of Object.keys(lines)) {
         const words=await physical(m,build(name),0,name);
         assert.equal(words[31],0x1234cafe);
         if(name==='RAIL'){
@@ -235,16 +238,21 @@ try {
             }
         }
     }
-    if(m) for(const [name,flag] of [['WWDG',0x40000000],['IWDG',0x20000000]]) {
+    if(m && !selected) for(const [name,flag] of [['WWDG',0x40000000],['IWDG',0x20000000]]) {
         try {
             await physical(m,build(name),flag);
             console.log(name,'silicon reset source pass');
         } catch(error) { console.error(name,error.message); process.exitCode=1; }
     }
-    for(const name of Object.keys(reference)) {
+    for(const name of selected?[selected]:Object.keys(reference)) {
         try {
             const image=build(name);
             const model=replay(image);
+            // The core can run below the regular SWD rate during the prescaler sweep.
+            if(m && name==="CLOCKPWR" && !selected){
+                await m.close();
+                await m.open({clockHz:10000});
+            }
             const actual=m && await physical(m,image);
             const expected=Array(32).fill(0);
             reference[name].split(' ').forEach((word,i)=>expected[i]=parseInt(word,16));

@@ -42,6 +42,46 @@ through GP15 connected through 470 ohms to PA11, PA12, PA3, PB0, PB1,
 PA1, PA0, PA4, PA5, PA6, PA7, PA8, PA9, PA10, PA15 and PA2 respectively.
 GP16 and GP17 carried SWDIO and SWCLK.
 
+## Verification rerun
+
+On 2026-12-15, the `module16` RP2350 build ran
+`node host/cli/mm32-sweep.js SERIAL --isolated-lines` against Cortex-emu
+`1ee8aa9`. All 18 live SRAM program signatures matched the archived
+values and the emulator. Both watchdog reset-source checks passed. The
+run also passed UART, SPI, push-pull I2C address, TIM3 PWM and ADC endpoint
+checks, all 256 dead-time windows, and the 120-step, six-sector
+host-lockstep workload. TIM3 measured 200–201 µs period and 50–51 µs
+high time at 1 µs sample spacing. The GPIO-driven ADC endpoints were
+0 and 4079–4088. The earlier standalone pin walk and flash experiment
+were outside this rerun. No RP2350 signal pin retained ownership or
+output enable afterward.
+
+The Cortex-emu inventory credits scoped functional agreement for three
+CPU entries and five peripheral entries. Its alternate-function counts
+still require route-specific silicon and emulator agreement. Register
+readback, physical-only captures and offline unit tests measure different
+things.
+
+## Expanded SRAM coverage
+
+Use `--case=CRC32`, `--case=EXTIRQ`, `--case=CLOCKPWR` or `--case=IRQTHUMB`
+for a focused run. Omit the selector to run all 22 program signatures. The
+clock prescaler case uses 10 kHz SWD because the core can slow below the
+ordinary 250 kHz debug clock during the sweep.
+
+| Case | Silicon and emulator agreement | Scope limit |
+| --- | --- | --- |
+| CRC32 | Reset state, all 256 independent data register byte values, and 16 word inputs tested with varied attempted seed values at offset 0x10. Reset reloads a fixed all-ones seed. | Word writes only |
+| EXTIRQ | Software triggers on lines 0–15 with interrupts masked and enabled at EXTI, write-one-to-clear, NVIC group pending, and two EXTICR patterns per register | Pending flags and mux readback. External edges and ISR timing remain open |
+| CLOCKPWR | 16 AHB/APB prescaler combinations, PWR reset reads, and low control field values 0–3 | Register readback only. No absolute clock measurement or deep-sleep test |
+| IRQTHUMB | IRQ0 with an even handler address escalates to HardFault, and the intended IRQ handler never runs | A valid HardFault vector was installed. Double-fault lockup remains emulator-only. |
+
+A preliminary PWR reset-bit experiment retained the control bits on
+silicon and cleared them in the model. A subsequent run that read the
+reset register while asserted lost SWD access during the case at 250 kHz.
+The final slower case excludes reset assertion. PWR reset behavior needs
+an isolated follow-up before changing the model.
+
 ## Additional silicon cases
 
 The serial-number run also checks reset flags after independent and
