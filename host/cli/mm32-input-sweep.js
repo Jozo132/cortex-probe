@@ -17,8 +17,9 @@ if (model) {
     model.cortex_emu_configure(handle,0,0x08000000,16384,0x20000000,2048,8000000);
     assert.ok(model.cortex_emu_set_mm32f0010(handle,1));
     model.cortex_emu_load_flash(handle,0,0x20000800);
-    model.cortex_emu_load_flash(handle,4,0x08000101);
-    model.cortex_emu_load_flash(handle,0x100,0xe7fee7fe);
+    // Match the live fixture's SRAM idle loop and its instruction boundary.
+    model.cortex_emu_load_flash(handle,4,0x20000101);
+    model.cortex_emu_write32(handle,0x20000100,0xe7fee7fe);
 }
 const pins = [11,12,3,16,17,1,0,4,5,6,7,8,9,10,15,2];
 const pads = [1,2,3,5,6,8,10,11,12,13,14,15,16,17,19,20];

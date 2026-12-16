@@ -38,13 +38,160 @@ static void hard_fault_target(void) {
 }
 #endif
 
+#if defined(FLASHCAL8) || defined(FLASHCAL24) || defined(FLASHCAL48)
+#define FLASH_CTRL 0x40022000u
+#define FLASH_PAGE 0x08003c00u
+#define FLASH_STATUS R(FLASH_CTRL+12)
+#define FLASH_COMMAND R(FLASH_CTRL+16)
+#define FLASH_TIMER R(0xe000e018)
+#define FLASH_HALFWORD(address) (*(volatile uint16_t *)(address))
+static inline __attribute__((always_inline)) unsigned ticks_since(unsigned start) {
+    return (start-FLASH_TIMER)&0xffffffu;
+}
+
+static inline __attribute__((always_inline)) unsigned wait_flash(void) {
+    unsigned busy=0;
+    for(unsigned poll=0;poll<200000;poll++){
+        if(!(FLASH_STATUS&1u)) return busy;
+        busy=1;
+    }
+    return 2;
+}
+
+static inline __attribute__((always_inline)) unsigned execute_cycles(unsigned address) {
+    unsigned start=FLASH_TIMER;
+    ((void (*)(void))(address|1u))();
+    return ticks_since(start);
+}
+
+static inline __attribute__((always_inline)) unsigned read_cycles(unsigned address) {
+    unsigned scratch, start=FLASH_TIMER;
+    __asm volatile(".rept 32\nldr %0,[%1]\n.endr":"=&l"(scratch):"l"(address):"memory");
+    return ticks_since(start);
+}
+#endif
+
+#ifdef FLASHKEY
+static void flash_key_fault(void) {
+    out[4]=3;
+    out[5]=R(0x40022010);
+    out[31]=0x1234cafe;
+    __asm volatile("bkpt #0");
+    for(;;) {}
+}
+#endif
+
 void main(void) {
     __asm volatile("cpsid i");
     uint32_t s=0x2350a17, h=0x811c9dc5;
     R(0xe000e010)=0;
     R(0xe000e180)=~0u;
     R(0xe000e280)=~0u;
-#if defined(FLASHHALF)
+#if defined(FLASHCAL8) || defined(FLASHCAL24) || defined(FLASHCAL48)
+    const unsigned f=FLASH_CTRL, page=FLASH_PAGE;
+#if defined(FLASHCAL24) || defined(FLASHCAL48)
+    R(f)=(R(f)&~7u)|1;
+    unsigned clock=2;
+#ifdef FLASHCAL24
+    clock|=0x80; /* 48 MHz HSI, AHB divide by two. */
+#endif
+    R(0x40021004)=(R(0x40021004)&~0xf3u)|clock;
+    for(unsigned i=0;i<1000 && (R(0x40021004)&12u)!=8u;i++) {}
+#endif
+    out[0]=R(0x40021004)&12u;
+    out[1]=R(f);
+    R(0xe000e014)=0xffffff;
+    R(0xe000e018)=0;
+    R(0xe000e010)=5;
+    out[2]=FLASH_COMMAND;
+    R(f+4)=0x45670123;
+    R(f+4)=0xcdef89ab;
+    out[3]=FLASH_COMMAND;
+    if(!(FLASH_COMMAND&128u)){
+        out[7]=0xffffff;
+        for(unsigned i=0;i<512;i++){
+            unsigned address=page+2*i;
+            unsigned pattern=(0x5aa5u^(i*0x9e37u))&0xffffu;
+            if(i<32) pattern=0xbf00;      /* NOP */
+            else if(i==32) pattern=0x4770; /* BX LR */
+            else if(i==40) pattern=0x2020; /* MOVS r0,#32 */
+            else if(i==41) pattern=0x3801; /* SUBS r0,#1 */
+            else if(i==42) pattern=0xd1fd; /* BNE to SUBS */
+            else if(i==43) pattern=0x4770; /* BX LR */
+            FLASH_STATUS=0x34;
+            FLASH_COMMAND=1;
+            unsigned start=FLASH_TIMER;
+            FLASH_HALFWORD(address)=(uint16_t)pattern;
+            unsigned busy=wait_flash(), elapsed=ticks_since(start);
+            if(busy==2){out[30]=1;goto flash_done;}
+            out[4]+=FLASH_HALFWORD(address)==pattern;
+            out[5]|=FLASH_STATUS;
+            out[6]+=busy;
+            if(elapsed<out[7]) out[7]=elapsed;
+            if(elapsed>out[8]) out[8]=elapsed;
+        }
+        FLASH_COMMAND=0;
+        for(unsigned i=0;i<256;i++){
+            unsigned address=page+4*i, pattern=R(address);
+            out[9]+=R(address-0x08000000u)!=pattern;
+            for(unsigned byte=0;byte<4;byte++){
+                const volatile uint8_t *bytes=(const volatile uint8_t *)address;
+                out[10]+=bytes[byte]!=((pattern>>(8*byte))&255u);
+            }
+        }
+        out[11]=read_cycles(0x20000100);
+        out[12]=read_cycles(page);
+        if(out[4]!=512){out[30]=2;goto flash_done;}
+        for(unsigned i=0;i<44;i++) FLASH_HALFWORD(0x20000680u+2*i)=FLASH_HALFWORD(page+2*i);
+        out[27]=execute_cycles(0x20000680);
+        out[28]=execute_cycles(page);
+        out[29]=execute_cycles(0x20000680+80);
+        out[30]=execute_cycles(page+80);
+        FLASH_STATUS=0x34;
+        FLASH_COMMAND=1;
+        FLASH_HALFWORD(page)=0x1234;
+        out[13]=wait_flash();
+        out[14]=FLASH_STATUS;
+        out[15]=FLASH_HALFWORD(page);
+        FLASH_STATUS=0x34;
+        FLASH_HALFWORD(page)=0;
+        out[16]=wait_flash();
+        out[17]=FLASH_STATUS;
+        out[18]=FLASH_HALFWORD(page);
+        FLASH_STATUS=0x34;
+        out[25]=FLASH_STATUS;
+        FLASH_COMMAND=2;
+        R(f+20)=page;
+        unsigned start=FLASH_TIMER;
+        FLASH_COMMAND=0x42;
+        out[19]=wait_flash();
+        out[20]=ticks_since(start);
+        out[21]=FLASH_STATUS;
+        for(unsigned i=0;i<256;i++) out[22]+=R(page+4*i)!=0xffffffffu;
+        FLASH_STATUS=0x20;
+        out[23]=FLASH_STATUS;
+        FLASH_STATUS=0;
+        out[26]=FLASH_STATUS;
+        FLASH_COMMAND=128;
+        out[24]=FLASH_COMMAND;
+    }
+flash_done:;
+#elif defined(FLASHKEY)
+    APB=1u<<30;
+    R(0x2000000c)=(unsigned)flash_key_fault|1u;
+    R(0x40010000)=3;
+    const unsigned f=0x40022000;
+    out[0]=R(f);
+    R(f)=0;
+    out[1]=R(f);
+    out[2]=R(f+16);
+    R(f+4)=0x45670123;
+    R(f+4)=0xbaadbaad;
+    out[3]=R(f+16);
+    R(f+4)=0x45670123;
+    R(f+4)=0xcdef89ab;
+    out[5]=R(f+16);
+#elif defined(FLASHHALF)
     const unsigned f=0x40022000, page=0x08003c00;
     out[0]=R(f+12);
     out[1]=R(f+16);

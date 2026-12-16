@@ -67,7 +67,7 @@ Require pull requests as well if direct pushes must not bypass hosted CI.
 
 <!-- hardware-coverage:start -->
 
-**12 MCU profiles** · [Coverage specification](docs/hardware-coverage.md) · [Inventory](https://github.com/Jozo132/cortex-emu/blob/3ed4207cf77a33726bd7ef2eab4d29846bdf35ed/coverage/mcu-matrix.json)
+**12 MCU profiles** · [Coverage specification](docs/hardware-coverage.md) · [Inventory](https://github.com/Jozo132/cortex-emu/blob/558b210931a647a266e0db4ac8602ea006a5c1bb/coverage/mcu-matrix.json)
 
 Each fraction counts entries marked `verified` out of the entries listed in the pinned Cortex-emu inventory. The last column counts peripheral entries without that label. These are inventory status counts. See the separate physical results for MM32F0010A1T and STM32F103.
 
@@ -123,7 +123,7 @@ The primary campaign records **16 timing-qualified routes**. These overlap funct
 
 Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.cjs --watch` while editing.
 
-**MM32F0010A1T** · 26 archived silicon signatures cover CPU and interrupts, timers, GPIO, ADC sequencing, serial registers, CRC, clock and power registers, and scratch flash. The same campaign notes record input routes and relative timing. See the [campaign results and measurement limits](docs/mm32-sweep.md).
+**MM32F0010A1T** · 30 archived silicon signatures cover CPU and interrupts, timers, GPIO, ADC sequencing, serial registers, CRC, clock and power registers, and scratch flash. The same campaign notes record input routes and relative timing. See the [campaign results and measurement limits](docs/mm32-sweep.md).
 
 <!-- hardware-coverage:end -->
 

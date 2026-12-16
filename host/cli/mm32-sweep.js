@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 const serial=process.argv.slice(2).find(arg=>!arg.startsWith('--'));
 const selected=process.argv.find(arg=>arg.startsWith('--case='))?.slice(7);
 const isolated=process.argv.includes('--isolated-lines');
+const flashCases=new Set(['FLASHHALF','FLASHCAL8','FLASHCAL24','FLASHCAL48']);
 const root=resolve(import.meta.dirname,'../..');
 const {instance:{exports:e}}=await WebAssembly.instantiate(
     readFileSync(resolve(root,'tools/cortex-emu/wasm/dist/cortex_emu.wasm')),
@@ -42,7 +43,7 @@ function loadReplay(image) {
 
 function replay(image, name) {
     const h=loadReplay(image);
-    if(name==="FLASHHALF")
+    if(flashCases.has(name))
         for(let offset=0x3c00;offset<0x4000;offset+=4) e.cortex_emu_load_flash(h,offset,0xffffffff);
     try {
         e.cortex_emu_run(h,60000000);
@@ -337,6 +338,25 @@ async function readTargetFlash(m) {
     return Buffer.concat(pages);
 }
 
+// These fields measure elapsed SysTick cycles, including software and polling overhead.
+const flashCycleTolerance=new Map([[7,6],[8,6],[11,4],[12,4],[20,0],[27,4],[28,4],[29,4],[30,4]]);
+function verifyFlashCalibration(name,actual,reference,source) {
+    for(let i=0;i<reference.length;i++){
+        if(!flashCycleTolerance.has(i)) {
+            assert.equal(actual[i],reference[i],name+' '+source+' result word '+i);
+            continue;
+        }
+        const tolerance=i===20?Math.ceil(reference[i]/1000)+32:flashCycleTolerance.get(i);
+        assert.ok(Math.abs(actual[i]-reference[i])<=tolerance,
+            name+' '+source+' cycles at word '+i+' differ: '+actual[i]+' vs '+reference[i]+' ±'+tolerance);
+    }
+    console.log(name,source,JSON.stringify({
+        programCycles:[actual[7],actual[8]],eraseCycles:actual[20],
+        read32Cycles:[actual[11],actual[12]],linearFetchCycles:[actual[27],actual[28]],
+        branchLoopCycles:[actual[29],actual[30]],
+    }));
+}
+
 const reference=JSON.parse(readFileSync(resolve(root,"host/tests/mm32-silicon.json"),"utf8"));
 if(selected) assert.ok(Object.hasOwn(reference,selected) || ['TIMERROUTES','UARTROUTES'].includes(selected) || (serial && isolated && Object.hasOwn(lines,selected)),'Unknown replay case');
 const p=serial && await CortexProbe.connect({serial});
@@ -386,7 +406,7 @@ try {
                 await m.open({clockHz:10000});
             }
             let previousFlash;
-            if(m && name==="FLASHHALF"){
+            if(m && flashCases.has(name)){
                 if(!selected) continue; // Scratch writes require an explicit case selection.
                 previousFlash=await readTargetFlash(m);
                 assert.ok(previousFlash.subarray(0x3c00).every(value=>value===255),'Scratch flash page is not erased');
@@ -399,6 +419,11 @@ try {
             const expected=Array(32).fill(0);
             reference[name].split(' ').forEach((word,i)=>expected[i]=parseInt(word,16));
             expected[31]=0x1234cafe;
+            if(name.startsWith("FLASHCAL")){
+                verifyFlashCalibration(name,model,expected,'replay');
+                if(actual) verifyFlashCalibration(name,actual,expected,'silicon');
+                continue;
+            }
             if(actual) actual.forEach((v,i)=>{
                 if(v!==model[i]) console.log('difference',i,v.toString(16),model[i].toString(16));
             });

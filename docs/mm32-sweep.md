@@ -144,8 +144,44 @@ and resets the target. The target runs from SRAM during the driven tests.
 The full isolated SRAM command skips physical scratch-flash writes.
 Select them explicitly with `--case=FLASHHALF`. The silicon and emulator
 lockup observations are normalized to a boolean in the signature format.
-The emulator models functional flash completion without a busy-time
-bound.
+FLASHHALF verifies functional completion. The expanded program and erase
+timing cases are below.
+
+## Flash read, program, erase and timing
+
+Use `--case=FLASHCAL8`, `--case=FLASHCAL24` or `--case=FLASHCAL48` with
+the probe serial for the destructive scratch test. Each run requires the
+last 1 KiB to be erased, programs every one of its 512 halfwords, checks
+byte, halfword and word reads and the low-address alias, then erases the
+page. It compares all 16 KiB against the pre-test readback after reset.
+The normal isolated run skips the destructive cases. `--case=FLASHKEY`
+tests access control without writing the flash array.
+
+| Nominal HCLK | Program, cycles per halfword | Erase, cycles | 32 word loads SRAM / flash | Sequential routine SRAM / flash | Backward-branch loop SRAM / flash |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8 MHz | 484 | 73,193 | 68 / 98 | 40 / 41 | 135 / 229 |
+| 24 MHz | 1,243–1,245 | 219,401 | 68 / 131 | 40 / 43 | 135 / 324 |
+| 48 MHz | 2,438–2,443 | 438,793 | 68 / 131 | 40 / 43 | 135 / 324 |
+
+These are silicon SysTick counts from the archived calibration vectors.
+Program and erase counts include surrounding SRAM instructions and status
+polling. The probe did not measure HCLK against an independent clock.
+The 24 MHz point used the 48 MHz source with AHB divided by two. The 8 MHz
+case used latency zero and the other cases used latency one.
+
+The CPU store stalls through halfword programming. Erase exposes a busy
+interval to polling code and sets EOP when complete. Reprogramming a
+non-erased halfword with a different value or zero left it unchanged and
+set the program-error flag. The flag survived the tested status writes,
+while writing EOP cleared EOP. A wrong second unlock key raised HardFault
+and left the controller locked.
+
+Replay checks data and status exactly. It allows six cycles for program,
+four for the load and fetch routines, and 0.1% plus 32 cycles for erase.
+The model is calibrated for the measured clock configurations and code
+patterns. Option bytes, write protection, mass erase, interrupted
+operations, endurance, and absolute timing over voltage and temperature
+remain outside this campaign.
 
 ## Additional silicon cases
 
