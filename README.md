@@ -67,7 +67,7 @@ Require pull requests as well if direct pushes must not bypass hosted CI.
 
 <!-- hardware-coverage:start -->
 
-**12 MCU profiles** · [Coverage specification](docs/hardware-coverage.md) · [Inventory](https://github.com/Jozo132/cortex-emu/blob/558b210931a647a266e0db4ac8602ea006a5c1bb/coverage/mcu-matrix.json)
+**12 MCU profiles** · [Coverage specification](docs/hardware-coverage.md) · [Inventory](https://github.com/Jozo132/cortex-emu/blob/55d519601ef58331d4b7b4422b59b499ce53ad6f/coverage/mcu-matrix.json)
 
 Each fraction counts entries marked `verified` out of the entries listed in the pinned Cortex-emu inventory. The last column counts peripheral entries without that label. These are inventory status counts. See the separate physical results for MM32F0010A1T and STM32F103.
 
