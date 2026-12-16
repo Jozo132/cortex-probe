@@ -2,6 +2,8 @@
 
 Read and follow this file before editing. For work inside a submodule, also read and follow its own instructions.
 
+For bench work, start with the [hardware testing and calibration runbook](docs/hardware-testing-runbook.md).
+
 ## Roadmap and ownership
 
 Organize the roadmap around Cortex-M emulation capabilities and reusable probe operations. The STM32F103 is one silicon reference; CNC is one workload for exercising timers, GPIO, interrupts, and timing under load. Neither defines the platform roadmap.
