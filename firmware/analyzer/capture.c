@@ -116,8 +116,9 @@ static uint16_t start(probe_resources *resources, const probe_packet *request) {
     size_t used = 1;
     if (mode < 3) {
         uint8_t inputs = width ? width : 16;
-        for (uint8_t input = 0; input < inputs; ++input) claims[used++] = (probe_claim){RES_GPIO, input, false};
-        if ((mode == 1 || mode == 2) && pin >= inputs) claims[used++] = (probe_claim){RES_GPIO, pin, false};
+        for (uint8_t input = 0; input < inputs; ++input)
+            if (mask & (1u << input)) claims[used++] = (probe_claim){RES_GPIO, input, false};
+        if ((mode == 1 || mode == 2) && !(mask & (1u << pin))) claims[used++] = (probe_claim){RES_GPIO, pin, false};
     }
     if (!probe_pio_dma_claim(resources, &capture.lease, CAP_OWNER, &capture.program, 1, 1, claims, used)) return STATUS_CONFLICT;
     const probe_pio_dma *lease = &capture.lease;

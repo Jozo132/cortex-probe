@@ -1,0 +1,17 @@
+{
+  "runtimePinout": {
+    "name": "esp01-uart",
+    "pads": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 8, 3, 5, 6, 7]
+  },
+  "signals": [
+    { "gpio": 10, "target": "RX", "probeFunction": "UART1 TX", "policy": "input-only during capture" },
+    { "gpio": 11, "target": "TX", "probeFunction": "UART1 RX", "policy": "input-only" },
+    { "gpio": 12, "target": "IO2", "policy": "input-only, high for boot" },
+    { "gpio": 13, "target": "IO0", "policy": "input-only during normal boot, high for flash boot" },
+    { "gpio": 14, "target": "EN", "policy": "input-only, high during operation" },
+    { "gpio": 15, "target": "RST", "policy": "assert low then release to high impedance", "operation": "bounded open-drain reset, command 0x0126" }
+  ],
+  "runtimeRoutes": { "swdio": 16, "swclk": 17, "outputs": 0 },
+  "receiverPolicy": null,
+  "bootCapture": { "gpio": 11, "baud": 74880, "format": "8N1" }
+}

@@ -425,6 +425,8 @@ export class CortexProbe extends EventEmitter {
     };
 
     gpio = {
+        /** Pulse the ESP-01 reset line under its runtime fixture policy. */
+        resetEsp01: async () => { await this.request(0x0126, Buffer.from([15])); },
         /** @param {number} mask */
         receive: async mask => {
             if (!Number.isInteger(mask) || mask < 1 || mask > 0xffff) throw new RangeError("Expected a nonzero 16-bit GPIO mask");

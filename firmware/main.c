@@ -43,12 +43,25 @@ static const probe_gpio_io gpio_receiver = {
 enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3, EVENT_STIMULUS = 4 };
 static void quiesce(probe_resources *resources);
 static size_t cpu_activity(uint8_t *data);
+#if PROBE_RUNTIME_PINOUT
+static bool open_drain_reset(uint8_t pin) {
+    uint8_t status[2];
+    if (!board_gpio_status(pin, status) || status[0] != GPIO_FUNC_SIO || (status[1] & 0x7fu) != 0x11u)
+        return false;
+    gpio_put(pin, false);
+    gpio_set_dir(pin, GPIO_OUT);
+    busy_wait_us_32(1000);
+    gpio_set_dir(pin, GPIO_IN);
+    return true;
+}
+#endif
+
 static probe_state state = {.gpio_status = board_gpio_status,
     .internal_test = probe_internal_test, .platform_report = probe_platform_report,
     .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce,
     .macro_command = probe_macro_command, .macro_active = probe_macro_active
 #if PROBE_RUNTIME_PINOUT
-        , .runtime_pinout = true, .pinout_routes = probe_swd_master_routes, .set_receiver_policy = probe_swd_master_receiver_policy,
+        , .runtime_pinout = true, .open_drain_reset = open_drain_reset, .pinout_routes = probe_swd_master_routes, .set_receiver_policy = probe_swd_master_receiver_policy,
             .pinout_swdio = 16, .pinout_swclk = 17
 #endif
 #if PROBE_PROFILE_CONNECTED

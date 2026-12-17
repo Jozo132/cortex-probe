@@ -11,7 +11,7 @@ enum {
     CMD_INTERNAL_TEST, CMD_PLATFORM_REPORT, CMD_CPU_ACTIVITY, CMD_RECOVERY_STATUS,
     CMD_GPIO_INPUT = 0x0100, CMD_GPIO_STATUS, CMD_GPIO_RECEIVE, CMD_GPIO_SNAPSHOT, CMD_GPIO_RELEASE, CMD_GPIO_DRIVE_BATCH,
     CMD_PINOUT_SET = 0x0120, CMD_PINOUT_GET, CMD_PINOUT_ROUTES_SET, CMD_PINOUT_ROUTES_GET,
-    CMD_RECEIVER_POLICY_SET, CMD_RECEIVER_POLICY_GET,
+    CMD_RECEIVER_POLICY_SET, CMD_RECEIVER_POLICY_GET, CMD_OPEN_DRAIN_RESET,
     CMD_SWD_BEGIN = 0x0400, CMD_SWD_SELECT, CMD_SWD_TRANSFER, CMD_SWD_STATS, CMD_SWD_BATCH, CMD_SWD_CLOCK,
     CMD_JTAG_BEGIN = 0x0410, CMD_JTAG_SEQUENCE,
     CMD_TIMING_START = 0x0500, CMD_TIMING_READ, CMD_TIMING_CANCEL,
@@ -68,6 +68,7 @@ typedef struct {
     uint16_t (*macro_command)(probe_session *, const probe_gpio_io *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     void (*cnc_cancel)(void);
     uint32_t bad_frames, requests, stops, expiries, button_presses;
+    bool (*open_drain_reset)(uint8_t pin);
     bool (*gpio_status)(uint8_t pin, uint8_t *status);
     uint8_t (*internal_test)(probe_resources *resources, uint8_t test, uint32_t *detail);
     size_t (*platform_report)(uint8_t *data);
