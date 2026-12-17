@@ -1,0 +1,153 @@
+#include <stdint.h>
+
+#define REG(address) (*(volatile uint32_t *)(address))
+#define UART_FIFO REG(0x60000000u)
+#define UART_STATUS REG(0x6000001cu)
+#define WDT_CONTROL REG(0x60000900u)
+#define WDT_RELOAD REG(0x60000904u)
+#define WDT_FEED REG(0x60000914u)
+
+enum { PAYLOAD_BYTES = 1024, LINE_BYTES = 2 * PAYLOAD_BYTES + 16 };
+extern uint32_t _bss_start[], _bss_end[], _payload[];
+static char line[LINE_BYTES];
+static unsigned loaded;
+
+static void put(char c) {
+    while (((UART_STATUS >> 16) & 255u) >= 120u) WDT_FEED = 0x73;
+    UART_FIFO = (uint8_t)c;
+}
+
+static void print(const char *text) {
+    while (*text) put(*text++);
+}
+
+static void hex32(uint32_t value) {
+    static const char digits[] = "0123456789abcdef";
+    for (int shift = 28; shift >= 0; shift -= 4) put(digits[(value >> shift) & 15u]);
+}
+
+static int nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int read_hex(const char **cursor, uint32_t *value) {
+    uint32_t n = 0;
+    for (unsigned i = 0; i < 8; ++i) {
+        int digit = nibble(**cursor);
+        if (digit < 0) return 0;
+        ++*cursor;
+        n = (n << 4) | (unsigned)digit;
+    }
+    *value = n;
+    return 1;
+}
+
+static int load(const char *p) {
+    uint32_t expected;
+    if (!read_hex(&p, &expected) || *p++ != ' ') return 0;
+    unsigned chars = 0;
+    uint32_t crc = 0xffffffffu;
+    while (p[chars]) {
+        int hi = nibble(p[chars++]);
+        int lo = nibble(p[chars]);
+        if (hi < 0 || lo < 0 || chars >= PAYLOAD_BYTES * 2) return 0;
+        ++chars;
+        crc ^= (unsigned)(hi * 16 + lo);
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
+    }
+    if (!chars || (chars & 7u) || (~crc != expected)) return 0;
+    /* ESP8266 instruction RAM is written using aligned words. */
+    volatile uint32_t *iram = _payload;
+    for (unsigned i = 0; i < PAYLOAD_BYTES / 4; ++i) {
+        uint32_t word = 0;
+        if (i < chars / 8) {
+            for (unsigned b = 0; b < 4; ++b) {
+                unsigned byte = (unsigned)nibble(*p++) << 4;
+                byte |= (unsigned)nibble(*p++);
+                word |= byte << (8 * b);
+            }
+        }
+        iram[i] = word;
+    }
+    __asm__ volatile ("memw; isync" ::: "memory");
+    loaded = chars / 2;
+    return 1;
+}
+
+static uint32_t cycles(void) {
+    uint32_t count;
+    __asm__ volatile ("rsr.ccount %0" : "=a"(count) :: "memory");
+    return count;
+}
+
+static void run(const char *p) {
+    uint32_t args[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        if (!read_hex(&p, &args[i]) || *p != (i == 3 ? '\0' : ' ')) {
+            print("ERR args\r\n");
+            return;
+        }
+        if (i != 3) ++p;
+    }
+    if (!loaded || WDT_CONTROL != 0x39u || WDT_RELOAD != 11u) {
+        print("ERR unarmed\r\n");
+        return;
+    }
+    print("RUN\r\n");
+    while ((UART_STATUS >> 16) & 255u) WDT_FEED = 0x73;
+    WDT_FEED = 0x73;
+    __asm__ volatile ("memw" ::: "memory");
+    typedef uint32_t (*payload_fn)(uint32_t, uint32_t, uint32_t, uint32_t);
+    payload_fn entry = (payload_fn)(uintptr_t)_payload;
+    uint32_t start = cycles();
+    uint32_t value = entry(args[0], args[1], args[2], args[3]);
+    uint32_t elapsed = cycles() - start;
+    WDT_FEED = 0x73;
+    print("OK ");
+    hex32(value);
+    put(' ');
+    hex32(elapsed);
+    print("\r\n");
+}
+
+void app_main(void) {
+    for (volatile uint32_t *p = _bss_start; p < _bss_end; ++p) *p = 0;
+    /* Single-stage reset with a nominal 2^27 CPU-cycle timeout. */
+    WDT_CONTROL = 0x38;
+    WDT_RELOAD = 11;
+    WDT_CONTROL = 0x39;
+    WDT_FEED = 0x73;
+    print("\r\nESP01-MON 1\r\n");
+    unsigned used = 0;
+    int overflow = 0;
+    for (;;) {
+        WDT_FEED = 0x73;
+        if (!(UART_STATUS & 255u)) continue;
+        char c = (char)UART_FIFO;
+        if (c == '\r') continue;
+        if (c != '\n') {
+            if (!c || used == sizeof line - 1) overflow = 1;
+            else if (!overflow) line[used++] = c;
+            continue;
+        }
+        line[used] = '\0';
+        if (overflow) print("ERR line\r\n");
+        else if (line[0] == 'I' && used == 1) {
+            print("INFO 1 ");
+            hex32((uint32_t)(uintptr_t)_payload);
+            put(' ');
+            hex32(loaded);
+            print("\r\n");
+        } else if (line[0] == 'L' && line[1] == ' ') {
+            if (load(line + 2)) print("OK load\r\n");
+            else print("ERR image\r\n");
+        } else if (line[0] == 'R' && line[1] == ' ') run(line + 2);
+        else if (used) print("ERR command\r\n");
+        used = 0;
+        overflow = 0;
+    }
+}
