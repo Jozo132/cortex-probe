@@ -45,14 +45,27 @@ enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3, EVENT_
 static void quiesce(probe_resources *resources);
 static size_t cpu_activity(uint8_t *data);
 #if PROBE_RUNTIME_PINOUT
-static bool open_drain_reset(uint8_t pin) {
+static bool passive_reset_line(uint8_t pin, bool require_high) {
     uint8_t status[2];
-    if (!board_gpio_status(pin, status) || status[0] != GPIO_FUNC_SIO || (status[1] & 0x7fu) != 0x11u)
-        return false;
+    return board_gpio_status(pin, status) && status[0] == GPIO_FUNC_SIO &&
+           (status[1] & 0x7eu) == 0x10u && (!require_high || (status[1] & 1u));
+}
+
+static bool open_drain_reset(uint8_t pin, bool loader) {
+    enum { BOOT_PIN = 13 };
+    if (!passive_reset_line(pin, true) || (loader && !passive_reset_line(BOOT_PIN, false))) return false;
+    if (loader) {
+        gpio_put(BOOT_PIN, false);
+        gpio_set_dir(BOOT_PIN, GPIO_OUT);
+    }
     gpio_put(pin, false);
     gpio_set_dir(pin, GPIO_OUT);
     busy_wait_us_32(1000);
     gpio_set_dir(pin, GPIO_IN);
+    if (loader) {
+        busy_wait_us_32(20000);
+        gpio_set_dir(BOOT_PIN, GPIO_IN);
+    }
     return true;
 }
 #endif

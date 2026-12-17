@@ -68,7 +68,7 @@ typedef struct {
     uint16_t (*macro_command)(probe_session *, const probe_gpio_io *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     void (*cnc_cancel)(void);
     uint32_t bad_frames, requests, stops, expiries, button_presses;
-    bool (*open_drain_reset)(uint8_t pin);
+    bool (*open_drain_reset)(uint8_t pin, bool loader);
     bool (*gpio_status)(uint8_t pin, uint8_t *status);
     uint8_t (*internal_test)(probe_resources *resources, uint8_t test, uint32_t *detail);
     size_t (*platform_report)(uint8_t *data);
