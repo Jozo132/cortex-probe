@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 import { SerialPort } from "serialport";
 import { CortexProbe, listProbes } from "../src/index.js";
 
-const [serial, ssid, ...extra] = process.argv.slice(2);
-if (!serial || !ssid || extra.length || process.stdin.isTTY) {
-    throw new Error("Usage: node host/cli/esp01-wifi.mjs PROBE_SERIAL SSID < passphrase-file");
+const [serial, ssid, option, ...extra] = process.argv.slice(2);
+if (!serial || !ssid || extra.length || (option && option !== "--phy") || process.stdin.isTTY) {
+    throw new Error("Usage: node host/cli/esp01-wifi.mjs PROBE_SERIAL SSID [--phy] < passphrase-file");
 }
 let password = "";
 process.stdin.setEncoding("utf8");
@@ -64,19 +64,36 @@ try {
     await call("open");
     await call("set", { dtr: true });
     await wait(150);
+    if (option === "--phy") {
+        let clockMHz;
+        const samples = [];
+        const [, count] = await exchange("W PHY", /^OK phy (\d+)$/, 5000, line => {
+            const clock = /^PHY clock (\d+)$/.exec(line);
+            if (clock) clockMHz = Number(clock[1]);
+            const channel = /^PHY channel (\d+) (\d+) (\d+)$/.exec(line);
+            if (channel) {
+                const [from, to, cycles] = channel.slice(1).map(Number);
+                samples.push({ from, to, cycles });
+            }
+        });
+        assert.equal(samples.length, Number(count), "Incomplete PHY samples");
+        assert.ok(clockMHz && samples.length);
+        console.log(JSON.stringify({ phy: { clockMHz, samples } }));
+    }
+    const phase = line => { if (line.startsWith("TIME ")) console.log(line); };
     const aps = [];
     const [, count] = await exchange("W SCAN", /^OK scan (\d+)$/, 15000, line => {
         const match = /^AP (\d+) (-?\d+) (\d+) ([0-9a-f:]+) ([0-9a-f]*)$/i.exec(line);
-        if (!match) return;
+        if (!match) return phase(line);
         const [, channel, rssi, auth, bssid, name] = match;
         aps.push({ ssid: Buffer.from(name, "hex").toString("utf8"), bssid, channel: Number(channel), rssi: Number(rssi), auth: Number(auth) });
     });
     assert.equal(aps.length, Number(count), "Incomplete AP list");
     console.log(JSON.stringify({ accessPoints: aps }, null, 2));
     const encode = value => Buffer.from(value).toString("hex");
-    const [, station, gateway] = await exchange(`W JOIN ${encode(ssid)} ${encode(password)}`, /^OK join ([\d.]+) ([\d.]+)$/, 22000);
+    const [, station, gateway] = await exchange(`W JOIN ${encode(ssid)} ${encode(password)}`, /^OK join ([\d.]+) ([\d.]+)$/, 22000, phase);
     console.log(JSON.stringify({ ssid, station, gateway }));
-    const [, target, replies, lastMs] = await exchange("W PING", /^OK ping ([\d.]+) (\d+) (\d+)$/, 11000);
+    const [, target, replies, lastMs] = await exchange("W PING", /^OK ping ([\d.]+) (\d+) (\d+)$/, 11000, phase);
     assert.equal(target, gateway);
     console.log(JSON.stringify({ target, sent: 3, replies: Number(replies), lastMs: Number(lastMs) }));
 } finally {

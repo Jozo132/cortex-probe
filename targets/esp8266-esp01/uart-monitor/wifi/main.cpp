@@ -35,12 +35,56 @@ static bool decode(const char *&p, char *out, size_t capacity) {
     return size != 0;
 }
 
+static uint32_t cpuCycles() {
+    uint32_t value;
+    __asm__ volatile ("rsr.ccount %0" : "=a"(value) :: "memory");
+    return value;
+}
+
+static bool pingPending;
+
+static void phyChannels() {
+    if (WiFi.status() == WL_CONNECTED || pingPending) {
+        Serial.println("ERR phy-station-active");
+        return;
+    }
+    const uint8_t original = wifi_get_channel();
+    wifi_promiscuous_enable(1);
+    const uint8_t channels[] = {1, 1, 6, 6, 11, 11};
+    unsigned samples = 0;
+    bool ok = true;
+    Serial.printf("PHY clock %u\r\n", ESP.getCpuFreqMHz());
+    for (unsigned round = 0; round < 12 && ok; ++round) {
+        for (auto channel : channels) {
+            const uint8_t from = wifi_get_channel();
+            const uint32_t start = cpuCycles();
+            const bool accepted = wifi_set_channel(channel);
+            const uint32_t cycles = cpuCycles() - start;
+            const uint8_t actual = wifi_get_channel();
+            if (!accepted || actual != channel) {
+                Serial.printf("ERR phy-channel %u %u\r\n", (unsigned)channel, (unsigned)actual);
+                ok = false;
+                break;
+            }
+            Serial.printf("PHY channel %u %u %u\r\n", (unsigned)from, (unsigned)actual, (unsigned)cycles);
+            ++samples;
+            delay(10);
+        }
+    }
+    const bool restored = wifi_set_channel(original) && wifi_get_channel() == original;
+    wifi_promiscuous_enable(0);
+    if (!restored) Serial.println("ERR phy-restore");
+    else if (ok) Serial.printf("OK phy %u\r\n", samples);
+}
+
 static void scan() {
+    const uint32_t start = micros();
     const int count = WiFi.scanNetworks(false, true);
     if (count < 0) {
         Serial.println("ERR scan");
         return;
     }
+    const uint32_t elapsed = micros() - start;
     for (int i = 0; i < count; ++i) {
         Serial.printf("AP %d %d %u %s ", WiFi.channel(i), WiFi.RSSI(i), WiFi.encryptionType(i),
                       WiFi.BSSIDstr(i).c_str());
@@ -48,13 +92,16 @@ static void scan() {
         Serial.println();
     }
     WiFi.scanDelete();
+    Serial.printf("TIME scan %u\r\n", (unsigned)elapsed);
     Serial.printf("OK scan %d\r\n", count);
 }
 
 static void join(const char *p) {
     char ssid[33] = {}, passphrase[65] = {};
     const bool valid = decode(p, ssid, sizeof ssid) && *p == ' ' && (++p, decode(p, passphrase, sizeof passphrase)) && !*p;
+    const uint32_t requestStart = micros();
     if (valid) WiFi.begin(ssid, passphrase);
+    const uint32_t requestUs = micros() - requestStart;
     for (volatile char *byte = passphrase; byte < passphrase + sizeof passphrase; ++byte) *byte = 0;
     if (!valid) {
         Serial.println("ERR join-args");
@@ -63,6 +110,7 @@ static void join(const char *p) {
     const uint32_t start = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - start < 20000u) delay(50);
     if (WiFi.status() == WL_CONNECTED && WiFi.gatewayIP() != IPAddress(0, 0, 0, 0)) {
+        Serial.printf("TIME join %u %u\r\n", (unsigned)requestUs, (unsigned)(micros() - requestStart));
         Serial.printf("OK join %s %s\r\n", WiFi.localIP().toString().c_str(), WiFi.gatewayIP().toString().c_str());
     } else {
         const int status = WiFi.status();
@@ -72,7 +120,6 @@ static void join(const char *p) {
 }
 
 static ping_option options;
-static bool pingPending;
 static unsigned replies;
 static unsigned lastRtt;
 static void received(void *, void *data) {
@@ -110,12 +157,16 @@ static void pingGateway() {
     }
     const uint32_t start = millis();
     while (pingPending && millis() - start < 10000u) delay(10);
-    if (!pingPending && replies) Serial.printf("OK ping %s %u %u\r\n", gateway.toString().c_str(), replies, lastRtt);
+    if (!pingPending && replies) {
+        Serial.printf("TIME ping %u\r\n", (unsigned)(millis() - start));
+        Serial.printf("OK ping %s %u %u\r\n", gateway.toString().c_str(), replies, lastRtt);
+    }
     else Serial.printf("ERR ping %s %u\r\n", gateway.toString().c_str(), replies);
 }
 
 extern "C" int monitor_wifi_command(const char *command) {
-    if (!strcmp(command, "SCAN")) scan();
+    if (!strcmp(command, "PHY")) phyChannels();
+    else if (!strcmp(command, "SCAN")) scan();
     else if (!strncmp(command, "JOIN ", 5)) join(command + 5);
     else if (!strcmp(command, "PING")) pingGateway();
     else return 0;
