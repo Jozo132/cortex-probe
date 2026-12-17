@@ -3,6 +3,7 @@
 #define REG(address) (*(volatile uint32_t *)(address))
 #define UART_FIFO REG(0x60000000u)
 #define UART_STATUS REG(0x6000001cu)
+#define UART_DIVIDER REG(0x60000014u)
 #define WDT_CONTROL REG(0x60000900u)
 #define WDT_RELOAD REG(0x60000904u)
 #define WDT_FEED REG(0x60000914u)
@@ -121,6 +122,10 @@ void app_main(void) {
     WDT_RELOAD = 11;
     WDT_CONTROL = 0x39;
     WDT_FEED = 0x73;
+    /* Keep monitor baud independent of the ROM loader's autobaud state.
+       The ESP-01 fixture uses a 26 MHz crystal and the ROM clock setup. */
+    while ((UART_STATUS >> 16) & 255u) WDT_FEED = 0x73;
+    UART_DIVIDER = (52000000u + 115200u / 2u) / 115200u;
     print("\r\nESP01-MON 1\r\n");
     unsigned used = 0;
     int overflow = 0;

@@ -3,8 +3,8 @@
 The ESP8266 runs a small monitor from RAM. Load an Xtensa LX106 CALL0
 function into a 1 KiB IRAM slot, pass four 32-bit arguments, and read
 back the return value and CPU cycles. Uploading a function does not
-write flash. The monitor inherits the ROM UART settings (74880 baud,
-8N1 on this fixture).
+write flash. The monitor uses 115200 baud, 8N1 and a 26 MHz crystal.
+The ROM boot banner on this fixture uses 74880 baud.
 
 ## Build and first boot
 
@@ -17,11 +17,18 @@ node ../wicro/packages/wicro/bin/wicro.js build --project=targets/esp8266-esp01/
 The ROM image is in `.wicro/build/firmware.bin` under the project.
 The Wicro bare-metal board recipe defaults to a 4 MiB flash header.
 For an eventual flash installation on this fixture, use the uploader's
-ESP8266 **1 MB** flash-size setting. A first boot can use the ESP8266
-ROM loader's RAM-load operation instead. Enter the ROM loader by
-holding IO0 low during reset. The current probe fixture can pulse
-RST, with IO0 left under external control. A watchdog reset after a
-RAM-only boot returns to the image in flash.
+ESP8266 **1 MB** flash-size setting. The bench loader below uses only ROM
+RAM commands and leaves the existing flash image intact.
+
+```sh
+image=targets/esp8266-esp01/uart-monitor/.wicro/build/firmware.bin
+node host/cli/esp01-monitor-qualify.mjs 22FAAD0DBB8CB83E "$image" --load-only
+```
+
+The probe enters the ROM loader by pulling IO0 and RST low, releasing RST,
+then releasing IO0. The installed bridge must support loader reset through
+the Master port. A watchdog reset after a RAM-only boot returns to the
+program in flash.
 
 ## Call an uploaded function
 
@@ -59,13 +66,22 @@ upload preserves the previous image. Reset invalidates the slot.
 
 The monitor configures the hardware watchdog for single-stage reset,
 feeds it while waiting for UART, and stops feeding before calling the
-function. The nominal timeout is about 1.7 seconds at 80 MHz. Use a
-trusted self-loop function to qualify this path on hardware. Check for
-the ROM watchdog reset banner and, for a flash-installed monitor, a
-fresh `ESP01-MON 1` banner and an empty slot. Payloads run with hardware
+function. The hardware watchdog is configured for a single-stage reset with reload
+selector 11. The bench test observed the ROM banner about 2.59 s after
+receiving `RUN`. That is a host observation, including USB and reboot
+latency, with no calibrated watchdog bound. Payloads run with hardware
 privileges and can change watchdog state or I/O.
 
-The firmware image was built and its Xtensa ELF layout checked. Hardware
-execution and watchdog timing remain unqualified. The current emulator
-interprets the watchdog reload selector as a literal tick count and
-cannot qualify this watchdog path.
+Run the silicon qualification without `--load-only`:
+
+```sh
+node host/cli/esp01-monitor-qualify.mjs 22FAAD0DBB8CB83E "$image"
+```
+
+The test confirms ROM RAM loading, parameterized addition, unsigned wraparound,
+1 KiB upload and execution, and a hardware watchdog reset with ROM cause 4.
+It also checks malformed arguments, bad CRCs and oversized lines.
+It ends by checking that the original flash firmware still answers `AT`.
+The addition returned `0x43` in 21 cycles in the final run. This measurement
+includes the monitor's call overhead. The emulator's watchdog timing
+remains unqualified.

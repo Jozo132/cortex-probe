@@ -16,7 +16,7 @@ const fixture = JSON.parse(await readFile(new URL("../../targets/esp8266-esp01/p
 const device = (await listProbes()).find(probe => probe.serial === serial);
 if (!device?.tunnel) throw new Error("Probe tunnel was not found");
 const probe = await CortexProbe.connect({ serial });
-const port = new SerialPort({ path: device.tunnel, baudRate: fixture.bootCapture.baud, autoOpen: false });
+const port = new SerialPort({ path: device.tunnel, baudRate: 115200, autoOpen: false });
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 function call(method, ...values) {
     return new Promise((resolve, reject) => port[method](...values, error => error ? reject(error) : resolve()));
