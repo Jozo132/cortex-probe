@@ -1,4 +1,6 @@
 ENTRY(_start)
+PROVIDE(rom_i2c_readReg_Mask = 0x4000729c);
+PROVIDE(rom_i2c_writeReg_Mask = 0x4000730c);
 MEMORY {
   iram (rx) : ORIGIN = 0x40100000, LENGTH = 31K
   payload (rx) : ORIGIN = 0x40107c00, LENGTH = 1K

@@ -5,8 +5,8 @@ import { SerialPort } from "serialport";
 import { CortexProbe, listProbes } from "../src/index.js";
 
 const [serial, file, option, ...extra] = process.argv.slice(2);
-if (!serial || !file || extra.length || (option && option !== "--load-only")) {
-    throw new Error("Usage: node host/cli/esp01-monitor-qualify.mjs PROBE_SERIAL MONITOR.bin [--load-only]");
+if (!serial || !file || extra.length || (option && !["--load-only", "--installed"].includes(option))) {
+    throw new Error("Usage: node host/cli/esp01-monitor-qualify.mjs PROBE_SERIAL MONITOR.bin [--load-only|--installed]");
 }
 const image = await readFile(file);
 const entry = image.readUInt32LE(4);
@@ -115,6 +115,41 @@ try {
     await call("open");
     await call("set", { dtr: true });
     await wait(100);
+    if (option === "--installed") {
+        await probe.gpio.resetEsp01();
+        await call("update", { baudRate: 115200 });
+        await wait(150);
+    } else await loadMonitorFromRom();
+
+    await exchange("I", /INFO 1 40107c00 00000000/);
+    const params = "00000037 0000000c 00000000 00000000";
+    if (option === "--load-only") {
+        leaveMonitorRunning = true;
+    } else await qualify(params);
+} finally {
+    try {
+        if (port.isOpen && !leaveMonitorRunning) {
+            await probe.gpio.resetEsp01();
+            await call("update", { baudRate: 115200 });
+            await wait(500);
+            if (option === "--installed") {
+                await exchange("I", /INFO 1 40107c00 00000000/);
+                console.log("Monitor responded after the final reset with an empty slot");
+            } else {
+                incoming = Buffer.alloc(0);
+                await call("write", "AT\r\n");
+                await until(() => /(OK|INFO 1 40107c00 00000000)\r?\n/.test(incoming.toString("latin1")), "flash firmware after reset", 1200)
+                    .catch(async () => { await exchange("I", /INFO 1 40107c00 00000000/); });
+                console.log("Installed flash firmware responded after the final reset");
+            }
+        }
+    } finally {
+        try { if (port.isOpen) await call("close"); }
+        finally { await probe.close(); }
+    }
+}
+
+async function loadMonitorFromRom() {
     await probe.gpio.resetEsp01({ loader: true });
     await wait(200);
     console.log("ROM banner:", incoming.toString("latin1").match(/rst cause:[^\r\n]+/)?.[0]);
@@ -143,26 +178,6 @@ try {
     await until(() => incoming.includes("ESP01-MON 1"), "monitor startup");
     console.log("ROM RAM load and monitor startup passed");
 
-    await exchange("I", /INFO 1 40107c00 00000000/);
-    const params = "00000037 0000000c 00000000 00000000";
-    if (option === "--load-only") {
-        leaveMonitorRunning = true;
-    } else await qualify(params);
-} finally {
-    try {
-        if (port.isOpen && !leaveMonitorRunning) {
-            await probe.gpio.resetEsp01();
-            await call("update", { baudRate: 115200 });
-            await wait(500);
-            incoming = Buffer.alloc(0);
-            await call("write", "AT\r\n");
-            await until(() => incoming.includes("\r\nOK\r\n"), "original AT firmware after reset", 2000);
-            console.log("Original flash firmware answered AT");
-        }
-    } finally {
-        try { if (port.isOpen) await call("close"); }
-        finally { await probe.close(); }
-    }
 }
 
 async function qualify(params) {
@@ -181,6 +196,78 @@ async function qualify(params) {
     await exchange("I", /INFO 1 40107c00 00000400/);
     console.log(`Function returned 0x43 in ${parseInt(cycleHex, 16)} cycles. Maximum upload, overflow recovery and argument checks passed.`);
 
+    const failures = [];
+    async function check(name, run) {
+        try { await run(); }
+        catch (error) {
+            failures.push(new Error(name, { cause: error }));
+            console.error(name, error.message);
+        }
+    }
+
+    await check("CPU branch and memory", async () => {
+        // CALL0 function: XOR, shift, add, stack store, byte and halfword
+        // reload, then a conditional loop. Arguments select both paths.
+        const program = "12c1f0302230d0221140228022610062010172110170263016850050228052c5ff5665ff12c110800000";
+        await exchange(loadCommand(program.padEnd(Math.ceil(program.length / 8) * 8, "0")), /OK load/);
+        const a = 0xfeeddccd, b = 0x12345678, c = 0xdeadbeef;
+        const word = (((a ^ b) << 3) + c) >>> 0;
+        const base = (word >>> 8 & 255) ^ (word >>> 16);
+        const toHex = value => value.toString(16).padStart(8, "0");
+        for (const n of [0, 1, 16, 255]) {
+            const expected = toHex(base + n * (n + 1) / 2);
+            const [, actual, cycles] = await exchange(`R ${[a, b, c, n].map(toHex).join(" ")}`, /OK ([0-9a-f]{8}) ([0-9a-f]{8})/);
+            assert.equal(actual, expected);
+            console.log(`CPU loop ${n}: ${parseInt(cycles, 16)} cycles`);
+        }
+    });
+
+    await check("GPIO2 silicon loopback", async () => {
+        await probe.capture.start({ hz: 1000000, count: 4096, mask: 1 << 12, mode: 2, pin: 12 });
+        try {
+            const [, flags] = await exchange("T G", /TEST G ([0-9a-f]{8})/);
+            assert.equal(flags, "00000003", "GPIO2 input sampled low then high");
+            let status;
+            for (let i = 0; i < 10; ++i) {
+                status = await probe.capture.status();
+                if (status.state !== "running") break;
+                await wait(10);
+            }
+            assert.equal(status.state, "done");
+            const samples = [];
+            for (let i = 0; i < status.count; i += 128) samples.push(...await probe.capture.read(i, Math.min(128, status.count - i)));
+            const width = samples.findIndex(value => value !== 0) * 1e6 / status.sampleHz;
+            assert.ok(width >= 990 && width <= 1010, `Unexpected GPIO2 low width: ${width} us`);
+            assert.equal((await probe.gpio.status(12)).outputEnabled, false);
+            console.log(`GPIO2 pulse: ${width} µs at ${status.sampleHz} samples/s`);
+        } finally { await probe.capture.cancel(); }
+    });
+
+    await check("FRC1 timer", async () => {
+        for (const [command, ticks, divider] of [["F", 80000, 1], ["T", 5000, 16], ["S", 320, 256]]) {
+            const [, hex] = await exchange(`T ${command}`, new RegExp(`TEST ${command} ([0-9a-f]{8})`));
+            const cycles = parseInt(hex, 16);
+            const nominal = ticks * divider;
+            assert.ok(cycles >= nominal - 300 && cycles <= nominal + 500, `FRC1 /${divider} elapsed ${cycles} cycles`);
+            console.log(`FRC1 ${ticks} ticks at divide-by-${divider}: ${cycles} CPU cycles`);
+        }
+    });
+
+    await check("FRC2 counter", async () => {
+        const [, hex] = await exchange("T C", /TEST C ([0-9a-f]{8})/);
+        const ticks = parseInt(hex, 16);
+        assert.ok(ticks >= 51700 && ticks <= 52300, `Unexpected FRC2 delta: ${ticks}`);
+        console.log(`FRC2 advanced ${ticks} ticks over 52000 CPU cycles`);
+    });
+
+    await check("I2S SLC DMA", async () => {
+        for (let i = 0; i < 3; ++i) {
+            const [, flags] = await exchange("T D", /TEST D ([0-9a-f]{8})/);
+            assert.equal(flags, "00000005", "Expected EOF for descriptor 2 with no RX descriptor error");
+        }
+        console.log("I2S TX DMA reached EOF on descriptor 2 in three consecutive runs");
+    });
+
     await exchange(loadCommand("c6ffff00"), /OK load/);
     incoming = Buffer.alloc(0);
     await call("write", `R ${params}\n`);
@@ -189,4 +276,11 @@ async function qualify(params) {
     await call("update", { baudRate: fixture.bootCapture.baud });
     await until(() => /rst cause:4/.test(incoming.toString("latin1")), "hardware watchdog reset", 5000);
     console.log(`Hardware watchdog reset passed (${Math.round(performance.now() - watchdogStart)} ms to ROM banner, host observed)`);
+    if (option === "--installed") {
+        await call("update", { baudRate: 115200 });
+        await wait(100);
+        await exchange("I", /INFO 1 40107c00 00000000/);
+        console.log("Watchdog reboot returned to the installed monitor with an empty slot");
+    }
+    if (failures.length) throw new AggregateError(failures, "One or more silicon qualification cases failed");
 }

@@ -115,6 +115,30 @@ static void run(const char *p) {
     print("\r\n");
 }
 
+extern uint32_t monitor_test_gpio(void);
+extern uint32_t monitor_test_timer(unsigned divisor);
+extern uint32_t monitor_test_dma(void);
+extern uint32_t monitor_test_frc2(void);
+
+static void peripheral_test(char test) {
+    WDT_FEED = 0x73;
+    uint32_t result;
+    switch (test) {
+        case 'G': result = monitor_test_gpio(); break;
+        case 'F': result = monitor_test_timer(0); break;
+        case 'T': result = monitor_test_timer(1); break;
+        case 'S': result = monitor_test_timer(2); break;
+        case 'C': result = monitor_test_frc2(); break;
+        case 'D': result = monitor_test_dma(); break;
+        default: print("ERR test\r\n"); return;
+    }
+    print("TEST ");
+    put(test);
+    put(' ');
+    hex32(result);
+    print("\r\n");
+}
+
 void app_main(void) {
     for (volatile uint32_t *p = _bss_start; p < _bss_end; ++p) *p = 0;
     /* Single-stage reset with a nominal 2^27 CPU-cycle timeout. */
@@ -151,6 +175,7 @@ void app_main(void) {
             if (load(line + 2)) print("OK load\r\n");
             else print("ERR image\r\n");
         } else if (line[0] == 'R' && line[1] == ' ') run(line + 2);
+        else if (used == 3 && line[0] == 'T' && line[1] == ' ') peripheral_test(line[2]);
         else if (used) print("ERR command\r\n");
         used = 0;
         overflow = 0;

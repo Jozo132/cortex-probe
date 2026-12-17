@@ -78,10 +78,30 @@ Run the silicon qualification without `--load-only`:
 node host/cli/esp01-monitor-qualify.mjs 22FAAD0DBB8CB83E "$image"
 ```
 
-The test confirms ROM RAM loading, parameterized addition, unsigned wraparound,
-1 KiB upload and execution, and a hardware watchdog reset with ROM cause 4.
-It also checks malformed arguments, bad CRCs and oversized lines.
-It ends by checking that the original flash firmware still answers `AT`.
-The addition returned `0x43` in 21 cycles in the final run. This measurement
-includes the monitor's call overhead. The emulator's watchdog timing
-remains unqualified.
+Pass `--installed` to qualify the monitor already installed in flash. This
+also checks that the watchdog reboot returns to a fresh monitor with an
+empty slot. RAM-mode qualification accepts the original AT firmware or
+the installed monitor after reset.
+
+## Silicon results
+
+The monitor was installed on the 1 MiB ESP-01 after saving a full flash
+backup locally and matching it against the target's flash MD5. The 3536-byte
+monitor image matched flash readback. A subsequent suite ran from flash
+boot and a separate host invocation uploaded and ran a function after
+reconnecting.
+
+| Capability | Verified on the connected ESP-01 |
+| --- | --- |
+| UART0 and monitor protocol | 115200 baud through the probe tunnel. Empty slot, bad CRC, malformed arguments, maximum payload and oversized-line recovery. |
+| LX106 execution | Parameterized arithmetic and wraparound, shifts and XOR, 32-bit stack store, byte and halfword loads, conditional and backward branches. Addition returned `0x43` in 21 cycles including call overhead. The branch and memory payload took 33, 34, 124 and 1558 cycles for 0, 1, 16 and 255 iterations. |
+| GPIO2 | Input read low during the open-drain pulse and high after release. GP12 independently captured a 1001 µs low pulse at 1 MHz sampling for a 52,000-cycle delay. Sample spacing is 1 µs. Probe clock and pad threshold uncertainty were not calibrated. |
+| FRC1 | One-shot level alarm assertion and clear at prescalers 1, 16 and 256. The recorded CPU-cycle counts were 80029, 80029 and 81723 for loads of 80000, 5000 and 320 ticks. |
+| FRC2 | Enabled counter advanced 51996 ticks over a 52000 CPU-cycle wait. |
+| I2S TX DMA | Three consecutive two-descriptor transfers reported EOF on descriptor 2 without a receive-link descriptor error. No I2S pins were remapped. |
+| Hardware watchdog | Non-returning RAM payload produced ROM reset cause 4 and rebooted into the installed monitor with an empty slot. |
+
+DMA receive, I2S wire data, Wi-Fi RF, ADC, CPU interrupt delivery and broad
+instruction or timing conformance remain unqualified. The flash backup
+is private fixture data and lives under the ignored `.wicro/backups`
+directory.
