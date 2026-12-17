@@ -18,3 +18,13 @@ asserts low, then releases the line to high impedance. Arm a falling-edge captur
 The runtime fixture name and reset pad must match, SWD must be idle, and
 GP15 must already be a high input with pulls disabled. The probe drives
 only low for 1 ms. GP11 remains input-only throughout.
+
+## USB serial tunnel
+
+Keep the Master connection open in observe mode with the ESP-01 pinout
+installed. Open the second VCP with DTR asserted and 8N1 line coding.
+Use 74880 baud for ROM boot output. The bridge takes the baud rate from
+the VCP and claims UART1, GP10 and GP11 for the session. Closing the
+VCP releases both pins. Use the Master connection for the reset command.
+The UART bridge and the GP11 logic capture use the same receive pin,
+so run them separately.

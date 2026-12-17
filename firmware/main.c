@@ -2,6 +2,7 @@
 #include "pico/bootrom.h"
 #include "pico/unique_id.h"
 #include "hardware/watchdog.h"
+#include "hardware/uart.h"
 #include "tusb.h"
 
 #include "board/onboard.h"
@@ -107,7 +108,65 @@ static void discard_tunnel(void) {
     tud_cdc_n_write_clear(TUNNEL);
 }
 
+#if PROBE_RUNTIME_PINOUT
+enum { ESP_UART_OWNER = 22, ESP_UART_TX = 10, ESP_UART_RX = 11 };
+static uint32_t esp_uart_rate;
+
+static void esp_uart_close(void) {
+    if (!esp_uart_rate) return;
+    gpio_init(ESP_UART_TX);
+    gpio_init(ESP_UART_RX);
+    gpio_disable_pulls(ESP_UART_TX);
+    gpio_disable_pulls(ESP_UART_RX);
+    uart_deinit(uart1);
+    probe_release_resources(&state.session.resources, ESP_UART_OWNER);
+    esp_uart_rate = 0;
+}
+
+static bool esp_uart_service(void) {
+    if (!tud_cdc_n_connected(TUNNEL) || state.session.stopped || state.session.dap_owned ||
+        state.session.mode != PROBE_OBSERVE || state.pinout_outputs ||
+        memcmp(state.pinout, "esp01-uart", sizeof "esp01-uart") ||
+        probe_get16(state.pinout + PINOUT_NAME_BYTES + 2 * ESP_UART_TX) != 4 ||
+        probe_get16(state.pinout + PINOUT_NAME_BYTES + 2 * ESP_UART_RX) != 8) {
+        esp_uart_close();
+        return false;
+    }
+    cdc_line_coding_t line;
+    tud_cdc_n_get_line_coding(TUNNEL, &line);
+    if (line.bit_rate < 1200 || line.bit_rate > 1000000 || line.stop_bits || line.parity || line.data_bits != 8) {
+        esp_uart_close();
+        return true;
+    }
+    if (!esp_uart_rate) {
+        const probe_claim claims[] = {{RES_UART, 1, true}, {RES_GPIO, ESP_UART_TX, true}, {RES_GPIO, ESP_UART_RX, true}};
+        if (!probe_claim_resources(&state.session.resources, ESP_UART_OWNER, claims, 3)) return true;
+        gpio_set_function(ESP_UART_RX, GPIO_FUNC_UART_AUX);
+        uart_init(uart1, line.bit_rate);
+        gpio_set_function(ESP_UART_TX, GPIO_FUNC_UART_AUX);
+        esp_uart_rate = line.bit_rate;
+    } else if (esp_uart_rate != line.bit_rate) {
+        esp_uart_close();
+        return true;
+    }
+    for (unsigned i = 0; i < 32 && uart_is_readable(uart1) && tud_cdc_n_write_available(TUNNEL); ++i) {
+        uint8_t byte = (uint8_t)uart_get_hw(uart1)->dr;
+        tud_cdc_n_write(TUNNEL, &byte, 1);
+    }
+    tud_cdc_n_write_flush(TUNNEL);
+    for (unsigned i = 0; i < 32 && uart_is_writable(uart1); ++i) {
+        uint8_t byte;
+        if (!tud_cdc_n_read(TUNNEL, &byte, 1)) break;
+        uart_get_hw(uart1)->dr = byte;
+    }
+    return true;
+}
+#endif
+
 static void quiesce(probe_resources *resources) {
+#if PROBE_RUNTIME_PINOUT
+    esp_uart_close();
+#endif
     probe_macro_cancel(resources);
 #if PROBE_PROFILE_CONNECTED
     probe_motion_cancel();
@@ -149,6 +208,9 @@ void tud_cdc_line_state_cb(uint8_t interface, bool dtr, bool rts) {
         master_closed(false);
         master_was_connected = false;
     } else if (!dtr && interface == TUNNEL) {
+#if PROBE_RUNTIME_PINOUT
+        esp_uart_close();
+#endif
         discard_tunnel();
     }
 }
@@ -251,6 +313,9 @@ static void module_tunnel(void) {
 #endif
 
 static void tunnel_service(void) {
+#if PROBE_RUNTIME_PINOUT
+    if (esp_uart_service()) return;
+#endif
 #if PROBE_HIL_EXPERIMENTAL
     static bool routed;
     bool route = probe_macro_hil_active() && instance.initialized && (instance.services.features & MODULE_TUNNEL);
