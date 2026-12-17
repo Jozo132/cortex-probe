@@ -425,9 +425,10 @@ export class CortexProbe extends EventEmitter {
     };
 
     gpio = {
-        /** Pulse the ESP-01 reset line under its runtime fixture policy. */
-        resetEsp01: async ({ loader = false } = {}) => {
-            await this.request(0x0126, Buffer.from(loader ? [15, 1] : [15]));
+        /** Pulse ESP-01 RST or EN low under its runtime fixture policy. */
+        resetEsp01: async ({ loader = false, enable = false } = {}) => {
+            if (loader && enable) throw new RangeError("ROM entry requires the RST route");
+            await this.request(0x0126, Buffer.from(loader ? [15, 1] : [enable ? 14 : 15]));
         },
         /** @param {number} mask */
         receive: async mask => {

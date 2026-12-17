@@ -13,11 +13,13 @@ The boot UART is observed on GP11 with a falling-edge trigger.
 The current receiver-policy protocol requires SWD reads of target
 identity, input and protection registers. The ESP-01 connection has no
 SWD transport, so its wire-level receiver policy is empty. The reset
-line policy requires a dedicated bounded operation that owns GP15,
-asserts low, then releases the line to high impedance. Arm a falling-edge capture on GP11, then call `probe.gpio.resetEsp01()`.
-The runtime fixture name and reset pad must match, SWD must be idle, and
-GP15 must already be a high input with pulls disabled. The probe drives
-only low for 1 ms. GP11 remains input-only throughout.
+operation claims GP15 (RST) or GP14 (EN), drives low for 1 ms, then releases
+the line to high impedance. The runtime fixture name and selected pad must
+match, SWD must be idle, and the selected pin must already be a high input
+with pulls disabled. Arm a falling-edge capture on GP11 and call
+`probe.gpio.resetEsp01()` for RST or `probe.gpio.resetEsp01({ enable: true })`
+for EN. GP11 remains input-only throughout. ROM loader entry uses RST
+and temporarily claims GP13 (IO0).
 
 ## USB serial tunnel
 
