@@ -101,10 +101,60 @@ reconnecting.
 | I2S TX DMA | Three consecutive two-descriptor transfers reported EOF on descriptor 2 without a receive-link descriptor error. No I2S pins were remapped. |
 | Hardware watchdog | Non-returning RAM payload produced ROM reset cause 4 and rebooted into the installed monitor with an empty slot. |
 
-DMA receive, I2S wire data, Wi-Fi RF, ADC, CPU interrupt delivery and broad
-instruction or timing conformance remain unqualified. The flash backup
-is private fixture data and lives under the ignored `.wicro/backups`
-directory.
+The flash backup is private fixture data and lives under the ignored
+`.wicro/backups` directory.
+
+## Seeded harness sweep
+
+Use the connected-fixture probe firmware with both open-drain reset routes.
+The sweep loads the calibration monitor via the ROM RAM loader, runs the
+baseline qualification, and resets back into the installed flash image.
+
+```sh
+node host/cli/esp01-monitor-qualify.mjs 22FAAD0DBB8CB83E "$image" --sweep 8266015e
+node host/cli/esp01-monitor-qualify.mjs 22FAAD0DBB8CB83E "$image" --sweep 31415926
+```
+
+Both seeds passed 219 cases each on the connected ESP-01. The sweep varies
+GPIO pulse width, UART bytes, timer reload, HSPI transfer length and data,
+RTC scratch contents, I2S DMA buffer length and data, and LX106 arguments.
+It also checks bounds on mux selectors and peripheral operations.
+
+| Probe → ESP-01 route | Silicon evidence |
+| --- | --- |
+| GP10 → RX/GPIO3 and GP11 ← TX/GPIO1 | UART0 ROM boot and RAM loader, command traffic, and 32 randomized CPU reference results per seed at 115200 baud. |
+| GP12 ← GPIO2 | Ten timed open-drain pulses, 12 four-byte bursts each for UART1 TX and UART0 backup TX, and eight I2S TX word-select captures per seed. |
+| GP13 ↔ GPIO0 | ROM loader strap and ten timed open-drain pulses per seed. |
+| GP14 → EN and GP15 → RST | Independent open-drain pulses returned to high-impedance inputs. The ROM reported reset causes 1 and 2 respectively and booted from flash. |
+
+| ESP8266 pad | Function-select readback and restore |
+| --- | --- |
+| GPIO0 | GPIO, SPI CS2, clock output |
+| GPIO1 | UART0 TX, SPI CS1, GPIO, RTC clock backup |
+| GPIO2 | GPIO, I2S TX word select, UART1 TX, UART0 backup TX |
+| GPIO3 | UART0 RX, GPIO |
+
+GPIO3 I2S data and XTAL clock output are blocked while GP10 drives
+UART RX. Both conflicting selectors and all 17 unlisted selectors on
+these four pads were rejected in each sweep. SPI CS1, SPI CS2 and the
+clock-output routes have mux readback evidence only.
+
+Per seed, FRC1 passed 24 cases across divisors 1, 16 and 256. HSPI
+passed 16 buffer and 16 controller start/completion cases. RTC user RAM
+passed 16 write/read/restore cases. I2S TX DMA passed all 16
+word-aligned buffer lengths from 4 to 64 bytes per descriptor by
+reporting EOF at the second descriptor without a descriptor error.
+The baseline FRC2 counter and watchdog reset passed on both runs.
+
+The probe sampled GPIO and serial waveforms at 1 MHz. The pulse window
+was ±5 µs around the requested width. The reference clock and input
+threshold uncertainty were not calibrated. When selecting GPIO0, an
+initial low interval of about 90 µs was observed on the fixture. The
+checker examines all complete low intervals for the requested pulse.
+
+External HSPI waveforms, I2S bit clock and payload data, DMA RX, ADC,
+CPU interrupt delivery and Wi-Fi RF timing remain unqualified by this
+fixture sweep.
 
 ## Wi-Fi monitor build
 

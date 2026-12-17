@@ -4,9 +4,10 @@ import { crc32 } from "node:zlib";
 import { SerialPort } from "serialport";
 import { CortexProbe, listProbes } from "../src/index.js";
 
-const [serial, file, option, ...extra] = process.argv.slice(2);
-if (!serial || !file || extra.length || (option && !["--load-only", "--installed"].includes(option))) {
-    throw new Error("Usage: node host/cli/esp01-monitor-qualify.mjs PROBE_SERIAL MONITOR.bin [--load-only|--installed]");
+const [serial, file, option, seedArg, ...extra] = process.argv.slice(2);
+if (!serial || !file || extra.length || (option && !["--load-only", "--installed", "--sweep"].includes(option)) ||
+    (seedArg !== undefined && (option !== "--sweep" || !/^[0-9a-f]{1,8}$/i.test(seedArg) || !parseInt(seedArg, 16)))) {
+    throw new Error("Usage: node host/cli/esp01-monitor-qualify.mjs PROBE_SERIAL MONITOR.bin [--load-only|--installed|--sweep [HEX_SEED]]");
 }
 const image = await readFile(file);
 const entry = image.readUInt32LE(4);
@@ -48,7 +49,7 @@ async function until(predicate, description, ms = 750) {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) {
         if (serialError) throw serialError;
-        const result = predicate();
+        const result = await predicate();
         if (result) return result;
         await wait(10);
     }
@@ -115,6 +116,18 @@ try {
     await call("open");
     await call("set", { dtr: true });
     await wait(100);
+    if (option === "--sweep") {
+        for (const [pin, enable] of [[15, false], [14, true]]) {
+            incoming = Buffer.alloc(0);
+            await probe.gpio.resetEsp01({ enable });
+            const banner = await until(() => /rst cause:(\d+), boot mode:\(3,\d+\)/.exec(incoming.toString("latin1")), `flash boot after GP${pin} pulse`);
+            const pinState = await probe.gpio.status(pin);
+            assert.equal(pinState.outputEnabled, false);
+            assert.equal(pinState.level, true);
+            console.log(`GP${pin} ${enable ? "EN" : "RST"}: flash boot, reset cause ${banner[1]}, released high`);
+            await wait(250);
+        }
+    }
     if (option === "--installed") {
         await probe.gpio.resetEsp01();
         await call("update", { baudRate: 115200 });
@@ -138,8 +151,8 @@ try {
             } else {
                 incoming = Buffer.alloc(0);
                 await call("write", "AT\r\n");
-                await until(() => /(OK|INFO 1 40107c00 00000000)\r?\n/.test(incoming.toString("latin1")), "flash firmware after reset", 1200)
-                    .catch(async () => { await exchange("I", /INFO 1 40107c00 00000000/); });
+                await until(() => /(OK|INFO 1 401[0-9a-f]{5} 00000000)\r?\n/.test(incoming.toString("latin1")), "flash firmware after reset", 1200)
+                    .catch(async () => { await exchange("I", /INFO 1 401[0-9a-f]{5} 00000000/); });
                 console.log("Installed flash firmware responded after the final reset");
             }
         }
@@ -178,6 +191,143 @@ async function loadMonitorFromRom() {
     await until(() => incoming.includes("ESP01-MON 1"), "monitor startup");
     console.log("ROM RAM load and monitor startup passed");
 
+}
+
+function hex32(value) { return (value >>> 0).toString(16).padStart(8, "0"); }
+
+async function sweep(seed) {
+    console.log(`Sweep seed ${hex32(seed)}`);
+    let state = seed;
+    function next() {
+        state ^= state << 13;
+        state ^= state >>> 17;
+        state ^= state << 5;
+        return state >>> 0;
+    }
+    const failures = [];
+    async function lane(name, cases, execute) {
+        let passed = 0;
+        for (const [index, input] of cases.entries()) {
+            try {
+                await probe.safety.keepalive();
+                await execute(input);
+                ++passed;
+            } catch (error) {
+                failures.push(new Error(`${name} case ${index} ${JSON.stringify(input)}: ${error.message}`));
+            }
+        }
+        console.log(`${name}: ${passed}/${cases.length}`);
+    }
+
+    async function request(op, a, b) {
+        const [, hex] = await exchange(`F ${op} ${hex32(a)} ${hex32(b)}`, /SWEEP ([0-9a-f]{8})/);
+        return parseInt(hex, 16);
+    }
+
+    async function capture(pin, operation) {
+        await probe.capture.start({ hz: 1000000, count: 4096, mask: 1 << pin, mode: 2, pin });
+        try {
+            const result = await operation();
+            const info = await until(async () => {
+                const status = await probe.capture.status();
+                return status.state !== "running" ? status : null;
+            }, "captured edge");
+            assert.equal(info.state, "done");
+            const levels = [];
+            for (let i = 0; i < info.count; i += 128) {
+                levels.push(...await probe.capture.read(i, Math.min(128, info.count - i)));
+            }
+            return { result, levels, hz: info.sampleHz };
+        } finally { await probe.capture.cancel(); }
+    }
+
+    const muxes = [[0, 1, 4], [0, 1, 3, 4], [0, 1, 2, 4], [0, 3]]
+        .flatMap((functions, pin) => functions.map(selector => [pin, selector]));
+    await lane("Documented mux select and restore", muxes, async ([pin, selector]) => {
+        assert.equal(await request("M", pin, selector), 3);
+    });
+    const rejectedMuxes = Array.from({ length: 32 }, (_, i) => [i >> 3, i & 7])
+        .filter(([pin, selector]) => !muxes.some(([p, s]) => p === pin && s === selector));
+    await lane("Unsupported or drive-conflicting mux selection rejected", rejectedMuxes, async ([pin, selector]) => {
+        assert.equal(await request("M", pin, selector), 0);
+    });
+
+    for (const [pad, pin] of [[0, 13], [2, 12]]) {
+        const widths = Array.from({ length: 10 }, () => 120 + next() % 1600);
+        await lane(`GPIO${pad} open-drain pulse to GP${pin}`, widths, async us => {
+            const { result, levels, hz } = await capture(pin, () => request("G", pad, us * 52));
+            assert.equal(result, 3);
+            const widths = [];
+            let start = 0;
+            for (let i = 0; i < levels.length; ++i) {
+                if (levels[i] && (i === 0 || !levels[i - 1])) widths.push((i - start) * 1e6 / hz);
+                if (i && !levels[i] && levels[i - 1]) start = i;
+            }
+            assert.ok(widths.some(width => Math.abs(width - us) <= 5), `expected ${us} µs, measured ${widths.join(", ")} µs`);
+            assert.equal((await probe.gpio.status(pin)).outputEnabled, false);
+        });
+    }
+
+    const txValues = [0x00, 0xff, 0x55, 0xaa, ...Array.from({ length: 8 }, () => next() & 255)];
+    for (const [label, op] of [["UART1 TX", "U"], ["UART0 backup TX", "B"]]) {
+        await lane(`${label} on GPIO2 captured by GP12`, txValues, async value => {
+            const { result, levels, hz } = await capture(12, () => request(op, value, 4));
+            assert.equal(result, 1);
+            const bit = hz / 115200;
+            for (let frame = 0; frame < 4; ++frame) {
+                let actual = 0;
+                for (let b = 0; b < 8; ++b) {
+                    if (levels[Math.floor((frame * 10 + b + 1.5) * bit)]) actual |= 1 << b;
+                }
+                assert.ok(!levels[Math.floor((frame * 10 + 0.5) * bit)]);
+                assert.ok(levels[Math.floor((frame * 10 + 9.5) * bit)]);
+                assert.equal(actual, value);
+            }
+        });
+    }
+
+    await lane("FRC1 prescaler and randomized reload", [1, 16, 256].flatMap((scale, divider) =>
+        Array.from({ length: 8 }, () => [divider, scale, 32 + (next() % Math.floor(85000 / scale))])),
+    async ([divider, scale, ticks]) => {
+        const actual = await request("T", divider, ticks);
+        assert.ok(Math.abs(actual - scale * ticks) <= 550, `expected ${scale * ticks} cycles, measured ${actual}`);
+    });
+    for (const [name, rtc] of [["HSPI buffer", 0], ["RTC user RAM", 1]]) {
+        await lane(name + " write/read/restore", [0, 0xffffffff, ...Array.from({ length: 14 }, next)], async value => {
+            assert.equal(await request("S", rtc, value), 15);
+        });
+    }
+    await lane("I2S TX chained DMA", Array.from({ length: 16 }, (_, index) => [4 * (index + 1), next()]),
+        async ([bytes, value]) => assert.equal(await request("D", bytes, value), 5));
+    await lane("HSPI master transfer and register restore",
+        [1, 8, 16, 32, ...Array.from({ length: 12 }, () => 1 + next() % 32)].map(bits => [bits, next()]),
+        async ([bits, value]) => assert.equal(await request("H", bits, value), 7));
+    await lane("I2S TX word-select on GPIO2 captured by GP12",
+        Array.from({ length: 8 }, () => [4 * (1 + next() % 16), next()]), async ([bytes, value]) => {
+            const { result, levels } = await capture(12, () => request("I", bytes, value));
+            assert.equal(result, 5);
+            const edges = levels.filter((level, index) => index > 0 && level !== levels[index - 1]).length;
+            assert.ok(edges >= 10, `expected I2S word-select transitions, measured ${edges}`);
+        });
+    await lane("Out-of-range peripheral operations rejected", [
+        ["G", 1, 52000, 16], ["G", 2, 5199, 16], ["G", 0, 156001, 16],
+        ["U", 256, 4, 0], ["B", 0x55, 0, 0], ["B", 0x55, 17, 0],
+        ["T", 3, 32, 0], ["T", 0, 31, 0], ["T", 2, 100000, 0],
+        ["H", 0, next(), 0], ["H", 33, next(), 0], ["S", 2, next(), 0],
+        ["D", 3, next(), 0], ["I", 65, next(), 0], ["D", 23, next(), 0],
+    ], async ([op, a, b, expected]) => assert.equal(await request(op, a, b), expected));
+    const program = "12c1f0302230d0221140228022610062010172110170263016850050228052c5ff5665ff12c110800000";
+    await exchange(loadCommand(program.padEnd(Math.ceil(program.length / 8) * 8, "0")), /OK load/);
+    await lane("UART0 full duplex and CPU reference", Array.from({ length: 32 }, () => [next(), next(), next(), next() & 255]),
+        async argv => {
+            const [a, b, c, n] = argv;
+            const word = (((a ^ b) << 3) + c) >>> 0;
+            const expected = ((word >>> 8 & 255) ^ (word >>> 16)) + n * (n + 1) / 2;
+            const [, result] = await exchange(`R ${argv.map(hex32).join(" ")}`, /OK ([0-9a-f]{8}) [0-9a-f]{8}/);
+            assert.equal(result, hex32(expected));
+        });
+
+    if (failures.length) throw new AggregateError(failures, "Seeded sweep failures");
 }
 
 async function qualify(params) {
@@ -268,7 +418,11 @@ async function qualify(params) {
         console.log("I2S TX DMA reached EOF on descriptor 2 in three consecutive runs");
     });
 
-    await exchange(loadCommand("c6ffff00"), /OK load/);
+    if (option === "--sweep") {
+        await check("Seeded sweep", () => sweep(parseInt(seedArg ?? "8266015e", 16)));
+    }
+
+    await exchange(loadCommand("06ffff00"), /OK load/);
     incoming = Buffer.alloc(0);
     await call("write", `R ${params}\n`);
     await until(() => incoming.includes("RUN"), "watchdog payload entry");

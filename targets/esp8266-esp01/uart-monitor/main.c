@@ -139,6 +139,40 @@ extern uint32_t monitor_test_timer(unsigned divisor);
 extern uint32_t monitor_test_dma(void);
 extern uint32_t monitor_test_frc2(void);
 
+extern uint32_t monitor_gpio_pulse(unsigned gpio, uint32_t cycles);
+extern uint32_t monitor_test_mux(unsigned gpio, unsigned selector);
+extern uint32_t monitor_test_uart_tx(unsigned byte, unsigned count, unsigned backup);
+extern uint32_t monitor_test_storage(unsigned rtc, uint32_t value);
+extern uint32_t monitor_test_hspi(unsigned bits, uint32_t value);
+extern uint32_t monitor_timer_window(unsigned divisor, uint32_t ticks);
+extern uint32_t monitor_dma_window(unsigned size, uint32_t seed, unsigned route_ws);
+
+static void peripheral_sweep(const char *args) {
+    char operation = *args++;
+    uint32_t a, b;
+    if (*args++ != ' ' || !read_hex(&args, &a) || *args++ != ' ' || !read_hex(&args, &b) || *args) {
+        print("ERR sweep-args\r\n");
+        return;
+    }
+    WDT_FEED = 0x73;
+    uint32_t value;
+    switch (operation) {
+        case 'G': value = monitor_gpio_pulse(a, b); break;
+        case 'M': value = monitor_test_mux(a, b); break;
+        case 'U': value = monitor_test_uart_tx(a, b, 0); break;
+        case 'B': value = monitor_test_uart_tx(a, b, 1); break;
+        case 'S': value = monitor_test_storage(a, b); break;
+        case 'H': value = monitor_test_hspi(a, b); break;
+        case 'T': value = monitor_timer_window(a, b); break;
+        case 'D': value = monitor_dma_window(a, b, 0); break;
+        case 'I': value = monitor_dma_window(a, b, 1); break;
+        default: print("ERR sweep-op\r\n"); return;
+    }
+    print("SWEEP ");
+    hex32(value);
+    print("\r\n");
+}
+
 static void peripheral_test(char test) {
     WDT_FEED = 0x73;
     uint32_t result;
@@ -185,6 +219,7 @@ void monitor_byte(char c) {
     else if (line[0] == 'W' && line[1] == ' ' && monitor_wifi_command(line + 2)) { }
 #else
     else if (used == 3 && line[0] == 'T' && line[1] == ' ') peripheral_test(line[2]);
+    else if (used == 21 && line[0] == 'F' && line[1] == ' ') peripheral_sweep(line + 2);
 #endif
     else if (used) print("ERR command\r\n");
     used = 0;
