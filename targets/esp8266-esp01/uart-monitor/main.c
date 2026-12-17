@@ -13,10 +13,18 @@ extern uint32_t _bss_start[], _bss_end[], _payload[];
 static char line[LINE_BYTES];
 static unsigned loaded;
 
+#ifdef MONITOR_WIFI
+extern void monitor_serial_put(char c);
+extern void monitor_before_run(void);
+extern int monitor_wifi_command(const char *command);
+static void put(char c) { monitor_serial_put(c); }
+#else
 static void put(char c) {
     while (((UART_STATUS >> 16) & 255u) >= 120u) WDT_FEED = 0x73;
     UART_FIFO = (uint8_t)c;
 }
+
+#endif
 
 static void print(const char *text) {
     while (*text) put(*text++);
@@ -94,20 +102,30 @@ static void run(const char *p) {
         }
         if (i != 3) ++p;
     }
+#ifdef MONITOR_WIFI
+    if (!loaded) {
+#else
     if (!loaded || WDT_CONTROL != 0x39u || WDT_RELOAD != 11u) {
+#endif
         print("ERR unarmed\r\n");
         return;
     }
     print("RUN\r\n");
+#ifdef MONITOR_WIFI
+    monitor_before_run();
+#else
     while ((UART_STATUS >> 16) & 255u) WDT_FEED = 0x73;
     WDT_FEED = 0x73;
+#endif
     __asm__ volatile ("memw" ::: "memory");
     typedef uint32_t (*payload_fn)(uint32_t, uint32_t, uint32_t, uint32_t);
     payload_fn entry = (payload_fn)(uintptr_t)_payload;
     uint32_t start = cycles();
     uint32_t value = entry(args[0], args[1], args[2], args[3]);
     uint32_t elapsed = cycles() - start;
+#ifndef MONITOR_WIFI
     WDT_FEED = 0x73;
+#endif
     print("OK ");
     hex32(value);
     put(' ');
@@ -115,6 +133,7 @@ static void run(const char *p) {
     print("\r\n");
 }
 
+#ifndef MONITOR_WIFI
 extern uint32_t monitor_test_gpio(void);
 extern uint32_t monitor_test_timer(unsigned divisor);
 extern uint32_t monitor_test_dma(void);
@@ -139,6 +158,42 @@ static void peripheral_test(char test) {
     print("\r\n");
 }
 
+#endif
+
+void monitor_byte(char c) {
+    static unsigned used;
+    static int overflow;
+    if (c == '\r') return;
+    if (c != '\n') {
+        if (!c || used == sizeof line - 1) overflow = 1;
+        else if (!overflow) line[used++] = c;
+        return;
+    }
+    line[used] = '\0';
+    if (overflow) print("ERR line\r\n");
+    else if (line[0] == 'I' && used == 1) {
+        print("INFO 1 ");
+        hex32((uint32_t)(uintptr_t)_payload);
+        put(' ');
+        hex32(loaded);
+        print("\r\n");
+    } else if (line[0] == 'L' && line[1] == ' ') {
+        if (load(line + 2)) print("OK load\r\n");
+        else print("ERR image\r\n");
+    } else if (line[0] == 'R' && line[1] == ' ') run(line + 2);
+#ifdef MONITOR_WIFI
+    else if (line[0] == 'W' && line[1] == ' ' && monitor_wifi_command(line + 2)) { }
+#else
+    else if (used == 3 && line[0] == 'T' && line[1] == ' ') peripheral_test(line[2]);
+#endif
+    else if (used) print("ERR command\r\n");
+    used = 0;
+    overflow = 0;
+    /* The join command may contain a temporary passphrase. */
+    for (volatile char *p = line; p < line + sizeof line; ++p) *p = 0;
+}
+
+#ifndef MONITOR_WIFI
 void app_main(void) {
     for (volatile uint32_t *p = _bss_start; p < _bss_end; ++p) *p = 0;
     /* Single-stage reset with a nominal 2^27 CPU-cycle timeout. */
@@ -151,33 +206,9 @@ void app_main(void) {
     while ((UART_STATUS >> 16) & 255u) WDT_FEED = 0x73;
     UART_DIVIDER = (52000000u + 115200u / 2u) / 115200u;
     print("\r\nESP01-MON 1\r\n");
-    unsigned used = 0;
-    int overflow = 0;
     for (;;) {
         WDT_FEED = 0x73;
-        if (!(UART_STATUS & 255u)) continue;
-        char c = (char)UART_FIFO;
-        if (c == '\r') continue;
-        if (c != '\n') {
-            if (!c || used == sizeof line - 1) overflow = 1;
-            else if (!overflow) line[used++] = c;
-            continue;
-        }
-        line[used] = '\0';
-        if (overflow) print("ERR line\r\n");
-        else if (line[0] == 'I' && used == 1) {
-            print("INFO 1 ");
-            hex32((uint32_t)(uintptr_t)_payload);
-            put(' ');
-            hex32(loaded);
-            print("\r\n");
-        } else if (line[0] == 'L' && line[1] == ' ') {
-            if (load(line + 2)) print("OK load\r\n");
-            else print("ERR image\r\n");
-        } else if (line[0] == 'R' && line[1] == ' ') run(line + 2);
-        else if (used == 3 && line[0] == 'T' && line[1] == ' ') peripheral_test(line[2]);
-        else if (used) print("ERR command\r\n");
-        used = 0;
-        overflow = 0;
+        if (UART_STATUS & 255u) monitor_byte((char)UART_FIFO);
     }
 }
+#endif

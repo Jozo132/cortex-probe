@@ -61,7 +61,7 @@ try {
     await call("open");
     await call("set", { dtr: true });
     await wait(100);
-    console.log(await exchange("I", /^INFO 1 40107c00 [0-9a-f]{8}$/));
+    console.log(await exchange("I", /^INFO 1 401[0-9a-f]{5} [0-9a-f]{8}$/));
     if (payload) {
         const crc = crc32(payload).toString(16).padStart(8, "0");
         console.log(await exchange(`L ${crc} ${payload.toString("hex")}`, /^OK load$/));

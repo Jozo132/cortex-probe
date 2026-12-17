@@ -105,3 +105,35 @@ DMA receive, I2S wire data, Wi-Fi RF, ADC, CPU interrupt delivery and broad
 instruction or timing conformance remain unqualified. The flash backup
 is private fixture data and lives under the ignored `.wicro/backups`
 directory.
+
+## Wi-Fi monitor build
+
+The SDK build uses the same UART framing and RAM upload handler as the
+bare-metal monitor. It adds station-mode Wi-Fi at 115200 baud. The
+calibration build remains separate because SDK scheduling and the
+115200-baud Wi-Fi build's CPU clock can affect timing. The SDK build
+uses the SDK watchdog and reports its own IRAM base with `I`. The
+bare-metal peripheral qualification commands are specific to the
+calibration build.
+
+```sh
+pio run -d targets/esp8266-esp01/uart-monitor/wifi
+node host/cli/esp01-wifi.mjs PROBE_SERIAL 'SSID' < passphrase-file
+```
+
+The build produces a 1 MiB-layout ESP8266 SDK image under `wifi/.pio/build`.
+Keep the passphrase file outside Git. The CLI passes credentials through
+stdin and does not print them. The firmware configures station credentials
+in RAM and disables SDK persistence.
+
+| Request | Response |
+| --- | --- |
+| `W SCAN` | One `AP <channel> <RSSI> <auth> <BSSID> <hex SSID>` line per result, then `OK scan <count>`. Hidden SSIDs have an empty field. |
+| `W JOIN <hex SSID> <hex passphrase>` | `OK join <station IPv4> <gateway IPv4>` after association and DHCP. |
+| `W PING` | `OK ping <gateway IPv4> <replies> <last RTT ms>` for a three-packet ICMP test. |
+
+On the ESP-01, the custom image passed target-side flash checksum
+verification. The live scan returned five APs. Association and DHCP
+succeeded on the demo AP, and its gateway returned all three ICMP echoes.
+A RAM function uploaded afterward returned the expected arithmetic value.
+The SDK build's watchdog timing was not qualified in this run.
