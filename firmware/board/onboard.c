@@ -3,7 +3,7 @@
 #include "pico/stdlib.h"
 #include "hardware/structs/padsbank0.h"
 
-static uint64_t test_until, changed_at, pressed_at;
+static uint64_t test_until, changed_at, pressed_at, activity_start, activity_until;
 static bool sample, stable, long_sent;
 static uint32_t data_prepared;
 
@@ -117,11 +117,20 @@ void board_self_test(uint64_t now) {
     test_until = now + 800000;
 }
 
-unsigned board_service(uint64_t now, bool connected, bool stopped) {
+void board_activity_pulse(uint64_t now) {
+    if (!activity_until || now >= activity_until) {
+        activity_start = now;
+    }
+    activity_until = now + 30000;
+}
+
+unsigned board_service(uint64_t now, bool connected, bool active, bool stopped) {
+    (void)connected;
     bool testing = now < test_until;
-    set_led(PROBE_LED1_PIN, PROBE_LED1_ACTIVE, testing ? now % 200000 < 100000 :
-            now % (connected ? 1000000 : 2000000) < 80000);
-    set_led(PROBE_LED2_PIN, PROBE_LED2_ACTIVE, stopped || (testing && now % 200000 >= 100000));
+    bool activity = activity_until && now < activity_until && ((now - activity_start) % 60000) < 30000;
+    set_led(PROBE_LED1_PIN, PROBE_LED1_ACTIVE, testing ? now % 200000 < 100000 : active);
+    set_led(PROBE_LED2_PIN, PROBE_LED2_ACTIVE,
+            testing ? now % 200000 >= 100000 : (stopped || activity));
     if (PROBE_BUTTON_ACTIVE < 0) {
         return BOARD_NONE;
     }

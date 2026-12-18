@@ -165,16 +165,32 @@ static bool esp_uart_service(void) {
     for (unsigned i = 0; i < 32 && uart_is_readable(uart1) && tud_cdc_n_write_available(TUNNEL); ++i) {
         uint8_t byte = (uint8_t)uart_get_hw(uart1)->dr;
         tud_cdc_n_write(TUNNEL, &byte, 1);
+        board_activity_pulse(time_us_64());
     }
     tud_cdc_n_write_flush(TUNNEL);
     for (unsigned i = 0; i < 32 && uart_is_writable(uart1); ++i) {
         uint8_t byte;
         if (!tud_cdc_n_read(TUNNEL, &byte, 1)) break;
         uart_get_hw(uart1)->dr = byte;
+        board_activity_pulse(time_us_64());
     }
     return true;
 }
 #endif
+
+static bool peripheral_active(void) {
+    if (state.session.dap_owned || state.session.loopback || probe_macro_active()) return true;
+#if PROBE_PROFILE_CONNECTED
+    if (probe_stimulus_active() || probe_cnc_active() || probe_motion_running()) return true;
+#endif
+#if PROBE_RUNTIME_PINOUT
+    if (esp_uart_rate != 0) return true;
+#endif
+    for (size_t i = 0; i < PROBE_RESOURCE_SLOTS; ++i) {
+        if (state.session.resources.driver[i] || state.session.resources.observers[i]) return true;
+    }
+    return false;
+}
 
 static void quiesce(probe_resources *resources) {
 #if PROBE_RUNTIME_PINOUT
@@ -251,6 +267,10 @@ static void master_service(uint64_t now) {
             } else if (received == PROBE_RX_PACKET) {
                 bool loopback = state.session.loopback;
                 bool stopped = state.session.stopped;
+                if ((request.command >= CMD_SWD_BEGIN && request.command <= CMD_SWD_CLOCK) ||
+                    (request.command >= CMD_JTAG_BEGIN && request.command <= CMD_JTAG_SEQUENCE)) {
+                    board_activity_pulse(now);
+                }
                 probe_dispatch(&state, &request, &reply, now);
                 if (request.command == CMD_LOOPBACK && loopback != state.session.loopback) {
                     discard_tunnel();
@@ -347,6 +367,7 @@ static void tunnel_service(void) {
     uint32_t space = tud_cdc_n_write_available(TUNNEL);
     uint32_t count = tud_cdc_n_read(TUNNEL, bytes, space < sizeof(bytes) ? space : sizeof(bytes));
     if (count) {
+        board_activity_pulse(time_us_64());
         tud_cdc_n_write(TUNNEL, bytes, count);
         tud_cdc_n_write_flush(TUNNEL);
     }
@@ -368,6 +389,7 @@ static void dap_service(void) {
         size_t reply = probe_dap_reply(packet, size, serial, NULL);
     #endif
         if (reply) {
+            board_activity_pulse(time_us_64());
             tud_vendor_write(packet, (uint32_t)reply);
             tud_vendor_write_flush();
         }
@@ -501,7 +523,7 @@ int main(void) {
                 signal_event(EVENT_EXPIRY, now);
             }
         }
-        unsigned action = board_service(now, connected, state.session.stopped);
+        unsigned action = board_service(now, connected, peripheral_active(), state.session.stopped);
         if (action == BOARD_LONG) {
             probe_emergency(&state);
             if (connected) {
