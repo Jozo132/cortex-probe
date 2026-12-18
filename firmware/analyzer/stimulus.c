@@ -85,7 +85,7 @@ static uint16_t start(probe_gpio_lease *lease, uint32_t mask, uint32_t count, ui
     sm_config_set_wrap(&config, job.engine.offset, job.engine.offset + PROGRAM_HALT);
     sm_config_set_clkdiv_int_frac8(&config, divisor / 256, (uint8_t)divisor);
     pio_sm_init(pio, sm, job.engine.offset, &config);
-    pio_sm_set_pindirs_with_mask(pio, sm, 0, 0xffffu);
+    pio_sm_set_pindirs_with_mask(pio, sm, 0, mask);
     pio_sm_set_pins_with_mask(pio, sm, job.patterns[0] & mask, mask);
     job.tx_stall = UINT32_C(1) << (PIO_FDEBUG_TXSTALL_LSB + sm);
     pio->fdebug = job.tx_stall;
