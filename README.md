@@ -148,6 +148,7 @@ The probe exposes three USB functions:
 | Master CDC | Control the probe, query capabilities, run experiments, and retrieve captures through the CLI or SDK. |
 | Tunnel CDC | Exercise a separate serial data path using the implemented software loopback. |
 | CMSIS-DAP v2 | Connect standard SWD tools such as OpenOCD and GDB. |
+| WCH SWIO | Program and debug a CH32V003 via the RP2350's native SWIO backend and minichlink. [WCH fixture and commands](docs/hardware-testing-runbook.md#ch32v003f4p6-quick-start) |
 
 With the probe firmware already installed, you can inspect a connected probe from Linux:
 

@@ -47,3 +47,37 @@ node scripts/ci.cjs firmware
 ```
 
 [WCH QingKeV2 Microprocessor Debug Manual](https://github.com/openwch/ch32v003/blob/main/RISC-V%20QingKeV2%20Microprocessor%20Debug%20Manual.pdf)
+
+## Ardulink flash and GDB qualification
+
+Same fixture, with `blackpill-wch-swio` build `wch-swio-standard` loaded
+from the serial-matched RP2350 BOOTSEL volume. Its UF2 SHA-256 was
+`8c21cb9ce28a1117708bc85a0a1ae22c89a272ab6bb5b7c35f34380e66e1e0f9`.
+The Linux host used minichlink at upstream revision
+`ea8b51574c3a09bee56667cc07f9f6cfd9f1f204`.
+
+| Check | Observation |
+| --- | --- |
+| Standard client | minichlink selected the Ardulink Tunnel and reported CH32V003, 16 KiB flash and part type `00-31-05-00` |
+| Flash and reboot | Programmed 192 bytes from `0x08000000`, verified the full written range byte-for-byte, and rebooted |
+| GDB | Connected on TCP 3333, read PC and GPRs, read boot signature `0x12345678` at SRAM address `0x20000000`, single-stepped in the boot alias and detached |
+| Tunnel ownership | Split requests and partial-frame timeout passed. Master disconnect preserved Tunnel ownership. STOP, release, disconnect and 30-second inactivity returned GP16 to a passive, unowned input |
+| Probe LEDs | Previous firmware drove GP24 and GP25 high in Replay. The active-high profile drove both low at idle after release, disconnect and expiry |
+| Master/Tunnel compatibility | Master `swio-info` passed. Tunnel software loopback returned 256 bytes |
+| Local regression | 33 native and 210 host tests passed. Firmware CI built and validated four profile images |
+
+The test image's SHA-256 was
+`b584f32e6c31e294cb789fc5fc543bc1417f8d327ae27c1a75fbbf14b6e38172`.
+It writes the SRAM boot signature and runs an increment loop. It remains
+on the target. The hart was left running with GP16 released and both LED outputs low. GDB symbols used the address-zero flash alias. A direct GDB
+register assignment through the tested upstream stub did not take effect.
+The bench qualified register reads, stepping and detach through GDB, and
+byte-for-byte flash programming through minichlink's programmer command.
+
+```sh
+node host/cli/cortex-probe.js --serial 22FAAD0DBB8CB83E program build/wch-swio-standard/fixture.bin
+node host/cli/cortex-probe.js --serial 22FAAD0DBB8CB83E debug
+gdb-multiarch build/wch-swio-standard/fixture-alias.elf -ex 'target remote localhost:3333'
+```
+
+[Upstream Ardulink client](https://github.com/cnlohr/ch32fun/blob/ea8b51574c3a09bee56667cc07f9f6cfd9f1f204/minichlink/ardulink.c)

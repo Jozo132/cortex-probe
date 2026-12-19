@@ -42,7 +42,7 @@ static bool write_register(uint8_t address, uint32_t value) {
     return transfer(true, address, &value);
 }
 
-static uint16_t attach(probe_resources *resources, uint8_t *reply, uint32_t *size) {
+uint16_t probe_wch_swio_begin(probe_resources *resources, uint32_t registers[3]) {
     const probe_claim claims[] = {{RES_DEBUG, 0, true}, {RES_GPIO, SWIO_PIN, true}};
     if (!probe_pio_dma_claim(resources, &engine, SWIO_OWNER, &probe_wch_swio_program, 1, 0,
                              claims, sizeof claims / sizeof claims[0])) return STATUS_CONFLICT;
@@ -89,20 +89,32 @@ static uint16_t attach(probe_resources *resources, uint8_t *reply, uint32_t *siz
     if ((capability >> 16) != 1 || !(capability & 0x400) ||
         (config_readback & 0x1f00) != 0x400 ||
         (dmstatus & 0x8f) != 0x82) return STATUS_SWIO_NO_RESPONSE;
-    probe_put32(reply, capability);
-    probe_put32(reply + 4, config_readback);
-    probe_put32(reply + 8, dmstatus);
-    *size = 12;
+    registers[0] = capability;
+    registers[1] = config_readback;
+    registers[2] = dmstatus;
     return 0;
+}
+
+uint16_t probe_wch_swio_transfer(bool write, uint8_t address, uint32_t *value) {
+    if (address > 0x7f) return STATUS_INVALID;
+    if (!engine.pio) return STATUS_DENIED;
+    return transfer(write, address, value) ? 0 : STATUS_SWIO_TIMEOUT;
 }
 
 uint16_t probe_wch_swio_command(probe_session *session, const probe_packet *request,
                                 uint8_t *reply, uint32_t *size) {
-    if (request->command == CMD_SWIO_BEGIN) return attach(&session->resources, reply, size);
-    if (!engine.pio) return STATUS_DENIED;
+    if (request->command == CMD_SWIO_BEGIN) {
+        uint32_t registers[3];
+        uint16_t status = probe_wch_swio_begin(&session->resources, registers);
+        if (status) return status;
+        for (size_t i = 0; i < 3; ++i) probe_put32(reply + 4 * i, registers[i]);
+        *size = 12;
+        return 0;
+    }
     bool write = request->size == 5;
     uint32_t value = write ? probe_get32(request->payload + 1) : 0;
-    if (!transfer(write, request->payload[0], &value)) return STATUS_SWIO_TIMEOUT;
+    uint16_t status = probe_wch_swio_transfer(write, request->payload[0], &value);
+    if (status) return status;
     if (!write) {
         probe_put32(reply, value);
         *size = 4;

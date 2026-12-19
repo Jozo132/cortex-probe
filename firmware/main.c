@@ -12,6 +12,7 @@
 #include "safety/progress_watchdog.h"
 #include "usb/dap.h"
 #if PROBE_PROFILE_WCH_SWIO
+#include "swio/ardulink.h"
 #include "swio/wch.h"
 #endif
 #if PROBE_PROFILE_CONNECTED
@@ -204,6 +205,7 @@ static void quiesce(probe_resources *resources) {
 #endif
     probe_macro_cancel(resources);
 #if PROBE_PROFILE_WCH_SWIO
+    probe_ardulink_reset();
     probe_wch_swio_release(resources);
 #endif
 #if PROBE_PROFILE_CONNECTED
@@ -221,8 +223,11 @@ static void signal_event(unsigned event, uint64_t now) {
 }
 
 static void master_closed(bool usb_unmounted) {
-    if (usb_unmounted || !state.session.dap_owned) probe_release_state(&state);
-    else probe_macro_cancel(&state.session.resources);
+    if (usb_unmounted || (!state.session.dap_owned && !state.session.swio_tunnel_owned)) {
+        probe_release_state(&state);
+    } else if (state.session.dap_owned) {
+        probe_macro_cancel(&state.session.resources);
+    }
     tud_cdc_n_read_flush(MASTER);
     tud_cdc_n_write_clear(MASTER);
     rx.used = 0;
@@ -246,6 +251,10 @@ void tud_cdc_line_state_cb(uint8_t interface, bool dtr, bool rts) {
         master_closed(false);
         master_was_connected = false;
     } else if (!dtr && interface == TUNNEL) {
+#if PROBE_PROFILE_WCH_SWIO
+        if (state.session.swio_tunnel_owned) probe_release_state(&state);
+        else probe_ardulink_reset();
+#endif
 #if PROBE_RUNTIME_PINOUT
         esp_uart_close();
 #endif
@@ -355,6 +364,14 @@ static void module_tunnel(void) {
 #endif
 
 static void tunnel_service(void) {
+#if PROBE_PROFILE_WCH_SWIO
+    if (!state.session.loopback) {
+        if (!bootsel_deadline && probe_ardulink_service(&state, TUNNEL, time_us_64())) {
+            board_activity_pulse(time_us_64());
+        }
+        return;
+    }
+#endif
 #if PROBE_RUNTIME_PINOUT
     if (esp_uart_service()) return;
 #endif

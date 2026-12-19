@@ -94,12 +94,29 @@ node host/cli/cortex-probe.js --serial "$serial" swio-info
 ```
 
 The smoke test checks the WCH serial interface and Debug Module, then
-releases GP16. It does not halt the hart or program target flash. The
-[protocol reference](protocol.md) describes raw register access. Use an
-explicitly selected probe with the verified SWIO wiring before running
-debug operations that change target state. See the [CH32V003 bench
-results](../evidence/ch32v003/wch-swio.md) for the qualified fixture and
-observed register values.
+releases GP16. The WCH profile defaults to active-high onboard LEDs.
+On an existing CMake cache that used active-low LEDs, configure explicitly
+with `-DPROBE_LED1_ACTIVE=1 -DPROBE_LED2_ACTIVE=1`.
+
+Use minichlink from ch32fun on PATH or in `build-deps/minichlink/minichlink`.
+Pass `--minichlink /path/to/minichlink` to select a specific copy. The CLI selects the Tunnel port from
+the probe serial. Program a raw CH32V003 binary at `0x08000000`. The CLI
+checks the part, verifies the programmed range byte-for-byte, and then
+reboots the target.
+
+```sh
+node host/cli/cortex-probe.js --serial "$serial" program firmware.bin
+node host/cli/cortex-probe.js --serial "$serial" debug
+# Open a second terminal for GDB.
+gdb-multiarch firmware.elf -ex 'target remote localhost:3333'
+```
+
+Tools can also connect directly using `minichlink -C ardulink -c "$tunnel"`.
+Connect GDB to the port printed by minichlink, which is 3333 in the
+qualified version.
+The [protocol reference](protocol.md) describes the two USB interfaces.
+See the [CH32V003 bench results](../evidence/ch32v003/wch-swio.md) for the
+qualified fixture and observed register values.
 
 ### MM32F0010A1T quick start
 

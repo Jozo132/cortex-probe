@@ -17,6 +17,7 @@ import { characterize } from "./characterize.js";
 
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
 Commands: list, info, capabilities, swio-info, self-test, diagnostics, gpio D0..D15,
+          program IMAGE.bin [--minichlink PATH], debug [--minichlink PATH],
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
           stop, recover, bootsel --yes, capture [self-test | packed-self-test] [--vcd PATH],
           pinout-evidence PATH, pinout-walk PATH, characterize --suite all|gpio|exti|timers|uart|spi|i2c|adc|dma|cpu|system|safety|async,
@@ -55,15 +56,20 @@ async function main() {
         vid: { type: "string" }, pid: { type: "string" }, "tunnel-port": { type: "string" },
         human: { type: "boolean" }, yes: { type: "boolean" }, vcd: { type: "string" },
         suite: { type: "string" }, seed: { type: "string" }, repeat: { type: "string" }, evidence: { type: "string" },
-        direction: { type: "string" }
+        direction: { type: "string" }, minichlink: { type: "string" }
     } });
     const [command, argument, ...extra] = positionals;
     if (values.help || !command) return console.log(usage);
     if (command === "modules") return (await import("./modules.js")).moduleCommand(argument, extra, values);
     if (command === "hil" && argument) return (await import("./modules.js")).hilCommand(argument, extra, values);
     if (command === "io") return (await import("./io.js")).ioCommand(argument, extra, values);
-    if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence", "pinout-walk"].includes(command))) throw new Error(usage);
+    if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence", "pinout-walk", "program"].includes(command))) throw new Error(usage);
     if (values.port && values.serial) throw new Error("Choose either --serial or --port");
+    if (values.minichlink !== undefined && !["program", "debug"].includes(command)) throw new Error(usage);
+    if (command === "program" || command === "debug") {
+        if (command === "program" && !argument) throw new Error(usage);
+        return (await import("./wch.js")).wchCommand(values, command, argument);
+    }
     if (command === "characterize") return characterize(values);
     if (values.vcd !== undefined && (command !== "capture" || !values.vcd || argument === "packed-self-test")) throw new Error(usage);
     if (command === "list") return console.log(JSON.stringify(await listProbes(values), null, 2));
@@ -75,7 +81,7 @@ async function main() {
         if (!result.complete) process.exitCode = 1;
         return console.log(JSON.stringify({ ...result, source: evidence.source, physicalVerification: false, targetOperationsAuthorized: false }, null, 2));
     }
-    if (["program", "debug", "hil"].includes(command)) throw new Error(`${command} is unavailable on the target-free prototype`);
+    if (command === "hil") throw new Error(`${command} is unavailable on the target-free prototype`);
     if (!["info", "capabilities", "swio-info", "self-test", "diagnostics", "gpio", "tunnel", "timing", "hardware-self-test", "report", "stop", "recover", "bootsel", "capture"].includes(command) ||
         (command === "capture" && argument && !["self-test", "packed-self-test"].includes(argument))) {
         throw new Error(usage);

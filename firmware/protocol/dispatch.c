@@ -63,7 +63,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"runtimePinout\":" PINOUT_CONFIGURED ",\"routedStimulus\":" ROUTED_DRIVE_CONFIGURED ","
     "\"receiverPolicy\":" PINOUT_CONFIGURED
 #if PROBE_PROFILE_WCH_SWIO
-    ",\"wchSwio\":true"
+    ",\"wchSwio\":true,\"wchSwioArdulink\":true"
 #endif
     "}";
 
@@ -536,7 +536,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     }
                 } else if ((request->size != 1 && request->size != 5) || request->payload[0] > 0x7f) {
                     status = STATUS_INVALID;
-                } else if (session->stopped || session->dap_owned || session->mode != PROBE_COOPERATIVE ||
+                } else if (session->stopped || session->dap_owned || session->swio_tunnel_owned ||
+                           session->mode != PROBE_COOPERATIVE ||
                            probe_deadline_reached(session, now)) {
                     status = STATUS_DENIED;
                 } else {
@@ -725,7 +726,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 } else if (request->command == CMD_RECOVER) {
                     probe_release_state(state);
                     session->stopped = false;
-                } else if (session->mode != PROBE_OBSERVE && session->mode != PROBE_COOPERATIVE) {
+                } else if (session->swio_tunnel_owned ||
+                           (session->mode != PROBE_OBSERVE && session->mode != PROBE_COOPERATIVE)) {
                     status = STATUS_DENIED;
                 } else {
                     probe_renew(session, now);

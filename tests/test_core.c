@@ -505,6 +505,12 @@ static void check_swio_dispatch(void) {
     assert(!dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)));
     assert(state.session.resources.driver[16] == 23);
     assert(dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)) == STATUS_DENIED);
+    state.session.swio_tunnel_owned = true;
+    assert(dispatch(&state, CMD_SWIO_TRANSFER, read, sizeof(read)) == STATUS_DENIED);
+    assert(dispatch(&state, CMD_KEEPALIVE, NULL, 0) == STATUS_DENIED);
+    assert(!dispatch(&state, CMD_RELEASE, NULL, 0));
+    assert(!state.session.swio_tunnel_owned && !state.session.resources.driver[16]);
+    assert(!dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)));
     assert(dispatch(&state, CMD_SWIO_TRANSFER, bad_address, sizeof(bad_address)) == STATUS_INVALID);
     assert(!dispatch(&state, CMD_SWIO_TRANSFER, read, sizeof(read)));
     mock_swio_failure = STATUS_SWIO_TIMEOUT;
