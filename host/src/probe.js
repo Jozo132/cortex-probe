@@ -42,6 +42,14 @@ function macroWord(value) {
     return value;
 }
 
+/** @param {number} address */
+function swioAddress(address) {
+    if (!Number.isInteger(address) || address < 0 || address > 0x7f) {
+        throw new RangeError("SWIO register address must be in 0x00–0x7f");
+    }
+    return address;
+}
+
 /** @param {number} kind @param {string} name @param {number} [length] */
 function benchRecord(kind, name, length = 20) {
     if ((kind !== 1 && kind !== 2) || typeof name !== "string" || !/^[a-zA-Z0-9_-]{1,15}$/.test(name))
@@ -163,6 +171,37 @@ export class CortexProbe extends EventEmitter {
         this.#terminate(new Error("Probe closed"));
         await this.transport.close();
     }
+
+    swio = {
+        /** @param {{watchdogMs?: number}} [options] */
+        begin: async ({ watchdogMs = 1000 } = {}) => {
+            if (!Number.isInteger(watchdogMs) || watchdogMs < 250 || watchdogMs > 30000) {
+                throw new RangeError("SWIO watchdog must be in 250–30000 ms");
+            }
+            const data = Buffer.alloc(4);
+            data.writeUInt32LE(watchdogMs);
+            const reply = await this.request(0x0420, data);
+            if (reply.length !== 12) throw new Error("Invalid SWIO begin reply");
+            return { capability: reply.readUInt32LE(0), config: reply.readUInt32LE(4), dmstatus: reply.readUInt32LE(8) };
+        },
+        /** @param {number} address */
+        read: async address => {
+            const reply = await this.request(0x0421, Uint8Array.of(swioAddress(address)));
+            if (reply.length !== 4) throw new Error("Invalid SWIO read reply");
+            return reply.readUInt32LE(0);
+        },
+        /** @param {number} address @param {number} value */
+        write: async (address, value) => {
+            if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+                throw new RangeError("SWIO register value must be an unsigned 32-bit integer");
+            }
+            const data = Buffer.alloc(5);
+            data[0] = swioAddress(address);
+            data.writeUInt32LE(value, 1);
+            const reply = await this.request(0x0421, data);
+            if (reply.length !== 0) throw new Error("Invalid SWIO write reply");
+        }
+    };
 
     /** @param {number} command @param {Uint8Array} [payload] @param {{timeoutMs?: number, signal?: AbortSignal}} [options]
      * @returns {Promise<Buffer>} */
@@ -313,7 +352,8 @@ export class CortexProbe extends EventEmitter {
         },
         selfTest: async () => {
             const identity = await this.system.info();
-            if (!["blackpill-standalone", "blackpill-bluepill-profile-a", "blackpill-connected"].includes(identity.profile)) {
+            if (!["blackpill-standalone", "blackpill-bluepill-profile-a", "blackpill-connected", "blackpill-wch-swio"]
+                .includes(identity.profile)) {
                 throw new Error("Unknown probe profile; internal diagnostics are disabled");
             }
             const connected = identity.profile !== "blackpill-standalone";

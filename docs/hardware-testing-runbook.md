@@ -73,12 +73,33 @@ JS
 | MM32F0010A1T, TSSOP20, isolated 3.3 V harness | MM32 SRAM replay and the focused cases below | CPU, registers, timer and UART routes, receiver inputs, flash and timing |
 | STM32F103C8 Profile A | Confirm the original A mapping and observer image | F103 characterization and the forward carrier fixture |
 | STM32F103C8 Profile A2 | Confirm the A2 mapping, target UID and fixture image | Module input capture, feedback, and forward carrier tests |
+| CH32V003F4P6, TSSOP20 | [Identify the WCH SWIO fixture and read its debug status](#ch32v003f4p6-quick-start) | Native WCH serial debug transport |
 | Unwired RP2350 | Confirm an unwired board and inspect its capabilities | Native module lifecycle and loopback fixtures designated for use without a target |
 
 Profile A2 moves GP11 from PB6 to PB1. Use the correct profile-specific
 policy and fixture. A harness with a power stage, motor, external driver,
 or a different supply needs its own qualified setup before reusing a test
 that drives lines. Preserve SWD and any reset lines in all target pin writes.
+
+### CH32V003F4P6 quick start
+
+Build the probe with `-DPROBE_PROFILE=blackpill-wch-swio`. The fixture shares
+3.3 V and ground and connects RP2350 GP16 to SWIO on PD1 (package pin 18)
+through 470 Ω. GP22 connects to PD7/NRST (package pin 4). The SWIO commands
+use GP16 only. The profile keeps ARM SWD and JTAG target driving disabled.
+
+```sh
+node host/cli/cortex-probe.js --serial "$serial" info
+node host/cli/cortex-probe.js --serial "$serial" swio-info
+```
+
+The smoke test checks the WCH serial interface and Debug Module, then
+releases GP16. It does not halt the hart or program target flash. The
+[protocol reference](protocol.md) describes raw register access. Use an
+explicitly selected probe with the verified SWIO wiring before running
+debug operations that change target state. See the [CH32V003 bench
+results](../evidence/ch32v003/wch-swio.md) for the qualified fixture and
+observed register values.
 
 ### MM32F0010A1T quick start
 

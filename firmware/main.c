@@ -11,6 +11,9 @@
 #include "protocol/dispatch.h"
 #include "safety/progress_watchdog.h"
 #include "usb/dap.h"
+#if PROBE_PROFILE_WCH_SWIO
+#include "swio/wch.h"
+#endif
 #if PROBE_PROFILE_CONNECTED
 #include "analyzer/cnc_run.h"
 #include "analyzer/stimulus.h"
@@ -74,6 +77,9 @@ static probe_state state = {.gpio_status = board_gpio_status,
     .internal_test = probe_internal_test, .platform_report = probe_platform_report,
     .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce,
     .macro_command = probe_macro_command, .macro_active = probe_macro_active
+#if PROBE_PROFILE_WCH_SWIO
+    , .swio_command = probe_wch_swio_command
+#endif
 #if PROBE_RUNTIME_PINOUT
         , .runtime_pinout = true, .open_drain_reset = open_drain_reset, .pinout_routes = probe_swd_master_routes, .set_receiver_policy = probe_swd_master_receiver_policy,
             .pinout_swdio = 16, .pinout_swclk = 17
@@ -197,6 +203,9 @@ static void quiesce(probe_resources *resources) {
     esp_uart_close();
 #endif
     probe_macro_cancel(resources);
+#if PROBE_PROFILE_WCH_SWIO
+    probe_wch_swio_release(resources);
+#endif
 #if PROBE_PROFILE_CONNECTED
     probe_motion_cancel();
     probe_swd_master_reset();

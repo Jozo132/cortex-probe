@@ -30,6 +30,8 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `0405` | SWD_CLOCK | `clock_hz:u32` | empty; with `swdAdaptiveClock`, updates the active Master SWD PIO clock, 1,000-5,000,000 Hz |
 | `0410` | JTAG_BEGIN | `watchdog_ms:u32 [half_period_us:u32]` or `watchdog_ms:u32 zero:u32 clock_hz:u32` | empty; legacy timing maps to PIO frequency as for SWD; the 12-byte form requires `jtagPioClock` |
 | `0411` | JTAG_SEQUENCE | encoded JTAG sequences | captured bits in sequence order |
+| `0420` | SWIO_BEGIN | `watchdog_ms:u32` (250–30000) | `capability:u32 config:u32 dmstatus:u32` |
+| `0421` | SWIO_TRANSFER | read `address:u8` or write `address:u8 value:u32` | read `value:u32` or empty write reply |
 | `0500` | TIMING_START | 1-16 increasing `offset_us:u32` values in 0-1000000 | empty; schedules internal ticks with a 1000 us lead |
 | `0501` | TIMING_READ | empty | `total:u8 completed:u8` followed by `completed` pairs of `scheduled_us:u64 serviced_us:u64` |
 | `0502` | TIMING_CANCEL | empty | empty; discards the internal schedule and results |
@@ -42,13 +44,15 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `0606` | CAPTURE_RLE_READ | `sample_offset:u16 max_runs:u16` | `next_offset:u16` followed by `length:u16 value:u16` pairs |
 | `0700` | LOOPBACK | enabled `u8`, 0 or 1 | empty; affects only Tunnel CDC traffic |
 | `0800` | AUTHORIZE | `mode:u8 watchdog_ms:u32` | empty; only Observe and 250-30000 ms accepted |
-| `0801` | KEEPALIVE | empty | empty; renews active Observe or SWD deadline |
+| `0801` | KEEPALIVE | empty | empty; renews active Observe or Cooperative deadline |
 | `0802` | RELEASE | empty | empty; clears leases without clearing stop |
 | `0803` | STOP | empty | empty; latches emergency stop and releases leases |
 | `0804` | RECOVER | empty | empty; clears stop and returns to inactive state |
 | `0A00` | ENTER_ROM_BOOTSEL | exact ASCII `BOOTSEL` (7 bytes, no terminator) | empty; acknowledges an impending USB disconnect |
 
-Modes: `0` inactive/Replay, `1` Observe, `2` Cooperative, `3` Isolated. Only explicit keepalive or Observe reauthorization renews the lease. The SWD command opens Cooperative mode; generic authorization still accepts only Observe. Events are best-effort, with one latest timestamp per kind; they may be coalesced or dropped on disconnect. The timestamps use the probe's boot-relative monotonic microsecond counter, not a calibrated measurement of a physical edge. `DIAGNOSTICS` includes its own invocation in `requests`.
+Modes: `0` inactive/Replay, `1` Observe, `2` Cooperative, `3` Isolated. Only explicit keepalive or Observe reauthorization renews the lease. Debug begin commands open Cooperative mode. Generic authorization accepts only Observe. Events are best-effort, with one latest timestamp per kind; they may be coalesced or dropped on disconnect. The timestamps use the probe's boot-relative monotonic microsecond counter, not a calibrated measurement of a physical edge. `DIAGNOSTICS` includes its own invocation in `requests`.
+
+The `wchSwio` capability enables native WCH SDI on GP16 with the `blackpill-wch-swio` profile. The profile uses GP16 connected to CH32V003 PD1 through 470 Ω at 3.3 V. SWIO_BEGIN resets the serial link, enables target replies and activates and validates the RISC-V Debug Module. SWIO_TRANSFER takes a 7-bit debug-register address. A write reply confirms transmission because SDI has no write acknowledgment. Release, stop, watchdog expiry, USB disconnect and ROM entry return GP16 to a passive input and free the PIO state machine. SWIO status `6` means the line or target responses failed attach validation. Status `7` means the PIO transfer exceeded its 250 µs software deadline. Either error tears down the lease. Reset on GP22 is outside this interface. The host SDK exposes `probe.swio.begin`, `probe.swio.read` and `probe.swio.write`. Use `probe.safety.release()` or close the connection when finished.
 
 SWD is a raw target debug interface and can modify target memory, including flash control registers. It is not a target-specific safety policy. It requires independently confirmed SWD wiring and a compatible powered target; there is no voltage sensing or isolation. SWD result codes are `0` OK, `1` WAIT, `2` FAULT, `3` bad ACK, `4` parity error, `5` I/O error, `6` invalid, `7` denied, and `8` no usable response. Code 8 means all-zero or all-one ACK bits; this heuristic cannot distinguish an absent target from stuck lines or a distorted response. Code 8 is counted in the existing bad-ACK statistic. AP reads are posted: the host must read DP RDBUFF to obtain the value. Each transfer releases SWDIO and SWCLK to inputs. Release, disconnect, expiry, STOP and BOOTSEL release ownership; a transfer already in progress completes before foreground teardown. NRST is not driven by these commands.
 

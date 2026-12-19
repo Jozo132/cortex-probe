@@ -16,7 +16,7 @@ import { captureResult, checkPackedCapture } from "./capture-check.js";
 import { characterize } from "./characterize.js";
 
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
-Commands: list, info, capabilities, self-test, diagnostics, gpio D0..D15,
+Commands: list, info, capabilities, swio-info, self-test, diagnostics, gpio D0..D15,
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
           stop, recover, bootsel --yes, capture [self-test | packed-self-test] [--vcd PATH],
           pinout-evidence PATH, pinout-walk PATH, characterize --suite all|gpio|exti|timers|uart|spi|i2c|adc|dma|cpu|system|safety|async,
@@ -76,7 +76,7 @@ async function main() {
         return console.log(JSON.stringify({ ...result, source: evidence.source, physicalVerification: false, targetOperationsAuthorized: false }, null, 2));
     }
     if (["program", "debug", "hil"].includes(command)) throw new Error(`${command} is unavailable on the target-free prototype`);
-    if (!["info", "capabilities", "self-test", "diagnostics", "gpio", "tunnel", "timing", "hardware-self-test", "report", "stop", "recover", "bootsel", "capture"].includes(command) ||
+    if (!["info", "capabilities", "swio-info", "self-test", "diagnostics", "gpio", "tunnel", "timing", "hardware-self-test", "report", "stop", "recover", "bootsel", "capture"].includes(command) ||
         (command === "capture" && argument && !["self-test", "packed-self-test"].includes(argument))) {
         throw new Error(usage);
     }
@@ -114,6 +114,19 @@ async function main() {
         switch (command) {
             case "info": result = await probe.system.info(); break;
             case "capabilities": result = await probe.system.capabilities(); break;
+            case "swio-info": {
+                const registers = await probe.swio.begin();
+                try {
+                    if (await probe.swio.read(0x7c) !== registers.capability) {
+                        throw new Error("SWIO capability register changed after attach");
+                    }
+                    result = Object.fromEntries(Object.entries(registers).map(([name, value]) =>
+                        [name, `0x${value.toString(16).padStart(8, "0")}`]));
+                } finally {
+                    await probe.safety.release();
+                }
+                break;
+            }
             case "diagnostics": result = await probe.system.diagnostics(); break;
             case "hardware-self-test": {
                 const internal = await probe.diagnostics.selfTest();

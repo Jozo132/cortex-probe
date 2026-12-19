@@ -14,6 +14,7 @@ enum {
     CMD_RECEIVER_POLICY_SET, CMD_RECEIVER_POLICY_GET, CMD_OPEN_DRAIN_RESET,
     CMD_SWD_BEGIN = 0x0400, CMD_SWD_SELECT, CMD_SWD_TRANSFER, CMD_SWD_STATS, CMD_SWD_BATCH, CMD_SWD_CLOCK,
     CMD_JTAG_BEGIN = 0x0410, CMD_JTAG_SEQUENCE,
+    CMD_SWIO_BEGIN = 0x0420, CMD_SWIO_TRANSFER,
     CMD_TIMING_START = 0x0500, CMD_TIMING_READ, CMD_TIMING_CANCEL,
     CMD_CAPTURE_START = 0x0600, CMD_CAPTURE_STATUS, CMD_CAPTURE_READ, CMD_CAPTURE_CANCEL,
     CMD_CAPTURE_PACKED_READ, CMD_CAPTURE_LIMITS, CMD_CAPTURE_RLE_READ,
@@ -36,7 +37,8 @@ enum {
     CMD_LOOPBACK = 0x0700, CMD_AUTHORIZE = 0x0800,
     CMD_KEEPALIVE, CMD_RELEASE, CMD_STOP, CMD_RECOVER, CMD_BOOTSEL = 0x0a00, CMD_EVENT = 0x00f0
 };
-enum { STATUS_INVALID = 1, STATUS_VERSION, STATUS_UNSUPPORTED, STATUS_DENIED, STATUS_CONFLICT };
+enum { STATUS_INVALID = 1, STATUS_VERSION, STATUS_UNSUPPORTED, STATUS_DENIED, STATUS_CONFLICT,
+       STATUS_SWIO_NO_RESPONSE, STATUS_SWIO_TIMEOUT };
 enum { PINOUT_NAME_BYTES = 32, PINOUT_CHANNELS = 16, PINOUT_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_CHANNELS };
 
 typedef struct {
@@ -75,6 +77,7 @@ typedef struct {
     size_t (*cpu_activity)(uint8_t *data);
     uint16_t (*capture_command)(probe_resources *, const probe_packet *, uint8_t *, size_t, uint32_t *);
     uint16_t (*swd_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
+    uint16_t (*swio_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *);
     void (*quiesce)(probe_resources *);
 } probe_state;
 

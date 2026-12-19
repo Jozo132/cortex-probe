@@ -1,0 +1,111 @@
+#include "wch.h"
+
+#include "hardware/clocks.h"
+#include "pico/stdlib.h"
+#include "resource/pio_dma.h"
+#include "swio.pio.h"
+
+enum {
+    SWIO_PIN = PROBE_WCH_SWIO_PIN, SWIO_OWNER = 23, PIO_HZ = 10000000,
+    TRANSFER_TIMEOUT_US = 250, LINE_RESET_US = 40,
+    DM_CONTROL = 0x10, DM_STATUS = 0x11, SDI_CAPABILITY = 0x7c,
+    SDI_CONFIG = 0x7d, SDI_SHADOW_CONFIG = 0x7e
+};
+static const uint32_t sdi_output_enable = UINT32_C(0x5aa50400);
+static probe_pio_dma engine;
+
+void probe_wch_swio_release(probe_resources *resources) {
+    if (!engine.pio) return;
+    gpio_set_oeover(SWIO_PIN, GPIO_OVERRIDE_LOW);
+    gpio_init(SWIO_PIN);
+    gpio_disable_pulls(SWIO_PIN);
+    probe_pio_dma_release(resources, &engine);
+}
+
+static bool transfer(bool write, uint8_t address, uint32_t *value) {
+    PIO pio = engine.pio;
+    uint sm = engine.sms[0];
+    pio_sm_put(pio, sm, UINT32_C(0x100) | ((uint32_t)address << 1) | write);
+    if (write) pio_sm_put(pio, sm, *value);
+
+    uint64_t deadline = time_us_64() + TRANSFER_TIMEOUT_US;
+    while (pio_sm_is_rx_fifo_empty(pio, sm)) {
+        if (time_us_64() >= deadline) return false;
+        tight_loop_contents();
+    }
+    uint32_t reply = pio_sm_get(pio, sm);
+    if (!write) *value = reply;
+    return true;
+}
+
+static bool write_register(uint8_t address, uint32_t value) {
+    return transfer(true, address, &value);
+}
+
+static uint16_t attach(probe_resources *resources, uint8_t *reply, uint32_t *size) {
+    const probe_claim claims[] = {{RES_DEBUG, 0, true}, {RES_GPIO, SWIO_PIN, true}};
+    if (!probe_pio_dma_claim(resources, &engine, SWIO_OWNER, &probe_wch_swio_program, 1, 0,
+                             claims, sizeof claims / sizeof claims[0])) return STATUS_CONFLICT;
+
+    gpio_init(SWIO_PIN);
+    gpio_pull_up(SWIO_PIN);
+    gpio_set_drive_strength(SWIO_PIN, GPIO_DRIVE_STRENGTH_2MA);
+    gpio_put(SWIO_PIN, false);
+    gpio_set_oeover(SWIO_PIN, GPIO_OVERRIDE_NORMAL);
+    busy_wait_us_32(5);
+    if (!gpio_get(SWIO_PIN)) return STATUS_SWIO_NO_RESPONSE;
+
+    // The reset pulse only drives low.
+    gpio_set_dir(SWIO_PIN, GPIO_OUT);
+    busy_wait_us_32(LINE_RESET_US);
+    gpio_set_dir(SWIO_PIN, GPIO_IN);
+    busy_wait_us_32(5);
+
+    PIO pio = engine.pio;
+    uint sm = engine.sms[0];
+    pio_sm_config config = probe_wch_swio_program_get_default_config(engine.offset);
+    sm_config_set_in_pins(&config, SWIO_PIN);
+    sm_config_set_set_pins(&config, SWIO_PIN, 1);
+    sm_config_set_sideset_pins(&config, SWIO_PIN);
+    sm_config_set_out_shift(&config, false, false, 32);
+    sm_config_set_in_shift(&config, false, false, 32);
+    uint32_t divider = ((uint64_t)clock_get_hz(clk_sys) * 256 + PIO_HZ / 2) / PIO_HZ;
+    sm_config_set_clkdiv_int_frac8(&config, divider >> 8, (uint8_t)divider);
+    pio_sm_init(pio, sm, engine.offset, &config);
+    pio_sm_set_pins_with_mask(pio, sm, 0, 1u << SWIO_PIN);
+    pio_sm_set_consecutive_pindirs(pio, sm, SWIO_PIN, 1, false);
+    pio_gpio_init(pio, SWIO_PIN);
+    pio_sm_set_enabled(pio, sm, true);
+
+    uint32_t capability, config_readback, dmstatus;
+    if (!write_register(SDI_SHADOW_CONFIG, sdi_output_enable) ||
+        !write_register(SDI_CONFIG, sdi_output_enable) ||
+        !write_register(DM_CONTROL, 1) ||
+        !transfer(false, SDI_CAPABILITY, &capability) ||
+        !transfer(false, SDI_CONFIG, &config_readback) ||
+        !transfer(false, DM_STATUS, &dmstatus)) return STATUS_SWIO_TIMEOUT;
+
+    // Validate independent link-layer and debug-module fields before leasing SWIO.
+    if ((capability >> 16) != 1 || !(capability & 0x400) ||
+        (config_readback & 0x1f00) != 0x400 ||
+        (dmstatus & 0x8f) != 0x82) return STATUS_SWIO_NO_RESPONSE;
+    probe_put32(reply, capability);
+    probe_put32(reply + 4, config_readback);
+    probe_put32(reply + 8, dmstatus);
+    *size = 12;
+    return 0;
+}
+
+uint16_t probe_wch_swio_command(probe_session *session, const probe_packet *request,
+                                uint8_t *reply, uint32_t *size) {
+    if (request->command == CMD_SWIO_BEGIN) return attach(&session->resources, reply, size);
+    if (!engine.pio) return STATUS_DENIED;
+    bool write = request->size == 5;
+    uint32_t value = write ? probe_get32(request->payload + 1) : 0;
+    if (!transfer(write, request->payload[0], &value)) return STATUS_SWIO_TIMEOUT;
+    if (!write) {
+        probe_put32(reply, value);
+        *size = 4;
+    }
+    return 0;
+}

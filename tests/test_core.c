@@ -475,6 +475,43 @@ static void check_swd_dispatch(void) {
 
 static unsigned quiesce_calls;
 
+static uint16_t mock_swio_failure;
+
+static uint16_t mock_swio(probe_session *session, const probe_packet *request, uint8_t *data,
+                          uint32_t *size) {
+    (void)data;
+    (void)size;
+    assert(session->mode == PROBE_COOPERATIVE);
+    if (request->command == CMD_SWIO_BEGIN) {
+        const probe_claim pin = {RES_GPIO, 16, true};
+        assert(probe_claim_resources(&session->resources, 23, &pin, 1));
+    }
+    return mock_swio_failure;
+}
+
+static void check_swio_dispatch(void) {
+    probe_state state = {0};
+    const uint8_t watchdog[] = {250, 0, 0, 0};
+    const uint8_t read[] = {0x11};
+    const uint8_t bad_address[] = {0x80};
+    assert(dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)) == STATUS_UNSUPPORTED);
+    state.swio_command = mock_swio;
+    assert(dispatch(&state, CMD_SWIO_TRANSFER, read, sizeof(read)) == STATUS_DENIED);
+    assert(dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog) - 1) == STATUS_INVALID);
+    mock_swio_failure = STATUS_SWIO_NO_RESPONSE;
+    assert(dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)) == STATUS_SWIO_NO_RESPONSE);
+    assert(state.session.mode == PROBE_REPLAY && !state.session.resources.driver[16]);
+    mock_swio_failure = 0;
+    assert(!dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)));
+    assert(state.session.resources.driver[16] == 23);
+    assert(dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)) == STATUS_DENIED);
+    assert(dispatch(&state, CMD_SWIO_TRANSFER, bad_address, sizeof(bad_address)) == STATUS_INVALID);
+    assert(!dispatch(&state, CMD_SWIO_TRANSFER, read, sizeof(read)));
+    mock_swio_failure = STATUS_SWIO_TIMEOUT;
+    assert(dispatch(&state, CMD_SWIO_TRANSFER, read, sizeof(read)) == STATUS_SWIO_TIMEOUT);
+    assert(state.session.mode == PROBE_REPLAY && !state.session.resources.driver[16]);
+}
+
 static void mock_quiesce(probe_resources *resources) {
     assert(resources->observers[15] == 1);
     ++quiesce_calls;
@@ -723,6 +760,7 @@ int main(void) {
     check_swd_ap_register();
     check_swd_lease();
     check_swd_dispatch();
+    check_swio_dispatch();
     check_resources();
     check_dispatch();
     check_teardown();

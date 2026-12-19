@@ -12,6 +12,9 @@
 #ifndef PROBE_PROFILE_CONNECTED
 #define PROBE_PROFILE_CONNECTED 0
 #endif
+#ifndef PROBE_PROFILE_WCH_SWIO
+#define PROBE_PROFILE_WCH_SWIO 0
+#endif
 #ifndef PROBE_PROFILE_NAME
 #define PROBE_PROFILE_NAME "blackpill-standalone"
 #endif
@@ -58,7 +61,11 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true,"
     "\"runtimePinout\":" PINOUT_CONFIGURED ",\"routedStimulus\":" ROUTED_DRIVE_CONFIGURED ","
-    "\"receiverPolicy\":" PINOUT_CONFIGURED "}";
+    "\"receiverPolicy\":" PINOUT_CONFIGURED
+#if PROBE_PROFILE_WCH_SWIO
+    ",\"wchSwio\":true"
+#endif
+    "}";
 
 static uint16_t pinout_mask(const uint8_t *data) {
     bool ended = false;
@@ -390,7 +397,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     status = STATUS_INVALID;
                 } else if (session->stopped) {
                     status = STATUS_DENIED;
-                } else if (PROBE_PROFILE_CONNECTED && request->payload[0] != 0) {
+                } else if ((PROBE_PROFILE_CONNECTED || PROBE_PROFILE_WCH_SWIO) && request->payload[0] != 0) {
                     status = STATUS_DENIED;
                 } else if (!state->internal_test) {
                     status = STATUS_UNSUPPORTED;
@@ -514,6 +521,27 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 } else if (!probe_authorize(session, (probe_mode)request->payload[0],
                                             probe_get32(request->payload + 1), now)) {
                     status = STATUS_DENIED;
+                }
+                break;
+            case CMD_SWIO_BEGIN:
+            case CMD_SWIO_TRANSFER:
+                if (!state->swio_command) status = STATUS_UNSUPPORTED;
+                else if (request->command == CMD_SWIO_BEGIN) {
+                    if (request->size != 4) status = STATUS_INVALID;
+                    else if (session->dap_owned || !probe_authorize_swd(session, probe_get32(request->payload), now)) {
+                        status = STATUS_DENIED;
+                    } else {
+                        status = state->swio_command(session, request, reply->data, &reply->packet.size);
+                        if (status) probe_release_state(state);
+                    }
+                } else if ((request->size != 1 && request->size != 5) || request->payload[0] > 0x7f) {
+                    status = STATUS_INVALID;
+                } else if (session->stopped || session->dap_owned || session->mode != PROBE_COOPERATIVE ||
+                           probe_deadline_reached(session, now)) {
+                    status = STATUS_DENIED;
+                } else {
+                    status = state->swio_command(session, request, reply->data, &reply->packet.size);
+                    if (status == STATUS_SWIO_TIMEOUT) probe_release_state(state);
                 }
                 break;
             case CMD_SWD_BEGIN:
