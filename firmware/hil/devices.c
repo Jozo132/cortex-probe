@@ -26,7 +26,6 @@ static struct {
     bool routed;
 } devices;
 
-static unsigned uart_unit(unsigned pin) { return pin >= 4 && pin < 12; }
 static uart_inst_t *uart_for(const device *d) { return d->unit ? uart1 : uart0; }
 static spi_inst_t *spi_for(const device *d) { return d->unit ? spi1 : spi0; }
 
@@ -97,9 +96,9 @@ uint16_t module_devices_start(probe_session *s, const uint8_t *manifest, const p
         const uint8_t *p = d->pins;
         probe_resource_kind kind;
         if (d->kind == MODULE_UART) {
-            if (!(p[0]&1) || (p[1]&1) || uart_unit(p[0]) != uart_unit(p[1])) return STATUS_INVALID;
+            if (!board_uart_pair(p[1], p[0])) return STATUS_INVALID;
             kind = RES_UART;
-            d->unit = uart_unit(p[0]);
+            d->unit = board_uart_unit(p[0]);
             features |= MODULE_HAS_UART;
         } else if (d->kind == MODULE_PWM) {
             kind = RES_PWM;
@@ -107,9 +106,9 @@ uint16_t module_devices_start(probe_session *s, const uint8_t *manifest, const p
             features |= MODULE_HAS_PWM;
         } else {
             static const unsigned offsets[] = {0,3,2,1};
-            d->unit = p[0] >> 3;
+            d->unit = (p[0] >> 3) & 1u;
             for (unsigned j=0;j<d->count;++j)
-                if ((p[j]&3) != offsets[j] || (p[j]>>3) != d->unit) return STATUS_INVALID;
+                if ((p[j]&3) != offsets[j] || ((p[j]>>3)&1u) != d->unit) return STATUS_INVALID;
             kind = RES_SPI;
             features |= MODULE_HAS_SPI;
         }

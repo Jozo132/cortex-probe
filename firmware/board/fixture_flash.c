@@ -35,7 +35,7 @@ static bool slot_blank(const uint8_t *slot) {
 static uint32_t generation(const uint8_t *slot) {
     if (!slot_owned(slot)) return 0;
     uint32_t size = probe_get32(slot + 8);
-    if (size < PROBE_FIXTURE_HEADER_BYTES || size > PROBE_FIXTURE_MAX_BYTES ||
+    if (size < PROBE_FIXTURE_V1_HEADER_BYTES || size > PROBE_FIXTURE_MAX_BYTES ||
         probe_crc32(slot, HEADER_BYTES + size) != probe_get32(slot + HEADER_BYTES + size)) return 0;
     return probe_get32(slot + 4);
 }
@@ -68,7 +68,7 @@ static void __not_in_flash_func(write_slot)(void *context) {
 }
 
 bool probe_fixture_flash_save(const uint8_t *data, size_t size) {
-    if (size < PROBE_FIXTURE_HEADER_BYTES || size > PROBE_FIXTURE_MAX_BYTES) return false;
+    if (size < PROBE_FIXTURE_V1_HEADER_BYTES || size > PROBE_FIXTURE_MAX_BYTES) return false;
     int current = current_slot();
     uint32_t next_generation = current < 0 ? 1 : generation(slots[current]) + 1;
     if (!next_generation) return false;

@@ -327,3 +327,34 @@ Commit only a major verified batch. Finish and verify the emulator
 commit first when it changed, then record the parent pin separately.
 Include commands, outcomes, remaining gaps, and restoration status in
 the milestone report. Push only when authorized.
+
+### GP16 and GP17 runtime roles
+
+On the standard Blackpill runtime firmware, use 18 pad entries to include
+GP16 and GP17 in the fixture's GPIO map. Set an unused pad entry to zero.
+Move or disable the debug route before assigning its pins to HIL or
+capture. JTAG reserves GP16–GP19 whenever enabled.
+
+With those pins mapped, capture both inputs or bind them by GPIO number
+in a Module plan:
+
+```sh
+node host/cli/cortex-probe.js --serial "$serial" capture --mask 0x30000 --vcd capture.vcd
+```
+
+For a standalone UART0 Tunnel on the same pair, leave the pins out of the
+GPIO map and apply this fixture. Connect GP16 to the target's RX and GP17
+to its TX at 3.3 V, with a common ground.
+
+```json
+{
+  "protocol": "disabled",
+  "interfaces": [],
+  "uart": { "tx": 16, "rx": 17 }
+}
+```
+
+Open the probe's Tunnel port in the serial uploader and select the target
+bootloader's line coding. DTR opens the UART lease. Reset and boot-mode
+entry remain board-specific. Native USB DFU uses the target's USB interface.
+Changing roles uses the same saved fixture command as SWIO.

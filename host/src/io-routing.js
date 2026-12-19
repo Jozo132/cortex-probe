@@ -39,7 +39,7 @@ function directions(value, label) {
 }
 
 function routingCapabilities(value) {
-    if (value === undefined) return {version:1,gpioMask:0xffff,maxPorts:8,digital:true};
+    if (value === undefined) return {version:1,gpioMask:0x3ffff,maxPorts:8,digital:true};
     if (!record(value) || value.version !== 1 || !Number.isInteger(value.gpioMask) ||
         value.gpioMask < 0 || value.gpioMask > 0xffffffff || !Number.isInteger(value.maxPorts) ||
         value.maxPorts < 1 || value.maxPorts > 8 || typeof value.digital !== "boolean")

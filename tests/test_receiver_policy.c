@@ -49,5 +49,18 @@ int main(void) {
     assert(!probe_receiver_policy_parse(&policy, data, sizeof data));
     data[51] = 0;
     assert(!probe_receiver_policy_parse(&policy, data, sizeof data - 1));
+    uint8_t wide[54] = {2, 3};
+    probe_put32(wide + 2, 0x30000);
+    for (unsigned index = 0; index < 3; ++index) {
+        uint8_t *entry = wide + 6 + 16 * index;
+        const uint8_t *legacy = data + 4 + 16 * index;
+        memcpy(entry, legacy, 12);
+        entry[14] = index ? 3 : 0;
+        entry[15] = legacy[14];
+    }
+    assert(probe_receiver_policy_parse(&policy, wide, sizeof wide));
+    assert(probe_receiver_policy_check(&policy, 0x10000, read_register, (void *)valid));
+    assert(!probe_receiver_policy_check(&policy, 0x20000, read_register, (void *)unlocked));
+    assert(!probe_receiver_policy_check(&policy, 1, read_register, (void *)valid));
     return 0;
 }

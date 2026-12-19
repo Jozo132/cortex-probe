@@ -31,7 +31,7 @@ void probe_release_preserving_resources(probe_session *session) {
     session->mode = PROBE_REPLAY;
     session->loopback = false;
     session->dap_owned = false;
-    session->swio_tunnel_owned = false;
+    session->tunnel_owned = false;
     session->deadline_us = 0;
 }
 

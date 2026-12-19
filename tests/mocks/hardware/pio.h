@@ -12,7 +12,7 @@ typedef struct { uint wrap_bottom, wrap_top, jump_pin; } pio_sm_config;
 enum { PIO_FDEBUG_RXSTALL_LSB = 0, PIO_FIFO_JOIN_RX = 2 };
 enum { pio_pins, pio_x, pio_y, pio_osr };
 
-static inline uint16_t pio_encode_in(uint source, uint bits) { return 0x4000 | (source << 5) | bits; }
+static inline uint16_t pio_encode_in(uint source, uint bits) { return 0x4000 | (source << 5) | (bits & 31u); }
 static inline uint16_t pio_encode_jmp(uint address) { return address; }
 static inline uint16_t pio_encode_jmp_y_dec(uint address) { return 0x80 | address; }
 static inline uint16_t pio_encode_mov(uint dest, uint source) { return 0xa000 | (dest << 5) | source; }

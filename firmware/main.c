@@ -130,57 +130,98 @@ static void discard_tunnel(void) {
 }
 
 #if PROBE_RUNTIME_PINOUT
-enum { ESP_UART_OWNER = 22, ESP_UART_TX = 10, ESP_UART_RX = 11 };
-static uint32_t esp_uart_rate;
+enum { TUNNEL_UART_OWNER = 22, TUNNEL_UART_IDLE_MS = 30000 };
+static struct {
+    uart_inst_t *uart;
+    cdc_line_coding_t line;
+    uint8_t tx, rx;
+    bool reopen_required;
+} tunnel_uart;
 
-static void esp_uart_close(void) {
-    if (!esp_uart_rate) return;
-    gpio_init(ESP_UART_TX);
-    gpio_init(ESP_UART_RX);
-    gpio_disable_pulls(ESP_UART_TX);
-    gpio_disable_pulls(ESP_UART_RX);
-    uart_deinit(uart1);
-    probe_release_resources(&state.session.resources, ESP_UART_OWNER);
-    esp_uart_rate = 0;
+static void tunnel_uart_close(void) {
+    if (!tunnel_uart.uart) return;
+    gpio_set_oeover(tunnel_uart.tx, GPIO_OVERRIDE_LOW);
+    gpio_init(tunnel_uart.tx);
+    gpio_init(tunnel_uart.rx);
+    gpio_disable_pulls(tunnel_uart.tx);
+    gpio_disable_pulls(tunnel_uart.rx);
+    uart_deinit(tunnel_uart.uart);
+    probe_release_resources(&state.session.resources, TUNNEL_UART_OWNER);
+    if (state.session.tunnel_owned) tunnel_uart.reopen_required = true;
+    tunnel_uart.uart = NULL;
 }
 
-static bool esp_uart_service(void) {
-    if (!tud_cdc_n_connected(TUNNEL) || state.session.stopped || state.session.dap_owned ||
-        state.session.mode != PROBE_OBSERVE || state.pinout_outputs ||
-        memcmp(state.pinout, "esp01-uart", sizeof "esp01-uart") ||
-        probe_get16(state.pinout + PINOUT_NAME_BYTES + 2 * ESP_UART_TX) != 4 ||
-        probe_get16(state.pinout + PINOUT_NAME_BYTES + 2 * ESP_UART_RX) != 8) {
-        esp_uart_close();
+static bool tunnel_uart_begin(uint8_t tx, uint8_t rx, const cdc_line_coding_t *line, bool explicit_route, uint64_t now) {
+    if (tunnel_uart.reopen_required) return false;
+    bool own_session = explicit_route && state.session.mode == PROBE_REPLAY;
+    if (own_session && !probe_authorize(&state.session, PROBE_OBSERVE, TUNNEL_UART_IDLE_MS, now)) return false;
+    unsigned unit = board_uart_unit(tx);
+    const probe_claim claims[] = {{RES_UART, unit, true}, {RES_GPIO, tx, true}, {RES_GPIO, rx, true}};
+    if (!probe_claim_resources(&state.session.resources, TUNNEL_UART_OWNER, claims, 3)) {
+        if (own_session) probe_release_preserving_resources(&state.session);
         return false;
+    }
+    if (own_session) state.session.tunnel_owned = true;
+    uart_inst_t *uart = UART_INSTANCE(unit);
+    // Route the receiver first, then enable TX after its idle level is set.
+    gpio_set_function(rx, UART_FUNCSEL_NUM(uart, rx));
+    uart_init(uart, line->bit_rate);
+    uart_set_format(uart, line->data_bits, line->stop_bits == 2 ? 2 : 1,
+                    line->parity == 1 ? UART_PARITY_ODD : line->parity == 2 ? UART_PARITY_EVEN : UART_PARITY_NONE);
+    gpio_set_function(tx, UART_FUNCSEL_NUM(uart, tx));
+    tunnel_uart.uart = uart;
+    tunnel_uart.line = *line;
+    tunnel_uart.tx = tx;
+    tunnel_uart.rx = rx;
+    return true;
+}
+
+static bool tunnel_uart_service(void) {
+    bool explicit_route = state.uart_enabled;
+    bool legacy_esp = !explicit_route && state.session.mode == PROBE_OBSERVE && !state.pinout_outputs &&
+        !memcmp(state.pinout, "esp01-uart", sizeof "esp01-uart") &&
+        probe_get16(state.pinout + PINOUT_NAME_BYTES + 2 * 10) == 4 &&
+        probe_get16(state.pinout + PINOUT_NAME_BYTES + 2 * 11) == 8;
+    if ((!explicit_route && !legacy_esp) || state.session.loopback) return false;
+    if (!tud_cdc_n_connected(TUNNEL) || state.session.stopped || state.session.dap_owned ||
+        (state.session.mode != PROBE_OBSERVE && state.session.mode != PROBE_REPLAY)) {
+        tunnel_uart_close();
+        return true;
     }
     cdc_line_coding_t line;
     tud_cdc_n_get_line_coding(TUNNEL, &line);
-    if (line.bit_rate < 1200 || line.bit_rate > 1000000 || line.stop_bits || line.parity || line.data_bits != 8) {
-        esp_uart_close();
+    if (line.bit_rate < 1200 || line.bit_rate > 1000000 || line.stop_bits == 1 ||
+        line.stop_bits > 2 || line.parity > 2 || line.data_bits < 5 || line.data_bits > 8) {
+        if (state.session.tunnel_owned) probe_release_state(&state);
+        else tunnel_uart_close();
         return true;
     }
-    if (!esp_uart_rate) {
-        const probe_claim claims[] = {{RES_UART, 1, true}, {RES_GPIO, ESP_UART_TX, true}, {RES_GPIO, ESP_UART_RX, true}};
-        if (!probe_claim_resources(&state.session.resources, ESP_UART_OWNER, claims, 3)) return true;
-        gpio_set_function(ESP_UART_RX, GPIO_FUNC_UART_AUX);
-        uart_init(uart1, line.bit_rate);
-        gpio_set_function(ESP_UART_TX, GPIO_FUNC_UART_AUX);
-        esp_uart_rate = line.bit_rate;
-    } else if (esp_uart_rate != line.bit_rate) {
-        esp_uart_close();
-        return true;
+    uint64_t now = time_us_64();
+    if (!tunnel_uart.uart && !tunnel_uart_begin(explicit_route ? state.uart_tx : 10,
+            explicit_route ? state.uart_rx : 11, &line, explicit_route, now)) return true;
+    uart_inst_t *uart = tunnel_uart.uart;
+    if (memcmp(&line, &tunnel_uart.line, sizeof line)) {
+        uart_set_baudrate(uart, line.bit_rate);
+        uart_set_format(uart, line.data_bits, line.stop_bits == 2 ? 2 : 1,
+                        line.parity == 1 ? UART_PARITY_ODD : line.parity == 2 ? UART_PARITY_EVEN : UART_PARITY_NONE);
+        tunnel_uart.line = line;
     }
-    for (unsigned i = 0; i < 32 && uart_is_readable(uart1) && tud_cdc_n_write_available(TUNNEL); ++i) {
-        uint8_t byte = (uint8_t)uart_get_hw(uart1)->dr;
+    bool activity = false;
+    for (unsigned i = 0; i < 32 && uart_is_readable(uart) && tud_cdc_n_write_available(TUNNEL); ++i) {
+        uint8_t byte = (uint8_t)uart_get_hw(uart)->dr;
         tud_cdc_n_write(TUNNEL, &byte, 1);
-        board_activity_pulse(time_us_64());
+        activity = true;
     }
     tud_cdc_n_write_flush(TUNNEL);
-    for (unsigned i = 0; i < 32 && uart_is_writable(uart1); ++i) {
+    for (unsigned i = 0; i < 32 && uart_is_writable(uart); ++i) {
         uint8_t byte;
         if (!tud_cdc_n_read(TUNNEL, &byte, 1)) break;
-        uart_get_hw(uart1)->dr = byte;
-        board_activity_pulse(time_us_64());
+        uart_get_hw(uart)->dr = byte;
+        activity = true;
+    }
+    if (activity) {
+        if (state.session.tunnel_owned) probe_renew(&state.session, now);
+        board_activity_pulse(now);
     }
     return true;
 }
@@ -192,7 +233,7 @@ static bool peripheral_active(void) {
     if (probe_stimulus_active() || probe_cnc_active() || probe_motion_running()) return true;
 #endif
 #if PROBE_RUNTIME_PINOUT
-    if (esp_uart_rate != 0) return true;
+    if (tunnel_uart.uart) return true;
 #endif
     for (size_t i = 0; i < PROBE_RESOURCE_SLOTS; ++i) {
         if (state.session.resources.driver[i] || state.session.resources.observers[i]) return true;
@@ -202,7 +243,7 @@ static bool peripheral_active(void) {
 
 static void quiesce(probe_resources *resources) {
 #if PROBE_RUNTIME_PINOUT
-    esp_uart_close();
+    tunnel_uart_close();
 #endif
     probe_macro_cancel(resources);
     probe_ardulink_reset();
@@ -222,7 +263,7 @@ static void signal_event(unsigned event, uint64_t now) {
 }
 
 static void master_closed(bool usb_unmounted) {
-    if (usb_unmounted || (!state.session.dap_owned && !state.session.swio_tunnel_owned)) {
+    if (usb_unmounted || (!state.session.dap_owned && !state.session.tunnel_owned)) {
         probe_release_state(&state);
     } else if (state.session.dap_owned) {
         probe_macro_cancel(&state.session.resources);
@@ -241,6 +282,9 @@ static void master_closed(bool usb_unmounted) {
 
 void tud_umount_cb(void) {
     master_closed(true);
+#if PROBE_RUNTIME_PINOUT
+    tunnel_uart.reopen_required = false;
+#endif
     master_was_connected = false;
 }
 
@@ -250,10 +294,11 @@ void tud_cdc_line_state_cb(uint8_t interface, bool dtr, bool rts) {
         master_closed(false);
         master_was_connected = false;
     } else if (!dtr && interface == TUNNEL) {
-        if (state.session.swio_tunnel_owned) probe_release_state(&state);
+        if (state.session.tunnel_owned) probe_release_state(&state);
         else probe_ardulink_reset();
 #if PROBE_RUNTIME_PINOUT
-        esp_uart_close();
+        tunnel_uart_close();
+        tunnel_uart.reopen_required = false;
 #endif
         discard_tunnel();
     }
@@ -370,7 +415,7 @@ static void tunnel_service(void) {
         return;
     }
 #if PROBE_RUNTIME_PINOUT
-    if (esp_uart_service()) return;
+    if (!bootsel_deadline && tunnel_uart_service()) return;
 #endif
 #if PROBE_HIL_EXPERIMENTAL
     static bool routed;
@@ -517,7 +562,7 @@ int main(void) {
     size_t saved_size;
     if (!probe_fixture_flash_load(saved, &saved_size) ||
         (saved_size && !probe_fixture_restore(&state, saved, saved_size))) {
-        const uint8_t disabled[PROBE_FIXTURE_HEADER_BYTES] = {1, PROBE_DEBUG_NONE, 0, PROBE_NO_PIN, PROBE_NO_PIN};
+        const uint8_t disabled[PROBE_FIXTURE_V1_HEADER_BYTES] = {1, PROBE_DEBUG_NONE, 0, PROBE_NO_PIN, PROBE_NO_PIN};
         probe_fixture_restore(&state, disabled, sizeof disabled);
     }
 #endif

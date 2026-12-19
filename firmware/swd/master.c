@@ -16,7 +16,7 @@ static probe_dap_config dap_config = {.wait_retries = 2};
 static uint32_t dap_clock_hz = 250000;
 static bool jtag_active;
 static uint8_t swdio_pin = 16, swclk_pin = 17;
-static uint16_t routed_outputs;
+static uint32_t routed_outputs;
 static uint8_t receiver_gpio[PINOUT_CHANNELS];
 static probe_receiver_policy receiver_policy;
 static uint8_t receiver_policy_pads[2 * PINOUT_CHANNELS];
@@ -42,7 +42,7 @@ bool probe_swd_master_receiver_policy(const uint8_t *data, size_t size, const ui
     return true;
 }
 
-bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint16_t outputs, const uint8_t *pads) {
+bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint32_t outputs, const uint8_t *pads) {
     static const uint8_t package_pins[] = {
         10, 11, 12, 13, 14, 15, 16, 17, 29, 30, 31, 32, 33, 0, 0, 0,
         18, 19, 20, 0, 40, 41, 42, 43, 45, 46, 21, 22, 25, 26, 27, 28,
@@ -238,7 +238,7 @@ bool probe_swd_master_stream_grant(probe_session *session, uint32_t mask) {
 bool probe_swd_master_routed_inputs(probe_session *session, uint32_t mask, uint64_t now) {
     uint32_t chip, flash, locks[2], modes[4];
     if (!mask || (mask & ~routed_outputs) || !probe_swd_master_encoder_lease(session, now) || !memory_prepare()) return false;
-    if (routed_policy) return probe_receiver_policy_check(&receiver_policy, (uint16_t)mask, receiver_read, NULL);
+    if (routed_policy) return probe_receiver_policy_check(&receiver_policy, mask, receiver_read, NULL);
     if (
         !memory_read32(0xe0042000u, &chip) || (chip & 0xfffu) != 0x410u ||
         !memory_read32(0x40022010u, &flash) || !(flash & 0x80u) ||

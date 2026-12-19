@@ -40,11 +40,14 @@ enum {
 };
 enum { STATUS_INVALID = 1, STATUS_VERSION, STATUS_UNSUPPORTED, STATUS_DENIED, STATUS_CONFLICT,
        STATUS_SWIO_NO_RESPONSE, STATUS_SWIO_TIMEOUT, STATUS_FIXTURE_STORAGE };
-enum { PINOUT_NAME_BYTES = 32, PINOUT_CHANNELS = 16, PINOUT_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_CHANNELS };
+enum { PINOUT_NAME_BYTES = 32, PINOUT_LEGACY_CHANNELS = 16, PINOUT_CHANNELS = 18,
+       PINOUT_LEGACY_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_LEGACY_CHANNELS,
+       PINOUT_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_CHANNELS };
 enum { PROBE_DEBUG_ARM, PROBE_DEBUG_WCH, PROBE_DEBUG_NONE };
 enum { PROBE_DEBUG_MASTER = 1, PROBE_DEBUG_DAP = 2, PROBE_DEBUG_ARDULINK = 4, PROBE_DEBUG_JTAG = 8 };
-enum { PROBE_NO_PIN = 255, PROBE_RECEIVER_POLICY_BYTES = 4 + 16 * 48,
-       PROBE_FIXTURE_HEADER_BYTES = 8 + PINOUT_BYTES,
+enum { PROBE_NO_PIN = 255, PROBE_RECEIVER_POLICY_BYTES = 6 + 16 * 48,
+       PROBE_FIXTURE_V1_HEADER_BYTES = 8 + PINOUT_LEGACY_BYTES,
+       PROBE_FIXTURE_HEADER_BYTES = 12 + PINOUT_BYTES,
        PROBE_FIXTURE_MAX_BYTES = PROBE_FIXTURE_HEADER_BYTES + PROBE_RECEIVER_POLICY_BYTES };
 
 typedef struct {
@@ -55,14 +58,16 @@ typedef struct {
     bool recovery_only;
     bool runtime_pinout;
     uint32_t pinout_revision, receiver_revision;
-    uint16_t pinout_mask;
-    uint16_t pinout_outputs;
+    uint32_t pinout_mask;
+    uint32_t pinout_outputs;
     uint8_t pinout_swdio, pinout_swclk;
     uint8_t debug_protocol, debug_interfaces;
+    uint8_t uart_tx, uart_rx;
+    bool uart_enabled;
     uint8_t pinout[PINOUT_BYTES];
     uint8_t receiver_policy[PROBE_RECEIVER_POLICY_BYTES];
     uint16_t receiver_policy_size;
-    bool (*pinout_routes)(uint8_t dio, uint8_t clock, uint16_t outputs, const uint8_t *pads);
+    bool (*pinout_routes)(uint8_t dio, uint8_t clock, uint32_t outputs, const uint8_t *pads);
     bool (*set_receiver_policy)(const uint8_t *data, size_t size, const uint8_t *pads);
     bool (*save_fixture)(const uint8_t *data, size_t size);
     const probe_gpio_io *gpio_io;

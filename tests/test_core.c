@@ -324,7 +324,7 @@ static uint16_t dispatch(probe_state *state, uint16_t command, const uint8_t *da
     return reply.packet.flags & PROBE_ERROR ? probe_get16(reply.packet.payload) : 0;
 }
 
-static bool policy_routes(uint8_t dio, uint8_t clock, uint16_t outputs, const uint8_t *pads) {
+static bool policy_routes(uint8_t dio, uint8_t clock, uint32_t outputs, const uint8_t *pads) {
     (void)dio; (void)clock; (void)outputs; (void)pads;
     return true;
 }
@@ -506,7 +506,7 @@ static void check_fixture_dispatch(void) {
     probe_state state = {.runtime_pinout = true, .pinout_routes = policy_routes, .set_receiver_policy = policy_set,
         .save_fixture = save_fixture, .swio_command = mock_swio, .pinout_swdio = 16, .pinout_swclk = 17,
         .debug_interfaces = PROBE_DEBUG_MASTER};
-    uint8_t wch[PROBE_FIXTURE_HEADER_BYTES] = {1, PROBE_DEBUG_WCH, PROBE_DEBUG_MASTER, 15, PROBE_NO_PIN};
+    uint8_t wch[PROBE_FIXTURE_V1_HEADER_BYTES] = {1, PROBE_DEBUG_WCH, PROBE_DEBUG_MASTER, 15, PROBE_NO_PIN};
     memcpy(wch + 8, "wch", 3);
     probe_put16(wch + 8 + PINOUT_NAME_BYTES, 3);
     const uint8_t watchdog[] = {250, 0, 0, 0};
@@ -527,6 +527,24 @@ static void check_fixture_dispatch(void) {
     assert(state.pinout_swdio == 15 && fixture_writes == 2);
     assert(probe_fixture_restore(&state, saved_fixture, saved_fixture_size));
     assert(state.pinout_swdio == 15 && state.debug_protocol == PROBE_DEBUG_WCH && fixture_writes == 2);
+    uint8_t wide[PROBE_FIXTURE_HEADER_BYTES] = {2, PROBE_DEBUG_NONE, 0, PROBE_NO_PIN, PROBE_NO_PIN,
+                                              PROBE_NO_PIN, PROBE_NO_PIN};
+    memcpy(wide + 12, "wide", 4);
+    probe_put16(wide + 12 + PINOUT_NAME_BYTES + 2 * 16, 11);
+    probe_put16(wide + 12 + PINOUT_NAME_BYTES + 2 * 17, 12);
+    fixture_save_ok = true;
+    assert(!dispatch(&state, CMD_FIXTURE_SET, wide, sizeof wide));
+    assert(state.pinout_mask == 0x30000 && !state.uart_enabled);
+    wide[5] = 16;
+    wide[6] = 17;
+    assert(dispatch(&state, CMD_FIXTURE_SET, wide, sizeof wide) == STATUS_INVALID);
+    memset(wide + 12, 0, PINOUT_BYTES);
+    assert(!dispatch(&state, CMD_FIXTURE_SET, wide, sizeof wide));
+    assert(state.uart_enabled && state.uart_tx == 16 && state.uart_rx == 17);
+    wide[1] = PROBE_DEBUG_WCH;
+    wide[2] = PROBE_DEBUG_MASTER;
+    wide[3] = 16;
+    assert(dispatch(&state, CMD_FIXTURE_SET, wide, sizeof wide) == STATUS_INVALID);
 }
 
 static void check_swio_dispatch(void) {
@@ -548,11 +566,11 @@ static void check_swio_dispatch(void) {
     assert(!dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)));
     assert(state.session.resources.driver[16] == 23);
     assert(dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)) == STATUS_DENIED);
-    state.session.swio_tunnel_owned = true;
+    state.session.tunnel_owned = true;
     assert(dispatch(&state, CMD_SWIO_TRANSFER, read, sizeof(read)) == STATUS_DENIED);
     assert(dispatch(&state, CMD_KEEPALIVE, NULL, 0) == STATUS_DENIED);
     assert(!dispatch(&state, CMD_RELEASE, NULL, 0));
-    assert(!state.session.swio_tunnel_owned && !state.session.resources.driver[16]);
+    assert(!state.session.tunnel_owned && !state.session.resources.driver[16]);
     assert(!dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)));
     assert(dispatch(&state, CMD_SWIO_TRANSFER, bad_address, sizeof(bad_address)) == STATUS_INVALID);
     assert(!dispatch(&state, CMD_SWIO_TRANSFER, read, sizeof(read)));

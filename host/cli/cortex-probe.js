@@ -16,10 +16,10 @@ import { captureResult, checkPackedCapture } from "./capture-check.js";
 import { characterize } from "./characterize.js";
 
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
-Commands: list, info, capabilities, swio-info, self-test, diagnostics, gpio D0..D15,
+Commands: list, info, capabilities, swio-info, self-test, diagnostics, gpio D0..D17,
           fixture [POLICY.json], reboot, program IMAGE.bin [--minichlink PATH], debug [--minichlink PATH],
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
-          stop, recover, bootsel --yes, capture [self-test | packed-self-test] [--vcd PATH],
+          stop, recover, bootsel --yes, capture [--mask GPIO_MASK] [--vcd PATH], capture self-test | packed-self-test,
           pinout-evidence PATH, pinout-walk PATH, characterize --suite all|gpio|exti|timers|uart|spi|i2c|adc|dma|cpu|system|safety|async,
           modules build|validate|plan|install|list|inspect|parameters|start|monitor|remove,
           hil live|live-sweep|live-discover|run|sweep|discover|compare|replay|report,
@@ -56,7 +56,7 @@ async function main() {
         vid: { type: "string" }, pid: { type: "string" }, "tunnel-port": { type: "string" },
         human: { type: "boolean" }, yes: { type: "boolean" }, vcd: { type: "string" },
         suite: { type: "string" }, seed: { type: "string" }, repeat: { type: "string" }, evidence: { type: "string" },
-        direction: { type: "string" }, minichlink: { type: "string" }
+        direction: { type: "string" }, minichlink: { type: "string" }, mask: { type: "string" }
     } });
     const [command, argument, ...extra] = positionals;
     if (values.help || !command) return console.log(usage);
@@ -72,6 +72,10 @@ async function main() {
     }
     if (command === "characterize") return characterize(values);
     if (values.vcd !== undefined && (command !== "capture" || !values.vcd || argument === "packed-self-test")) throw new Error(usage);
+    if (values.mask !== undefined && (command !== "capture" || argument ||
+        !/^(?:0x[0-9a-f]+|[0-9]+)$/i.test(values.mask) || Number(values.mask) < 1 || Number(values.mask) > 0x3ffff)) {
+        throw new Error("Capture --mask must select GP0–GP17");
+    }
     if (command === "list") return console.log(JSON.stringify(await listProbes(values), null, 2));
     if (command === "pinout-evidence" || command === "pinout-walk") {
         if (!argument) throw new Error(usage);
@@ -86,7 +90,7 @@ async function main() {
         (command === "capture" && argument && !["self-test", "packed-self-test"].includes(argument))) {
         throw new Error(usage);
     }
-    if ((command === "gpio" && !/^D(?:[0-9]|1[0-5])$/.test(argument ?? "")) ||
+    if ((command === "gpio" && !/^D(?:[0-9]|1[0-7])$/.test(argument ?? "")) ||
         (command === "tunnel" && argument !== "loopback")) throw new Error(usage);
     let masterPath = values.port;
     let tunnelPath = values["tunnel-port"];
@@ -209,7 +213,8 @@ async function main() {
                     overflowTest = true;
                 }
                 const count = internal ? 4096 : 256;
-                await probe.capture.start({ hz: internal ? 20000000 : 1000000, count, mode: internal ? 5 : 0 });
+                const mask = values.mask === undefined ? 0xffff : Number(values.mask);
+                await probe.capture.start({ hz: internal ? 20000000 : 1000000, count, mask, mode: internal ? 5 : 0 });
                 const status = await captureResult(probe);
                 if (status.state !== "done") throw new Error(`Capture stopped with status ${status.state}`);
                 const samples = [];
@@ -220,7 +225,7 @@ async function main() {
                         assert.equal(value, count - 1 - index, `Internal capture mismatch at sample ${index}`);
                     }
                 }
-                if (values.vcd) await writeFile(values.vcd, captureVcd(samples, status), { flag: "wx" });
+                if (values.vcd) await writeFile(values.vcd, captureVcd(samples, { ...status, mask }), { flag: "wx" });
                 result = { ...status, internal, overflowTest, samples: internal ? samples.length : samples,
                     ...(internal ? { pattern: "countdown" } : {}), ...(values.vcd ? { vcd: values.vcd } : {}),
                     electricalVerification: false };

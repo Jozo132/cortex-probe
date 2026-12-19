@@ -1,4 +1,5 @@
 #include "capture.h"
+#include "board/onboard.h"
 #include "resource/pio_dma.h"
 
 #include "hardware/clocks.h"
@@ -13,7 +14,8 @@ static struct {
     uint32_t samples[PROBE_CAPTURE_WORDS];
     uint64_t armed, deadline;
     uint32_t clock, divisor;
-    uint16_t total, mask;
+    uint16_t total;
+    uint32_t mask;
     uint8_t state, width;
     bool stall_test;
     probe_pio_dma lease;
@@ -81,19 +83,24 @@ void probe_capture_service(probe_resources *resources) {
 }
 
 static uint16_t start(probe_resources *resources, const probe_packet *request) {
-    if (request->size != 10 && request->size != 11) return STATUS_INVALID;
+    bool wide = request->size == 13;
+    if (request->size != 10 && request->size != 11 && !wide) return STATUS_INVALID;
     uint32_t hz = probe_get32(request->payload);
     uint16_t total = probe_get16(request->payload + 4);
-    uint16_t mask = probe_get16(request->payload + 6);
-    uint8_t mode = request->payload[8], pin = request->payload[9];
-    uint8_t width = request->size == 11 ? request->payload[10] : 0;
-    if (request->size == 11 && width != 1 && width != 2 && width != 4 && width != 8 && width != 16) return STATUS_INVALID;
+    uint32_t mask = wide ? probe_get32(request->payload + 6) : probe_get16(request->payload + 6);
+    uint8_t mode = request->payload[wide ? 10 : 8], pin = request->payload[wide ? 11 : 9];
+    uint8_t width = wide ? request->payload[12] : request->size == 11 ? request->payload[10] : 0;
+    if (wide ? width != 32 || PROBE_BOARD_DATA_GPIO_COUNT <= 16 :
+        request->size == 11 && width != 1 && width != 2 && width != 4 && width != 8 && width != 16)
+        return STATUS_INVALID;
     uint samples_per_word = width ? 32u / width : 1;
     uint words = (total + samples_per_word - 1) / samples_per_word;
     if (hz < 10000 || hz > 20000000 || !total || words > PROBE_CAPTURE_WORDS || !mask || mode > 5 ||
-        (width ? (mode == 4 || (mask & ~((UINT32_C(1) << width) - 1))) : total > CAP_SAMPLES) ||
+        (mask & ~PROBE_BOARD_DATA_GPIO_MASK) ||
+        (width ? (mode == 4 || (width < 32 && (mask >> width))) : total > CAP_SAMPLES) ||
         (mode == 4 && total < 5) ||
-        ((mode == 1 || mode == 2) ? pin > 15 : pin != 0)) return STATUS_INVALID;
+        ((mode == 1 || mode == 2) ? pin >= (wide ? PROBE_BOARD_DATA_GPIO_COUNT : 16) : pin != 0))
+        return STATUS_INVALID;
     if (capture.state == CAP_RUNNING || stream.state == CAP_RUNNING) return STATUS_CONFLICT;
 
     uint32_t clock = clock_get_hz(clk_sys);
@@ -112,10 +119,10 @@ static uint16_t start(probe_resources *resources, const probe_packet *request) {
     capture.code[length] = pio_encode_jmp(length);
     length++;
     capture.program = (pio_program_t){.instructions = capture.code, .length = (uint8_t)length, .origin = -1};
-    probe_claim claims[17] = {{RES_BUFFER, 0, true}};
+    probe_claim claims[PROBE_BOARD_DATA_GPIO_COUNT + 1] = {{RES_BUFFER, 0, true}};
     size_t used = 1;
     if (mode < 3) {
-        uint8_t inputs = width ? width : 16;
+        uint8_t inputs = wide ? PROBE_BOARD_DATA_GPIO_COUNT : width ? width : 16;
         for (uint8_t input = 0; input < inputs; ++input)
             if (mask & (1u << input)) claims[used++] = (probe_claim){RES_GPIO, input, false};
         if ((mode == 1 || mode == 2) && !(mask & (1u << pin))) claims[used++] = (probe_claim){RES_GPIO, pin, false};
@@ -150,27 +157,32 @@ static uint16_t start(probe_resources *resources, const probe_packet *request) {
     return 0;
 }
 
-static uint16_t sample_at(uint index) {
+static uint32_t sample_at(uint index) {
     uint shift = capture.width ? (index * capture.width) % 32 : 0;
     uint word = capture.width ? (index * capture.width) / 32 : index;
-    return (uint16_t)(capture.samples[word] >> shift) & capture.mask;
+    return (capture.samples[word] >> shift) & capture.mask;
 }
 
 static uint16_t stream_command(probe_resources *resources, const probe_packet *request,
                                uint8_t *reply, size_t capacity, uint32_t *reply_size) {
     if (request->command == CMD_STREAM_START) {
-        if (request->size != 7) return STATUS_INVALID;
+        bool wide = request->size == 9;
+        if (!wide && request->size != 7) return STATUS_INVALID;
         uint32_t hz = probe_get32(request->payload);
-        uint16_t mask = probe_get16(request->payload + 4);
-        uint8_t width = request->payload[6];
-        if (width != 1 && width != 2 && width != 4 && width != 8 && width != 16) return STATUS_INVALID;
-        if (hz < 10000 || hz > 200000 || !mask || (mask >> width)) return STATUS_INVALID;
+        uint32_t mask = wide ? probe_get32(request->payload + 4) : probe_get16(request->payload + 4);
+        uint8_t width = request->payload[wide ? 8 : 6];
+        if (wide ? width != 32 || PROBE_BOARD_DATA_GPIO_COUNT <= 16 :
+            width != 1 && width != 2 && width != 4 && width != 8 && width != 16) return STATUS_INVALID;
+        if (hz < 10000 || hz > 200000 || !mask || (mask & ~PROBE_BOARD_DATA_GPIO_MASK) ||
+            (width < 32 && (mask >> width))) return STATUS_INVALID;
         if (capture.state == CAP_RUNNING || stream.state == CAP_RUNNING) return STATUS_CONFLICT;
         stream.instruction = pio_encode_in(pio_pins, width);
         stream.program = (pio_program_t){.instructions = &stream.instruction, .length = 1, .origin = -1};
-        probe_claim claims[17] = {{RES_BUFFER, 0, true}};
-        for (uint8_t pin = 0; pin < width; ++pin) claims[pin + 1] = (probe_claim){RES_GPIO, pin, false};
-        if (!probe_pio_dma_claim(resources, &stream.lease, CAP_OWNER, &stream.program, 1, 2, claims, width + 1u))
+        probe_claim claims[PROBE_BOARD_DATA_GPIO_COUNT + 1] = {{RES_BUFFER, 0, true}};
+        size_t used = 1;
+        for (uint8_t pin = 0; pin < (wide ? PROBE_BOARD_DATA_GPIO_COUNT : width); ++pin)
+            if (!wide || (mask & (1u << pin))) claims[used++] = (probe_claim){RES_GPIO, pin, false};
+        if (!probe_pio_dma_claim(resources, &stream.lease, CAP_OWNER, &stream.program, 1, 2, claims, used))
             return STATUS_CONFLICT;
 
         PIO pio = stream.lease.pio;
@@ -268,34 +280,40 @@ uint16_t probe_capture_command(probe_resources *resources, const probe_packet *r
         }
         *reply_size = count * 4;
     } else if (request->command == CMD_CAPTURE_RLE_READ) {
-        if (request->size != 4) return STATUS_INVALID;
+        bool wide = capture.width == 32;
+        if (request->size != (wide ? 5u : 4u) || (wide && request->payload[4] != 32)) return STATUS_INVALID;
         if (capture.state != CAP_DONE) return STATUS_CONFLICT;
+        size_t stride = wide ? 6 : 4;
         uint offset = probe_get16(request->payload), max_runs = probe_get16(request->payload + 2);
-        if (!max_runs || max_runs > 64 || offset >= capture.total || capacity < 2 || max_runs > (capacity - 2) / 4)
+        if (!max_runs || max_runs > 64 || offset >= capture.total || capacity < 2 || max_runs > (capacity - 2) / stride)
             return STATUS_INVALID;
         uint limit = offset + 1024;
         if (limit > capture.total) limit = capture.total;
         uint runs = 0;
         while (offset < limit && runs < max_runs) {
             uint first = offset;
-            uint16_t value = sample_at(offset++);
+            uint32_t value = sample_at(offset++);
             while (offset < limit && sample_at(offset) == value) ++offset;
-            probe_put16(reply + 2 + 4 * runs, (uint16_t)(offset - first));
-            probe_put16(reply + 4 + 4 * runs, value);
-            ++runs;
+            uint8_t *entry = reply + 2 + stride * runs++;
+            probe_put16(entry, (uint16_t)(offset - first));
+            if (wide) probe_put32(entry + 2, value);
+            else probe_put16(entry + 2, (uint16_t)value);
         }
         probe_put16(reply, (uint16_t)offset);
-        *reply_size = 2 + 4 * runs;
+        *reply_size = (uint32_t)(2 + stride * runs);
     } else if (request->command == CMD_CAPTURE_READ) {
         if (request->size != 4) return STATUS_INVALID;
         uint16_t offset = probe_get16(request->payload), count = probe_get16(request->payload + 2);
         if (capture.state != CAP_DONE) return STATUS_CONFLICT;
-        if (!count || count > CAP_MAX_READ || offset > capture.total || count > capture.total - offset || count > capacity / 2)
+        size_t width = capture.width == 32 ? 4 : 2;
+        if (!count || count > CAP_MAX_READ || offset > capture.total || count > capture.total - offset || count > capacity / width)
             return STATUS_INVALID;
         for (uint16_t index = 0; index < count; ++index) {
-            probe_put16(reply + index * 2, sample_at(offset + index));
+            uint32_t value = sample_at(offset + index);
+            if (width == 4) probe_put32(reply + index * width, value);
+            else probe_put16(reply + index * width, (uint16_t)value);
         }
-        *reply_size = count * 2u;
+        *reply_size = (uint32_t)(count * width);
     } else if (request->size) {
         return STATUS_INVALID;
     } else if (request->command == CMD_CAPTURE_CANCEL) {

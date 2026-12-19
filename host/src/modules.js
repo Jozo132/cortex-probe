@@ -144,12 +144,16 @@ async function readRouteCapabilities(probe) {
     const caps = parseRouteCapabilities(await probe.request(0x66a));
     if (!caps.environmentBinding) return caps;
     const d = await probe.request(0x66e);
-    if (d.length < 88 || d.readUInt16LE(0)!==1 || d.length!==88+d.readUInt16LE(2))
+    const version = d.length >= 2 ? d.readUInt16LE(0) : 0;
+    const wide = version === 2;
+    const base = wide ? 24 : 20, header = wide ? 96 : 88;
+    if ((version !== 1 && !wide) || d.length < header || d.length !== header + d.readUInt16LE(2))
         throw Error("Invalid route environment");
     const environment = Object.freeze({pinoutRevision:d.readUInt32LE(4),receiverRevision:d.readUInt32LE(8),
-        build:d.readUInt32LE(12),pinoutMask:d.readUInt16LE(16),outputMask:d.readUInt16LE(18),
-        swdio:d[20],swclk:d[21],cooperative:!!d[22],receiverConfigured:d.length>88,
-        pads:Object.freeze(Array.from({length:16},(_,i)=>d.readUInt16LE(56+2*i))),
+        build:d.readUInt32LE(12),pinoutMask:wide ? d.readUInt32LE(16) : d.readUInt16LE(16),
+        outputMask:wide ? d.readUInt32LE(20) : d.readUInt16LE(18),
+        swdio:d[base],swclk:d[base + 1],cooperative:!!d[base + 2],receiverConfigured:d.length>header,
+        pads:Object.freeze(Array.from({length:wide ? 18 : 16},(_,i)=>d.readUInt16LE(base + 36 + 2*i))),
         snapshot:d.toString("hex")});
     return {...caps,environment};
 }

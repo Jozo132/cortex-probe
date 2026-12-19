@@ -16,14 +16,14 @@ void probe_ardulink_reset(void) {
 
 static bool begin(probe_state *state, uint64_t now) {
     probe_session *session = &state->session;
-    if (session->swio_tunnel_owned) return true;
+    if (session->tunnel_owned) return true;
     if (session->dap_owned || !probe_authorize_swd(session, LINK_WATCHDOG_MS, now)) return false;
     uint32_t registers[3];
     if (probe_wch_swio_begin(&session->resources, state->pinout_swdio, registers)) {
         probe_release_state(state);
         return false;
     }
-    session->swio_tunnel_owned = true;
+    session->tunnel_owned = true;
     return true;
 }
 
@@ -38,13 +38,13 @@ static size_t execute(probe_state *state, uint64_t now, uint8_t reply[4]) {
             else reply[0] = '-';
             return 1;
         case 'P':
-            if (session->swio_tunnel_owned) probe_release_state(state);
+            if (session->tunnel_owned) probe_release_state(state);
             return 1;
         case 'r':
         case 'w': {
             bool write = request[0] == 'w';
             uint32_t value = write ? probe_get32(request + 2) : 0;
-            uint16_t status = session->swio_tunnel_owned ?
+            uint16_t status = session->tunnel_owned ?
                 probe_wch_swio_transfer(write, request[1], &value) : STATUS_DENIED;
             if (status) {
                 if (status == STATUS_SWIO_TIMEOUT) probe_release_state(state);

@@ -5,8 +5,18 @@
 #include <stdint.h>
 
 enum { BOARD_NONE, BOARD_SHORT, BOARD_LONG };
-enum { PROBE_BOARD_DATA_GPIO_COUNT = 16 };
-#define PROBE_BOARD_DATA_GPIO_MASK UINT32_C(0xffff)
+enum { PROBE_LEGACY_DATA_GPIO_COUNT = 16 };
+#if PROBE_RUNTIME_PINOUT
+enum { PROBE_BOARD_DATA_GPIO_COUNT = 18 };
+#else
+enum { PROBE_BOARD_DATA_GPIO_COUNT = PROBE_LEGACY_DATA_GPIO_COUNT };
+#endif
+#define PROBE_BOARD_DATA_GPIO_MASK ((UINT32_C(1) << PROBE_BOARD_DATA_GPIO_COUNT) - 1u)
+
+static inline unsigned board_uart_unit(unsigned pin) { return pin >= 4 && pin < 12; }
+static inline bool board_uart_pair(unsigned tx, unsigned rx) {
+    return tx < 18 && rx < 18 && !(tx & 1u) && (rx & 1u) && board_uart_unit(tx) == board_uart_unit(rx);
+}
 void board_init(void);
 void board_self_test(uint64_t now);
 void board_activity_pulse(uint64_t now);

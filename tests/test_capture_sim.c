@@ -46,7 +46,12 @@ bool probe_pio_dma_claim(probe_resources *resources, probe_pio_dma *lease, uint8
                         const pio_program_t *program, uint sm_count, uint dma_count,
                         const probe_claim *extra, size_t count) {
     assert(!enabled && !lease->pio && sm_count == 1 && dma_count == 2);
-    assert(program->length == 1 && program->instructions[0] == 0x4010 && count == 17);
+    assert(program->length == 1);
+    if (program->instructions[0] == 0x4010) assert(count == 17);
+    else {
+        assert(program->instructions[0] == 0x4000 && count == 3);
+        assert(extra[1].index == 16 && extra[2].index == 17);
+    }
     if (!probe_claim_resources(resources, owner, extra, count)) return false;
     const probe_claim claims[] = {{RES_PIO_SM, 0, true}, {RES_PIO_WORD, 0, true}, {RES_DMA, 0, true}, {RES_DMA, 1, true}};
     assert(probe_claim_resources(resources, owner, claims, sizeof claims / sizeof claims[0]));
@@ -64,7 +69,7 @@ void probe_pio_dma_release(probe_resources *resources, probe_pio_dma *lease) {
 }
 
 static uint32_t pattern(uint32_t index) {
-    return UINT32_C(0xacd0fffe) | (index & 1u) | ((index & 2u) << 15);
+    return UINT32_C(0xacd2fffe) | (index & 1u) | ((index & 2u) << 15);
 }
 
 static void advance(probe_state *state, uint words) {
@@ -196,6 +201,20 @@ int main(void) {
     expect_released(&state);
     start(&state);
     assert(probe_expire_state(&state, state.session.deadline_us));
+    expect_released(&state);
+    const uint8_t wide[] = {0x10, 0x27, 0, 0, 0, 0, 3, 0, 32};
+    assert(!dispatch(&state, CMD_AUTHORIZE, authorize, sizeof authorize));
+    state.runtime_pinout = true;
+    state.pinout_mask = 1u << 16;
+    assert(dispatch(&state, CMD_STREAM_START, wide, sizeof wide) == STATUS_DENIED);
+    state.pinout_mask |= 1u << 17;
+    input_word = 0;
+    assert(!dispatch(&state, CMD_STREAM_START, wide, sizeof wide));
+    advance(&state, BLOCK_WORDS);
+    expect_ok(&state, CMD_STREAM_READ, 516);
+    for (uint word = 0; word < BLOCK_WORDS; ++word)
+        assert(probe_get32(reply.data + 4 + word * 4) == (pattern(word) & 0x30000));
+    expect_ok(&state, CMD_STREAM_CANCEL, 0);
     expect_released(&state);
     puts("native capture simulation: ordered blocks, host stall, restart, RX stall and lease expiry");
     return 0;

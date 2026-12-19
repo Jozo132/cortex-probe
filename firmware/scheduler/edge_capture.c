@@ -33,7 +33,7 @@ static uint16_t start(probe_session *session, const uint8_t *pins, uint8_t count
     uint32_t mask = 0;
     probe_claim claims[EDGE_CAPTURE_LIMIT];
     for (uint8_t index = 0; index < count; ++index) {
-        if (pins[index] >= 16 || (mask & (UINT32_C(1) << pins[index]))) return STATUS_INVALID;
+        if (pins[index] >= PROBE_BOARD_DATA_GPIO_COUNT || (mask & (UINT32_C(1) << pins[index]))) return STATUS_INVALID;
         mask |= UINT32_C(1) << pins[index];
         claims[index] = (probe_claim){RES_GPIO, pins[index], false};
     }

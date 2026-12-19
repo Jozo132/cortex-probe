@@ -1,6 +1,7 @@
 #include "macro/runtime.h"
 #include "macro/module.h"
 #include "analyzer/capture.h"
+#include "board/onboard.h"
 #include "scheduler/timed_io.h"
 #include "scheduler/edge_capture.h"
 #if PROBE_HIL_EXPERIMENTAL
@@ -8,7 +9,6 @@
 #include "hil/module_runtime.h"
 #include "hil/devices.h"
 #include "hil/stream.h"
-#include "board/onboard.h"
 #include "diagnostics/internal.h"
 #endif
 #if PROBE_MACRO_PERSISTENCE
@@ -643,7 +643,13 @@ static void service_hil(probe_resources *resources) {
         return;
     }
     if (now < run.hil_next) {
-        if (!probe_hil_rp2350_valid(&hil)) hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED);
+        if (!probe_hil_rp2350_valid(&hil)) {
+            uint64_t ended = probe_hil_rp2350_now();
+            if (is_module() && instance.duration_end && hil.cutoff == instance.duration_end &&
+                ended >= instance.duration_end && ended < hil.session->deadline_us && !hil.session->stopped) {
+                finish(resources, RUN_DONE);
+            } else hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED);
+        }
         return;
     }
     // A stream is still disconnected until first publication. Allow the
@@ -907,7 +913,8 @@ void probe_macro_service(probe_resources *resources, uint64_t now) {
         if (!invoke(resources, MACRO_MESSAGE, run.message, 0)) return;
     }
     if (run.offset == run.count) { (void)invoke(resources, MACRO_END, 0, 0); return; }
-    uint8_t range[4], samples[32];
+    uint8_t range[4], samples[64];
+    bool wide = run.mask >> PINOUT_LEGACY_CHANNELS;
     uint16_t count = (uint16_t)(run.count - run.offset);
     if (count > 16) count = 16;
     probe_put16(range, (uint16_t)run.offset);
@@ -917,7 +924,7 @@ void probe_macro_service(probe_resources *resources, uint64_t now) {
         return;
     }
     for (uint16_t sample = 0; sample < count; ++sample) {
-        uint16_t levels = probe_get16(samples + 2 * sample);
+        uint32_t levels = wide ? probe_get32(samples + 4 * sample) : probe_get16(samples + 2 * sample);
         if (run.v3) {
             run.levels = levels;
             for (uint32_t endpoint = 1; endpoint <= manifest[52]; ++endpoint)
@@ -1270,9 +1277,15 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 reply[26] = run.hil_release_failed;
                 probe_put32(reply + 27, (uint32_t)run.deadline);
                 probe_put32(reply + 31, (uint32_t)(run.deadline >> 32));
-                probe_put16(reply + 35, (uint16_t)run.hil_inputs);
-                probe_put16(reply + 37, (uint16_t)run.hil_outputs);
-                *size = 39;
+                if ((run.hil_inputs | run.hil_outputs) >> PINOUT_LEGACY_CHANNELS) {
+                    probe_put32(reply + 35, run.hil_inputs);
+                    probe_put32(reply + 39, run.hil_outputs);
+                    *size = 43;
+                } else {
+                    probe_put16(reply + 35, (uint16_t)run.hil_inputs);
+                    probe_put16(reply + 37, (uint16_t)run.hil_outputs);
+                    *size = 39;
+                }
             }
 #endif
             if (run.timed) {
@@ -1406,7 +1419,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
             for (uint32_t index = 0; index < data[6]; ++index) {
                 uint8_t pin = data[12 + index];
                 if (timed && index == 1) pin &= (uint8_t)~TIMED_IO_OPEN_DRAIN;
-                if (pin >= 16 || (mask & (1u << pin))) return STATUS_INVALID;
+                if (pin >= (timed ? 16 : PROBE_BOARD_DATA_GPIO_COUNT) || (mask & (1u << pin))) return STATUS_INVALID;
                 mask |= 1u << pin;
             }
             for (uint32_t index = 0; index < data[7]; ++index) {
@@ -1430,10 +1443,14 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 if (probe_get32(data) != 1000000) return STATUS_INVALID;
                 status = probe_edge_capture_start(session, data + 12, data[6], deadline);
             } else {
-                uint8_t settings[10] = {0};
+                bool wide = mask >> PINOUT_LEGACY_CHANNELS;
+                uint8_t settings[13] = {0};
                 memcpy(settings, data, 6);
-                probe_put16(settings + 6, (uint16_t)mask);
-                status = capture(resources, CMD_CAPTURE_START, settings, sizeof settings, NULL, 0);
+                if (wide) {
+                    probe_put32(settings + 6, mask);
+                    settings[12] = 32;
+                } else probe_put16(settings + 6, (uint16_t)mask);
+                status = capture(resources, CMD_CAPTURE_START, settings, wide ? 13 : 10, NULL, 0);
             }
             if (status) return status;
             begin_run(probe_get16(data + 4), 0, deadline, timed, reply, size);

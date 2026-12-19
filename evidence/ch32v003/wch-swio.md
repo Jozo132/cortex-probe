@@ -111,3 +111,31 @@ node host/cli/cortex-probe.js --serial 22FAAD0DBB8CB83E reboot
 node host/cli/cortex-probe.js --serial 22FAAD0DBB8CB83E fixture
 node host/cli/cortex-probe.js --serial 22FAAD0DBB8CB83E swio-info
 ```
+
+## GP16/GP17 runtime roles
+
+2026-12-20, same Blackpill and CH32V003 fixture, using the
+`runtime-gpio18` build of the default `blackpill-connected` firmware.
+UF2 SHA-256 `b4148b4b43c4b62b1fd7a77c130d6db7442b0c5d59cd90676c567a71b718463a`.
+The previous fixture record loaded after the firmware update. Subsequent
+role switches used runtime policy and retained the same build.
+
+- Finite, packed, RLE and streamed PIO capture accepted the `0x30000`
+  GPIO mask. A separate static check observed GP16 high in both GPIO
+  status and 32-bit capture words. GP17 had no external stimulus.
+- The existing edge Module took both GPIO bindings, reported the full
+  input mask, and released them. Ten 40 ms runs at a 5 ms Module period
+  completed after correcting the duration/cutoff completion race.
+- UART0 policy survived a reboot and was passive before CDC DTR. Opening
+  Tunnel at 1,200 baud routed GP16 as TX and GP17 as RX. A CDC write
+  changed the physical TX pad level and it returned high at idle.
+  Closing Tunnel released both pins. External UART receive traffic and
+  an Arduino or other bootloader upload were outside the fixture test.
+- Conflicting debugger, JTAG, data-map and UART assignments were
+  rejected. The WCH policy was restored at the end, with the hart
+  running and both pins passive.
+
+Native CTest passed 33 tests, including 32-bit stream masks and
+receiver rules. The host suite passed 210 tests. Firmware CI built and
+validated four images. The live checks used the ignored
+`build/runtime-gpio18/verify.mjs` bench runner.

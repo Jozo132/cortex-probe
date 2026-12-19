@@ -48,32 +48,36 @@ function encodeReceiverPolicy(policy) {
     if (policy === null) return Buffer.alloc(0);
     const kinds = { identity: 0, input: 1, protection: 2 };
     const uint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
-    if (!policy || !Number.isInteger(policy.channels) || policy.channels < 1 || policy.channels > 0xffff ||
+    if (!policy || !Number.isInteger(policy.channels) || policy.channels < 1 || policy.channels > 0x3ffff ||
         !Array.isArray(policy.checks) || !policy.checks.length || policy.checks.length > 48) {
         throw new RangeError("Invalid receiver policy");
     }
     let inputs = 0, protection = 0, identity = false;
-    const data = Buffer.alloc(4 + 16 * policy.checks.length);
-    data[0] = 1;
+    const wide = policy.channels > 0xffff;
+    const header = wide ? 6 : 4, stride = 16;
+    const data = Buffer.alloc(header + stride * policy.checks.length);
+    data[0] = wide ? 2 : 1;
     data[1] = policy.checks.length;
-    data.writeUInt16LE(policy.channels, 2);
+    if (wide) data.writeUInt32LE(policy.channels, 2);
+    else data.writeUInt16LE(policy.channels, 2);
     policy.checks.forEach((check, index) => {
         if (!check || !Object.hasOwn(kinds, check.kind) || !uint32(check.address) || (check.address & 3) ||
             !uint32(check.mask) || !check.mask || !uint32(check.expected) ||
             ((check.expected & ~check.mask) >>> 0) || !Number.isInteger(check.channels) ||
-            check.channels < 0 || check.channels > 0xffff || (check.channels & ~policy.channels)) {
+            check.channels < 0 || check.channels > 0x3ffff || (check.channels & ~policy.channels)) {
             throw new RangeError("Invalid receiver policy check");
         }
         if (check.kind === "identity" && !check.channels) identity = true;
         else if (check.kind === "input" && check.channels) inputs |= check.channels;
         else if (check.kind === "protection" && check.channels) protection |= check.channels;
         else throw new RangeError("Invalid receiver policy check scope");
-        const offset = 4 + 16 * index;
+        const offset = header + stride * index;
         data.writeUInt32LE(check.address, offset);
         data.writeUInt32LE(check.mask, offset + 4);
         data.writeUInt32LE(check.expected, offset + 8);
-        data.writeUInt16LE(check.channels, offset + 12);
-        data[offset + 14] = kinds[check.kind];
+        if (wide) data.writeUIntLE(check.channels, offset + 12, 3);
+        else data.writeUInt16LE(check.channels, offset + 12);
+        data[offset + (wide ? 15 : 14)] = kinds[check.kind];
     });
     if (!identity || inputs !== policy.channels || protection !== policy.channels) {
         throw new RangeError("Receiver policy must cover identity, inputs and protection");
@@ -84,68 +88,87 @@ function encodeReceiverPolicy(policy) {
 /** @param {Buffer} data */
 function decodeReceiverPolicy(data) {
     if (!data.length) return null;
-    if (data.length < 4 || data[0] !== 1 || !data[1] || data[1] > 48 || data.length !== 4 + 16 * data[1]) {
+    const wide = data[0] === 2;
+    const header = wide ? 6 : 4, stride = 16;
+    if (data.length < header || (!wide && data[0] !== 1) || !data[1] || data[1] > 48 || data.length !== header + stride * data[1]) {
         throw new Error("Invalid receiver policy reply");
     }
     const kinds = ["identity", "input", "protection"];
     const checks = Array.from({ length: data[1] }, (_, index) => {
-        const offset = 4 + 16 * index;
-        if (data[offset + 14] > 2 || data[offset + 15]) throw new Error("Invalid receiver policy reply");
-        return { kind: kinds[data[offset + 14]], channels: data.readUInt16LE(offset + 12),
+        const offset = header + stride * index;
+        if (data[offset + (wide ? 15 : 14)] > 2 || (!wide && data[offset + 15])) throw new Error("Invalid receiver policy reply");
+        return { kind: kinds[data[offset + (wide ? 15 : 14)]], channels: wide ? data.readUIntLE(offset + 12, 3) : data.readUInt16LE(offset + 12),
             address: data.readUInt32LE(offset), mask: data.readUInt32LE(offset + 4), expected: data.readUInt32LE(offset + 8) };
     });
-    return { channels: data.readUInt16LE(2), checks };
+    return { channels: wide ? data.readUInt32LE(2) : data.readUInt16LE(2), checks };
 }
 
 /** @typedef {{name: string, pads: number[]}} FixturePinout */
 /** @typedef {{protocol: "arm" | "wch-swio" | "disabled", interfaces: ("master" | "cmsis-dap" | "ardulink" | "jtag")[],
  * dataPin?: number | null, clockPin?: number | null, pinout?: FixturePinout | null,
- * outputs?: number, receiverPolicy?: ReceiverPolicy | null}} FixturePolicy */
+ * outputs?: number, receiverPolicy?: ReceiverPolicy | null, uart?: {tx: number, rx: number} | null}} FixturePolicy */
 const fixtureProtocols = /** @type {const} */ (["arm", "wch-swio", "disabled"]);
 const fixtureInterfaces = /** @type {const} */ (["master", "cmsis-dap", "ardulink", "jtag"]);
 
 /** @param {FixturePolicy} fixture */
 function encodeFixture(fixture) {
     const { protocol, interfaces, dataPin = null, clockPin = null, pinout = null,
-        outputs = 0, receiverPolicy = null } = fixture;
+        outputs = 0, receiverPolicy = null, uart = null } = fixture;
     const mode = fixtureProtocols.indexOf(protocol);
+    const validPin = pin => Number.isInteger(pin) && pin >= 0 && pin <= 17;
     if (mode < 0 || !Array.isArray(interfaces) || new Set(interfaces).size !== interfaces.length ||
         interfaces.some(name => !fixtureInterfaces.includes(name)) ||
-        [dataPin, clockPin].some(pin => pin !== null && (!Number.isInteger(pin) || pin < 0 || pin > 17)) ||
-        !Number.isInteger(outputs) || outputs < 0 || outputs > 0xffff) throw new RangeError("Invalid fixture policy");
+        [dataPin, clockPin].some(pin => pin !== null && !validPin(pin)) ||
+        (uart !== null && (!validPin(uart.tx) || !validPin(uart.rx))) ||
+        !Number.isInteger(outputs) || outputs < 0 || outputs > 0x3ffff) throw new RangeError("Invalid fixture policy");
     const policy = encodeReceiverPolicy(receiverPolicy);
-    const data = Buffer.alloc(72 + policy.length);
-    data[0] = 1;
+    const map = pinout ? encodePinout(pinout) : Buffer.alloc(64);
+    const wide = uart !== null || map.length === 68 || outputs > 0xffff || policy[0] === 2;
+    const header = wide ? 80 : 72;
+    const data = Buffer.alloc(header + policy.length);
+    data[0] = wide ? 2 : 1;
     data[1] = mode;
     for (const name of interfaces) data[2] |= 1 << fixtureInterfaces.indexOf(name);
     data[3] = dataPin ?? 255;
     data[4] = clockPin ?? 255;
-    data.writeUInt16LE(outputs, 6);
-    if (pinout) encodePinout(pinout).copy(data, 8);
-    policy.copy(data, 72);
+    if (wide) {
+        data[5] = uart?.tx ?? 255;
+        data[6] = uart?.rx ?? 255;
+        data.writeUInt32LE(outputs, 8);
+        map.copy(data, 12);
+    } else {
+        data.writeUInt16LE(outputs, 6);
+        map.copy(data, 8);
+    }
+    policy.copy(data, header);
     return data;
 }
 
 /** @param {Buffer} data */
 function decodeFixture(data) {
-    if (data.length < 72 || data[0] !== 1 || data[1] >= fixtureProtocols.length || (data[2] & 0xf0) || data[5]) {
+    const wide = data[0] === 2;
+    const header = wide ? 80 : 72, map = wide ? 12 : 8;
+    if (data.length < header || (!wide && data[0] !== 1) ||
+        data[1] >= fixtureProtocols.length || (data[2] & 0xf0) || data[wide ? 7 : 5]) {
         throw new Error("Invalid fixture policy reply");
     }
+    const pinout = data[map] ? decodePinout(data.subarray(map, header)) : null;
+    if (pinout && wide && !pinout.pads[16] && !pinout.pads[17]) pinout.pads.length = 16;
     return { protocol: fixtureProtocols[data[1]],
         interfaces: fixtureInterfaces.filter((_, index) => data[2] & (1 << index)),
         dataPin: data[3] === 255 ? null : data[3], clockPin: data[4] === 255 ? null : data[4],
-        outputs: data.readUInt16LE(6),
-        pinout: data[8] ? decodePinout(data.subarray(8, 72)) : null,
-        receiverPolicy: decodeReceiverPolicy(data.subarray(72)) };
+        outputs: wide ? data.readUInt32LE(8) : data.readUInt16LE(6),
+        pinout, receiverPolicy: decodeReceiverPolicy(data.subarray(header)),
+        ...(wide && data[5] !== 255 ? { uart: { tx: data[5], rx: data[6] } } : {}) };
 }
 
 /** @param {FixturePinout} pinout */
 function encodePinout({ name, pads }) {
-    if (!/^[a-z0-9-]{1,31}$/.test(name) || !Array.isArray(pads) || pads.length !== 16 ||
+    if (!/^[a-z0-9-]{1,31}$/.test(name) || !Array.isArray(pads) || ![16, 18].includes(pads.length) ||
         Array.from(pads).some(pad => !Number.isInteger(pad) || pad < 0 || pad > 65535)) {
         throw new RangeError("Invalid runtime pinout name or package pin IDs");
     }
-    const data = Buffer.alloc(64);
+    const data = Buffer.alloc(32 + 2 * pads.length);
     data.write(name, "ascii");
     pads.forEach((pad, pin) => data.writeUInt16LE(pad, 32 + 2 * pin));
     return data;
@@ -153,9 +176,9 @@ function encodePinout({ name, pads }) {
 
 /** @param {Buffer} data */
 function decodePinout(data) {
-    if (data.length !== 64) throw new Error("Invalid runtime pinout reply");
+    if (![64, 68].includes(data.length)) throw new Error("Invalid runtime pinout reply");
     return { name: data.subarray(0, 32).toString("ascii").replace(/\0+$/, ""),
-        pads: Array.from({ length: 16 }, (_, pin) => data.readUInt16LE(32 + 2 * pin)) };
+        pads: Array.from({ length: (data.length - 32) / 2 }, (_, pin) => data.readUInt16LE(32 + 2 * pin)) };
 }
 
 /** @param {number} address */
@@ -365,14 +388,18 @@ export class CortexProbe extends EventEmitter {
         /** @param {{ swdio: number, swclk: number, outputs?: number }} routes */
         setPinoutRoutes: async ({ swdio, swclk, outputs = 0 }) => {
             if (![swdio, swclk].every(pin => Number.isInteger(pin) && pin >= 0 && pin <= 17) || swdio === swclk ||
-                !Number.isInteger(outputs) || outputs < 0 || outputs > 65535) throw new RangeError("Invalid runtime pin routes");
-            const data = Buffer.from([swdio, swclk, outputs & 255, outputs >> 8]);
+                !Number.isInteger(outputs) || outputs < 0 || outputs > 0x3ffff) throw new RangeError("Invalid runtime pin routes");
+            const data = Buffer.alloc(outputs > 65535 ? 6 : 4);
+            data[0] = swdio;
+            data[1] = swclk;
+            if (data.length === 6) data.writeUInt32LE(outputs, 2);
+            else data.writeUInt16LE(outputs, 2);
             await this.request(0x0122, data, { timeoutMs: 3000 });
         },
         getPinoutRoutes: async () => {
             const data = await this.request(0x0123);
-            if (data.length !== 4) throw new Error("Invalid runtime pin route reply");
-            return { swdio: data[0], swclk: data[1], outputs: data.readUInt16LE(2) };
+            if (![4, 6].includes(data.length)) throw new Error("Invalid runtime pin route reply");
+            return { swdio: data[0], swclk: data[1], outputs: data.length === 6 ? data.readUInt32LE(2) : data.readUInt16LE(2) };
         },
         /** @param {ReceiverPolicy | null} policy */
         setReceiverPolicy: async policy => {
@@ -541,15 +568,16 @@ export class CortexProbe extends EventEmitter {
         },
         /** @param {number} mask */
         receive: async mask => {
-            if (!Number.isInteger(mask) || mask < 1 || mask > 0xffff) throw new RangeError("Expected a nonzero 16-bit GPIO mask");
-            const payload = Buffer.alloc(2);
-            payload.writeUInt16LE(mask);
+            if (!Number.isInteger(mask) || mask < 1 || mask > 0x3ffff) throw new RangeError("Invalid GPIO mask");
+            const payload = Buffer.alloc(mask > 0xffff ? 4 : 2);
+            if (payload.length === 4) payload.writeUInt32LE(mask);
+            else payload.writeUInt16LE(mask);
             await this.request(0x0102, payload);
         },
         snapshot: async () => {
             const reply = await this.request(0x0103);
-            if (reply.length !== 2) throw new Error("Invalid GPIO snapshot reply");
-            return reply.readUInt16LE(0);
+            if (![2, 4].includes(reply.length)) throw new Error("Invalid GPIO snapshot reply");
+            return reply.length === 4 ? reply.readUInt32LE(0) : reply.readUInt16LE(0);
         },
         release: async () => { await this.request(0x0104); },
         /** @param {{mask: number, dwellUs: number, values: number[]}} config */
@@ -577,7 +605,7 @@ export class CortexProbe extends EventEmitter {
         },
         /** @param {{pin: string, mode: string}} config */
         configure: async ({ pin, mode }) => {
-            if (mode !== "input" || !/^D(?:[0-9]|1[0-5])$/.test(pin)) throw new Error("Only passive D0-D15 input is supported");
+            if (mode !== "input" || !/^D(?:[0-9]|1[0-7])$/.test(pin)) throw new Error("Only passive D0-D17 input is supported");
             await this.request(0x0100, Buffer.from([Number(pin.slice(1))]));
         }
     };
@@ -592,25 +620,33 @@ export class CortexProbe extends EventEmitter {
 
     capture = {
         /** @param {{hz: number, count: number, mask?: number, mode?: number, pin?: number, width?: number}} config */
-        start: async ({ hz, count, width, mask = width === undefined ? 65535 : (1 << width) - 1, mode = 0, pin = 0 }) => {
+        start: async ({ hz, count, width, mask, mode = 0, pin = 0 }) => {
+            const wide = width === 32 || (mask ?? 0) > 0xffff || pin >= 16;
+            const sampleWidth = wide && width === undefined ? 32 : width;
+            mask ??= wide ? 0x3ffff : 2 ** (sampleWidth ?? 16) - 1;
             if (![hz, count, mask, mode, pin].every(Number.isInteger) || hz < 10000 || hz > 20000000 ||
-            count < 1 || count > (width === undefined ? 4096 : 65535) || mask < 1 || mask > 65535 || mode < 0 || mode > 5 ||
-                (width !== undefined && (![1, 2, 4, 8, 16].includes(width) || (mask & ~((1 << width) - 1)) !== 0 || mode === 4)) ||
-                (mode === 4 && count < 5) || ((mode === 1 || mode === 2) ? pin < 0 || pin > 15 : pin !== 0)) {
+                count < 1 || count > (sampleWidth === undefined ? 4096 : 65535) ||
+                mask < 1 || mask > (wide ? 0x3ffff : 0xffff) || mode < 0 || mode > 5 ||
+                (wide && sampleWidth !== 32) ||
+                (sampleWidth !== undefined && (![1, 2, 4, 8, 16, 32].includes(sampleWidth) ||
+                    mask >= 2 ** sampleWidth || mode === 4)) ||
+                (mode === 4 && count < 5) || ((mode === 1 || mode === 2) ? pin < 0 || pin > (wide ? 17 : 15) : pin !== 0)) {
                 throw new RangeError("Invalid passive capture configuration");
             }
-            const data = Buffer.alloc(width === undefined ? 10 : 11);
+            const data = Buffer.alloc(wide ? 13 : sampleWidth === undefined ? 10 : 11);
+            const modeOffset = wide ? 10 : 8;
             data.writeUInt32LE(hz);
             data.writeUInt16LE(count, 4);
-            data.writeUInt16LE(mask, 6);
-            data[8] = mode;
-            data[9] = pin;
-            if (width !== undefined) data[10] = width;
+            if (wide) data.writeUInt32LE(mask, 6);
+            else data.writeUInt16LE(mask, 6);
+            data[modeOffset] = mode;
+            data[modeOffset + 1] = pin;
+            if (sampleWidth !== undefined) data[modeOffset + 2] = sampleWidth;
             await this.request(0x0600, data);
         },
         limits: async () => {
             const data = await this.request(0x0605);
-            if (data.length !== 3 || ![0, 1, 2, 4, 8, 16].includes(data[2])) throw new Error("Invalid capture limits");
+            if (data.length !== 3 || ![0, 1, 2, 4, 8, 16, 32].includes(data[2])) throw new Error("Invalid capture limits");
             return { capacityWords: data.readUInt16LE(), width: data[2] };
         },
         /** @param {number} offset @param {number} count */
@@ -625,24 +661,26 @@ export class CortexProbe extends EventEmitter {
             return reply;
         },
         /** @param {number} offset @param {number} maxRuns */
-        readRle: async (offset, maxRuns = 64) => {
+        readRle: async (offset, maxRuns = 64, { wide = false } = {}) => {
             if (!Number.isInteger(offset) || offset < 0 || offset > 65534 ||
                 !Number.isInteger(maxRuns) || maxRuns < 1 || maxRuns > 64) throw new RangeError("Invalid RLE capture range");
-            const data = Buffer.alloc(4);
+            const stride = wide ? 6 : 4;
+            const data = Buffer.alloc(wide ? 5 : 4);
             data.writeUInt16LE(offset);
             data.writeUInt16LE(maxRuns, 2);
+            if (wide) data[4] = 32;
             const reply = await this.request(0x0606, data);
-            if (reply.length < 6 || (reply.length - 2) % 4 || reply.length > 2 + 4 * maxRuns) {
+            if (reply.length < 2 + stride || (reply.length - 2) % stride || reply.length > 2 + stride * maxRuns) {
                 throw new Error("Invalid RLE capture reply");
             }
             const nextOffset = reply.readUInt16LE();
             const runs = [];
             let samples = 0;
-            for (let cursor = 2; cursor < reply.length; cursor += 4) {
+            for (let cursor = 2; cursor < reply.length; cursor += stride) {
                 const length = reply.readUInt16LE(cursor);
                 if (!length) throw new Error("Empty RLE run");
                 samples += length;
-                runs.push({ length, value: reply.readUInt16LE(cursor + 2) });
+                runs.push({ length, value: wide ? reply.readUInt32LE(cursor + 2) : reply.readUInt16LE(cursor + 2) });
             }
             if (samples > 1024 || nextOffset !== offset + samples) throw new Error("Invalid RLE continuation offset");
             return { nextOffset, runs };
@@ -663,6 +701,7 @@ export class CortexProbe extends EventEmitter {
             data.writeUInt16LE(offset);
             data.writeUInt16LE(count, 2);
             const result = await this.request(0x0602, data);
+            if (result.length === count * 4) return Array.from({ length: count }, (_, index) => result.readUInt32LE(index * 4));
             if (result.length !== count * 2) throw new Error("Invalid capture data length");
             return Array.from({ length: count }, (_, index) => result.readUInt16LE(index * 2));
         },
@@ -903,7 +942,7 @@ export class CortexProbe extends EventEmitter {
                 (hil ? typeof durationUs !== "number" || !Number.isInteger(durationUs) || durationUs < 1 || durationUs > 30000000 || samples !== undefined :
                     typeof samples !== "number" || !Number.isInteger(samples) || samples < 1 || samples > schema.maxSamples)) throw new RangeError("Invalid ABI 3 start");
             const pins = schema.endpoints.map(name => {
-                if (!Object.hasOwn(bindings, name) || !Number.isInteger(bindings[name]) || bindings[name] < 0 || bindings[name] > 15)
+                if (!Object.hasOwn(bindings, name) || !Number.isInteger(bindings[name]) || bindings[name] < 0 || bindings[name] > (schema.capability === 4 ? 15 : 17))
                     throw new RangeError("Invalid ABI 3 endpoint binding");
                 return bindings[name];
             });
@@ -989,14 +1028,15 @@ export class CortexProbe extends EventEmitter {
         poll: async (/** @type {number} */ id) => {
             const reply = await this.request(0x0644, macroRunId(id));
             const state = [null, "running", "done", "stopped", "failed", "overflow", "timeout", "missed"][reply[0]];
-            if (reply.length !== 9 && reply.length !== 21 && reply.length !== 39 || !state ||
-                (reply.length === 39 && (reply[25] >= hilErrors.length || reply[26] > 1))) throw new Error("Invalid macro status reply");
+            if (![9, 21, 39, 43].includes(reply.length) || !state ||
+                (reply.length >= 39 && (reply[25] >= hilErrors.length || reply[26] > 1))) throw new Error("Invalid macro status reply");
             return { state, result: reply.readUInt32LE(1), samplesProcessed: reply.readUInt32LE(5),
                 ...(reply.length === 21 ? { missedDeadlines: reply.readUInt32LE(9), rejectedPulses: reply.readUInt32LE(13),
                     completedPulses: reply.readUInt32LE(17) } : {}),
-                ...(reply.length === 39 ? { periodUs: reply.readUInt32LE(9), overruns: reply.readUInt32LE(13),
+                ...(reply.length === 39 || reply.length === 43 ? { periodUs: reply.readUInt32LE(9), overruns: reply.readUInt32LE(13),
                     maxLatencyUs: reply.readBigUInt64LE(17), error: hilErrors[reply[25]], releaseFailed: Boolean(reply[26]),
-                    deadlineUs: reply.readBigUInt64LE(27), inputMask: reply.readUInt16LE(35), outputMask: reply.readUInt16LE(37) } : {}) };
+                    deadlineUs: reply.readBigUInt64LE(27), inputMask: reply.length === 43 ? reply.readUInt32LE(35) : reply.readUInt16LE(35),
+                    outputMask: reply.length === 43 ? reply.readUInt32LE(39) : reply.readUInt16LE(37) } : {}) };
         },
         send: async (/** @type {number} */ id, /** @type {number} */ value) => {
             const data = macroRunId(id, 8);
@@ -1169,13 +1209,15 @@ export class CortexProbe extends EventEmitter {
 
     captureStream = {
         /** @param {{hz: number, width: number, mask?: number}} config */
-        start: async ({ hz, width, mask = (1 << width) - 1 }) => {
-            if (!Number.isInteger(hz) || hz < 10000 || hz > 200000 || ![1, 2, 4, 8, 16].includes(width) ||
-                !Number.isInteger(mask) || mask < 1 || mask >= 2 ** width) throw new RangeError("Invalid capture stream configuration");
-            const data = Buffer.alloc(7);
+        start: async ({ hz, width, mask = width === 32 ? 0x3ffff : 2 ** width - 1 }) => {
+            if (!Number.isInteger(hz) || hz < 10000 || hz > 200000 || ![1, 2, 4, 8, 16, 32].includes(width) ||
+                !Number.isInteger(mask) || mask < 1 || mask > 0x3ffff || mask >= 2 ** width)
+                throw new RangeError("Invalid capture stream configuration");
+            const data = Buffer.alloc(width === 32 ? 9 : 7);
             data.writeUInt32LE(hz);
-            data.writeUInt16LE(mask, 4);
-            data[6] = width;
+            if (width === 32) data.writeUInt32LE(mask, 4);
+            else data.writeUInt16LE(mask, 4);
+            data[data.length - 1] = width;
             await this.request(0x0620, data);
         },
         status: async () => {
