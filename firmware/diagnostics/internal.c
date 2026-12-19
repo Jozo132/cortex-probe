@@ -13,7 +13,7 @@
 #include "hardware/uart.h"
 #include "pico/multicore.h"
 #include "pico/time.h"
-#if PROBE_MACRO_PERSISTENCE
+#if PROBE_MACRO_PERSISTENCE || PROBE_BENCH_PERSISTENCE || PROBE_RUNTIME_PINOUT
 #include "pico/flash.h"
 #endif
 
@@ -314,7 +314,7 @@ uint32_t probe_worker_call(uint32_t (*callback)(uint32_t), uint32_t phase) {
 #endif
 
 static void core_worker(void) {
-#if PROBE_MACRO_PERSISTENCE
+#if PROBE_MACRO_PERSISTENCE || PROBE_BENCH_PERSISTENCE || PROBE_RUNTIME_PINOUT
     flash_safe_execute_core_init();
 #endif
     unsigned previous = 0, busy = 0;

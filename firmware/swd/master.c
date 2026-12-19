@@ -181,10 +181,10 @@ static uint8_t dap_pins(void *opaque) {
 }
 
 size_t probe_swd_dap_command(probe_session *session, uint8_t packet[PROBE_DAP_SIZE], size_t size,
-                             const char *serial, uint64_t now) {
+                             const char *serial, uint64_t now, bool allow_jtag) {
     dap_context context = {session, now};
     const probe_dap_io dap = {&context, dap_connect, dap_disconnect, dap_clock, dap_sequence,
-                              dap_transfer, dap_pins, &dap_config, dap_jtag_connect, dap_jtag_sequence};
+                              dap_transfer, dap_pins, &dap_config, allow_jtag ? dap_jtag_connect : NULL, dap_jtag_sequence};
     return probe_dap_reply(packet, size, serial, &dap);
 }
 

@@ -42,6 +42,122 @@ function macroWord(value) {
     return value;
 }
 
+/** @typedef {{ channels: number, checks: {kind: 'identity'|'input'|'protection', channels: number, address: number, mask: number, expected: number}[] }} ReceiverPolicy */
+/** @param {ReceiverPolicy | null} policy */
+function encodeReceiverPolicy(policy) {
+    if (policy === null) return Buffer.alloc(0);
+    const kinds = { identity: 0, input: 1, protection: 2 };
+    const uint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+    if (!policy || !Number.isInteger(policy.channels) || policy.channels < 1 || policy.channels > 0xffff ||
+        !Array.isArray(policy.checks) || !policy.checks.length || policy.checks.length > 48) {
+        throw new RangeError("Invalid receiver policy");
+    }
+    let inputs = 0, protection = 0, identity = false;
+    const data = Buffer.alloc(4 + 16 * policy.checks.length);
+    data[0] = 1;
+    data[1] = policy.checks.length;
+    data.writeUInt16LE(policy.channels, 2);
+    policy.checks.forEach((check, index) => {
+        if (!check || !Object.hasOwn(kinds, check.kind) || !uint32(check.address) || (check.address & 3) ||
+            !uint32(check.mask) || !check.mask || !uint32(check.expected) ||
+            ((check.expected & ~check.mask) >>> 0) || !Number.isInteger(check.channels) ||
+            check.channels < 0 || check.channels > 0xffff || (check.channels & ~policy.channels)) {
+            throw new RangeError("Invalid receiver policy check");
+        }
+        if (check.kind === "identity" && !check.channels) identity = true;
+        else if (check.kind === "input" && check.channels) inputs |= check.channels;
+        else if (check.kind === "protection" && check.channels) protection |= check.channels;
+        else throw new RangeError("Invalid receiver policy check scope");
+        const offset = 4 + 16 * index;
+        data.writeUInt32LE(check.address, offset);
+        data.writeUInt32LE(check.mask, offset + 4);
+        data.writeUInt32LE(check.expected, offset + 8);
+        data.writeUInt16LE(check.channels, offset + 12);
+        data[offset + 14] = kinds[check.kind];
+    });
+    if (!identity || inputs !== policy.channels || protection !== policy.channels) {
+        throw new RangeError("Receiver policy must cover identity, inputs and protection");
+    }
+    return data;
+}
+
+/** @param {Buffer} data */
+function decodeReceiverPolicy(data) {
+    if (!data.length) return null;
+    if (data.length < 4 || data[0] !== 1 || !data[1] || data[1] > 48 || data.length !== 4 + 16 * data[1]) {
+        throw new Error("Invalid receiver policy reply");
+    }
+    const kinds = ["identity", "input", "protection"];
+    const checks = Array.from({ length: data[1] }, (_, index) => {
+        const offset = 4 + 16 * index;
+        if (data[offset + 14] > 2 || data[offset + 15]) throw new Error("Invalid receiver policy reply");
+        return { kind: kinds[data[offset + 14]], channels: data.readUInt16LE(offset + 12),
+            address: data.readUInt32LE(offset), mask: data.readUInt32LE(offset + 4), expected: data.readUInt32LE(offset + 8) };
+    });
+    return { channels: data.readUInt16LE(2), checks };
+}
+
+/** @typedef {{name: string, pads: number[]}} FixturePinout */
+/** @typedef {{protocol: "arm" | "wch-swio" | "disabled", interfaces: ("master" | "cmsis-dap" | "ardulink" | "jtag")[],
+ * dataPin?: number | null, clockPin?: number | null, pinout?: FixturePinout | null,
+ * outputs?: number, receiverPolicy?: ReceiverPolicy | null}} FixturePolicy */
+const fixtureProtocols = /** @type {const} */ (["arm", "wch-swio", "disabled"]);
+const fixtureInterfaces = /** @type {const} */ (["master", "cmsis-dap", "ardulink", "jtag"]);
+
+/** @param {FixturePolicy} fixture */
+function encodeFixture(fixture) {
+    const { protocol, interfaces, dataPin = null, clockPin = null, pinout = null,
+        outputs = 0, receiverPolicy = null } = fixture;
+    const mode = fixtureProtocols.indexOf(protocol);
+    if (mode < 0 || !Array.isArray(interfaces) || new Set(interfaces).size !== interfaces.length ||
+        interfaces.some(name => !fixtureInterfaces.includes(name)) ||
+        [dataPin, clockPin].some(pin => pin !== null && (!Number.isInteger(pin) || pin < 0 || pin > 17)) ||
+        !Number.isInteger(outputs) || outputs < 0 || outputs > 0xffff) throw new RangeError("Invalid fixture policy");
+    const policy = encodeReceiverPolicy(receiverPolicy);
+    const data = Buffer.alloc(72 + policy.length);
+    data[0] = 1;
+    data[1] = mode;
+    for (const name of interfaces) data[2] |= 1 << fixtureInterfaces.indexOf(name);
+    data[3] = dataPin ?? 255;
+    data[4] = clockPin ?? 255;
+    data.writeUInt16LE(outputs, 6);
+    if (pinout) encodePinout(pinout).copy(data, 8);
+    policy.copy(data, 72);
+    return data;
+}
+
+/** @param {Buffer} data */
+function decodeFixture(data) {
+    if (data.length < 72 || data[0] !== 1 || data[1] >= fixtureProtocols.length || (data[2] & 0xf0) || data[5]) {
+        throw new Error("Invalid fixture policy reply");
+    }
+    return { protocol: fixtureProtocols[data[1]],
+        interfaces: fixtureInterfaces.filter((_, index) => data[2] & (1 << index)),
+        dataPin: data[3] === 255 ? null : data[3], clockPin: data[4] === 255 ? null : data[4],
+        outputs: data.readUInt16LE(6),
+        pinout: data[8] ? decodePinout(data.subarray(8, 72)) : null,
+        receiverPolicy: decodeReceiverPolicy(data.subarray(72)) };
+}
+
+/** @param {FixturePinout} pinout */
+function encodePinout({ name, pads }) {
+    if (!/^[a-z0-9-]{1,31}$/.test(name) || !Array.isArray(pads) || pads.length !== 16 ||
+        Array.from(pads).some(pad => !Number.isInteger(pad) || pad < 0 || pad > 65535)) {
+        throw new RangeError("Invalid runtime pinout name or package pin IDs");
+    }
+    const data = Buffer.alloc(64);
+    data.write(name, "ascii");
+    pads.forEach((pad, pin) => data.writeUInt16LE(pad, 32 + 2 * pin));
+    return data;
+}
+
+/** @param {Buffer} data */
+function decodePinout(data) {
+    if (data.length !== 64) throw new Error("Invalid runtime pinout reply");
+    return { name: data.subarray(0, 32).toString("ascii").replace(/\0+$/, ""),
+        pads: Array.from({ length: 16 }, (_, pin) => data.readUInt16LE(32 + 2 * pin)) };
+}
+
 /** @param {number} address */
 function swioAddress(address) {
     if (!Number.isInteger(address) || address < 0 || address > 0x7f) {
@@ -237,87 +353,40 @@ export class CortexProbe extends EventEmitter {
     system = {
         info: async () => JSON.parse((await this.request(1)).toString("utf8")),
         capabilities: async () => JSON.parse((await this.request(2)).toString("utf8")),
-        /** @param {{ name: string, pads: number[] }} pinout */
-        setPinout: async ({ name, pads }) => {
-            if (!/^[a-z0-9-]{1,31}$/.test(name) || !Array.isArray(pads) || pads.length !== 16 ||
-                Array.from(pads).some(pad => !Number.isInteger(pad) || pad < 0 || pad > 65535)) {
-                throw new RangeError("Invalid runtime pinout name or package pin IDs");
-            }
-            const data = Buffer.alloc(64);
-            data.write(name, "ascii");
-            pads.forEach((pad, pin) => data.writeUInt16LE(pad, 32 + 2 * pin));
-            await this.request(0x0120, data);
+        /** @param {FixturePinout} pinout */
+        setPinout: async pinout => {
+            await this.request(0x0120, encodePinout(pinout), { timeoutMs: 3000 });
         },
         getPinout: async () => {
             const data = await this.request(0x0121);
             if (!data.length) return null;
-            if (data.length !== 64) throw new Error("Invalid runtime pinout reply");
-            return { name: data.subarray(0, 32).toString("ascii").replace(/\0+$/, ""),
-                pads: Array.from({ length: 16 }, (_, pin) => data.readUInt16LE(32 + 2 * pin)) };
+            return decodePinout(data);
         },
         /** @param {{ swdio: number, swclk: number, outputs?: number }} routes */
         setPinoutRoutes: async ({ swdio, swclk, outputs = 0 }) => {
             if (![swdio, swclk].every(pin => Number.isInteger(pin) && pin >= 0 && pin <= 17) || swdio === swclk ||
                 !Number.isInteger(outputs) || outputs < 0 || outputs > 65535) throw new RangeError("Invalid runtime pin routes");
             const data = Buffer.from([swdio, swclk, outputs & 255, outputs >> 8]);
-            await this.request(0x0122, data);
+            await this.request(0x0122, data, { timeoutMs: 3000 });
         },
         getPinoutRoutes: async () => {
             const data = await this.request(0x0123);
             if (data.length !== 4) throw new Error("Invalid runtime pin route reply");
             return { swdio: data[0], swclk: data[1], outputs: data.readUInt16LE(2) };
         },
-        /** @param {{ channels: number, checks: {kind: 'identity'|'input'|'protection', channels: number, address: number, mask: number, expected: number}[] } | null} policy */
+        /** @param {ReceiverPolicy | null} policy */
         setReceiverPolicy: async policy => {
-            if (policy === null) return void await this.request(0x0124);
-            const kinds = { identity: 0, input: 1, protection: 2 };
-            const uint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
-            if (!policy || !Number.isInteger(policy.channels) || policy.channels < 1 || policy.channels > 0xffff ||
-                !Array.isArray(policy.checks) || !policy.checks.length || policy.checks.length > 48) {
-                throw new RangeError("Invalid receiver policy");
-            }
-            let inputs = 0, protection = 0, identity = false;
-            const data = Buffer.alloc(4 + 16 * policy.checks.length);
-            data[0] = 1;
-            data[1] = policy.checks.length;
-            data.writeUInt16LE(policy.channels, 2);
-            policy.checks.forEach((check, index) => {
-                if (!check || !Object.hasOwn(kinds, check.kind) || !uint32(check.address) || (check.address & 3) ||
-                    !uint32(check.mask) || !check.mask || !uint32(check.expected) ||
-                    ((check.expected & ~check.mask) >>> 0) || !Number.isInteger(check.channels) ||
-                    check.channels < 0 || check.channels > 0xffff || (check.channels & ~policy.channels)) {
-                    throw new RangeError("Invalid receiver policy check");
-                }
-                if (check.kind === "identity" && !check.channels) identity = true;
-                else if (check.kind === "input" && check.channels) inputs |= check.channels;
-                else if (check.kind === "protection" && check.channels) protection |= check.channels;
-                else throw new RangeError("Invalid receiver policy check scope");
-                const offset = 4 + 16 * index;
-                data.writeUInt32LE(check.address, offset);
-                data.writeUInt32LE(check.mask, offset + 4);
-                data.writeUInt32LE(check.expected, offset + 8);
-                data.writeUInt16LE(check.channels, offset + 12);
-                data[offset + 14] = kinds[check.kind];
-            });
-            if (!identity || inputs !== policy.channels || protection !== policy.channels) {
-                throw new RangeError("Receiver policy must cover identity, inputs and protection");
-            }
-            await this.request(0x0124, data);
+            await this.request(0x0124, encodeReceiverPolicy(policy), { timeoutMs: 3000 });
         },
-        getReceiverPolicy: async () => {
-            const data = await this.request(0x0125);
-            if (!data.length) return null;
-            if (data.length < 4 || data[0] !== 1 || !data[1] || data[1] > 48 || data.length !== 4 + 16 * data[1]) {
-                throw new Error("Invalid receiver policy reply");
-            }
-            const kinds = ["identity", "input", "protection"];
-            const checks = Array.from({ length: data[1] }, (_, index) => {
-                const offset = 4 + 16 * index;
-                if (data[offset + 14] > 2 || data[offset + 15]) throw new Error("Invalid receiver policy reply");
-                return { kind: kinds[data[offset + 14]], channels: data.readUInt16LE(offset + 12),
-                    address: data.readUInt32LE(offset), mask: data.readUInt32LE(offset + 4), expected: data.readUInt32LE(offset + 8) };
-            });
-            return { channels: data.readUInt16LE(2), checks };
+        getReceiverPolicy: async () => decodeReceiverPolicy(await this.request(0x0125)),
+
+        /** @param {FixturePolicy} fixture */
+        setFixture: async fixture => {
+            await this.request(0x0127, encodeFixture(fixture), { timeoutMs: 3000 });
+        },
+        getFixture: async () => decodeFixture(await this.request(0x0128)),
+        reboot: async () => {
+            await this.request(0x0a01, Buffer.alloc(0), { timeoutMs: 3000 });
         },
         /** @param {{ confirm: true }} options */
         enterBootsel: async options => {
@@ -352,7 +421,7 @@ export class CortexProbe extends EventEmitter {
         },
         selfTest: async () => {
             const identity = await this.system.info();
-            if (!["blackpill-standalone", "blackpill-bluepill-profile-a", "blackpill-connected", "blackpill-wch-swio"]
+            if (!["blackpill-standalone", "blackpill-bluepill-profile-a", "blackpill-connected"]
                 .includes(identity.profile)) {
                 throw new Error("Unknown probe profile; internal diagnostics are disabled");
             }

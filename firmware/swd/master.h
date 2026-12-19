@@ -16,6 +16,6 @@ bool probe_swd_master_locked_digital_inputs(probe_session *session, uint32_t mas
 bool probe_swd_master_encoder_lease(probe_session *session, uint64_t now);
 bool probe_swd_master_encoder_inputs(probe_session *session, uint32_t mask, uint64_t now);
 size_t probe_swd_dap_command(probe_session *session, uint8_t packet[PROBE_DAP_SIZE], size_t size,
-                             const char *serial, uint64_t now);
+                             const char *serial, uint64_t now, bool allow_jtag);
 
 #endif

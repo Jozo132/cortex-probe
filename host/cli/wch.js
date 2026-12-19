@@ -1,11 +1,12 @@
 // @ts-check
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { CortexProbe, listProbes } from "../src/index.js";
 
 const CH32V003_FLASH_BYTES = 16 * 1024;
@@ -25,11 +26,13 @@ export async function wchCommand(options, command, image) {
         throw new Error("CH32V003 firmware binary must contain 1–16384 bytes");
     }
     const probe = await CortexProbe.connect({ ...options, path: master });
+    let checkOverTunnel = false;
     try {
-        if (!(await probe.system.capabilities()).wchSwioArdulink) {
-            throw new Error("Install the blackpill-wch-swio firmware with Ardulink support first");
+        const capabilities = await probe.system.capabilities();
+        if (!capabilities.wchSwioArdulink) {
+            throw new Error("Select a WCH SWIO fixture policy with the Ardulink interface enabled");
         }
-        if (bytes) {
+        if (bytes && capabilities.wchSwio) {
             await probe.swio.begin();
             try {
                 const part = await probe.swio.read(0x7f);
@@ -37,16 +40,23 @@ export async function wchCommand(options, command, image) {
             } finally {
                 await probe.safety.release();
             }
-        }
+        } else checkOverTunnel = Boolean(bytes);
     } finally {
         await probe.close();
     }
 
     const cached = fileURLToPath(new URL("../../build-deps/minichlink/minichlink", import.meta.url));
     const executable = options.minichlink ?? (existsSync(cached) ? cached : "minichlink");
+    const portArgs = ["-C", "ardulink", "-c", tunnel];
+    if (checkOverTunnel) {
+        const { stdout, stderr } = await promisify(execFile)(executable, [...portArgs, "-i"], { timeout: 5000 });
+        if (!/\bDetected CH32V003\b/.test(stdout + stderr)) {
+            throw new Error("The program command requires a CH32V003 target");
+        }
+    }
     /** @param {string[]} args */
     const minichlink = args => new Promise((resolve, reject) => {
-        const child = spawn(executable, ["-C", "ardulink", "-c", tunnel, ...args], { stdio: "inherit" });
+        const child = spawn(executable, [...portArgs, ...args], { stdio: "inherit" });
         child.once("error", reject);
         child.once("exit", (code, signal) => {
             if (code === 0) resolve(undefined);

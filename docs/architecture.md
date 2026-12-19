@@ -12,7 +12,7 @@ Three USB functions occupy five USB interface descriptors because each CDC funct
 | Tunnel CDC ACM | 2, 3 | `83` | `04` | `84` |
 | CMSIS-DAP v2 | 4 | none | `05` | `85` |
 
-Bulk max packet 64 bytes and CDC notification max packet 8 bytes. The ARM target profiles share exclusive SWD pin ownership between CMSIS-DAP v2 and Master. Master also provides explicit JTAG sequences. CMSIS-DAP advertises SWD on the ARM profiles and answers identification on the standalone and WCH profiles. The WCH profile gives Master and Tunnel mutually exclusive access to the GP16 SWIO backend. Tunnel exposes Ardulink to minichlink, which handles target flash and GDB on the host. The Tunnel DTR state controls the lifetime of that lease. See the [CH32V003 fixture and commands](hardware-testing-runbook.md#ch32v003f4p6-quick-start).
+Bulk max packet 64 bytes and CDC notification max packet 8 bytes. The ARM target profiles share exclusive SWD pin ownership between CMSIS-DAP v2 and Master. Master also provides explicit JTAG sequences. CMSIS-DAP advertises SWD on the ARM profiles and answers identification when the selected policy leaves CMSIS-DAP disabled. The runtime fixture policy can assign the WCH SWIO backend to Master, the Ardulink Tunnel, or both, with one active owner at a time. Tunnel exposes Ardulink to minichlink, which handles target flash and GDB on the host. The Tunnel DTR state controls the lifetime of that lease. See the [CH32V003 fixture and commands](hardware-testing-runbook.md#ch32v003f4p6-quick-start).
 
 ## Prototype pin policy
 

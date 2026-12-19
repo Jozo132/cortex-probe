@@ -129,7 +129,7 @@ below.
 | UART and SPI | Mux checks and M33 device batches | Migration untested | No timing qualification |
 | Catalogue | STM32F103C8T6 TIM2 and incompatible remaps | No alternate physical target | Offline only |
 
-Build with the connected profile, PROBE_HIL_EXPERIMENTAL=ON and
+Build with the connected profile and
 PROBE_SYSTEM_WATCHDOG=ON as in [modules.md](modules.md). Verification uses
 `cmake --build build -j8`, `cmake --build build-hil -j8`,
 `cmake --build build-tests -j8`, `ctest --test-dir build-tests --output-on-failure`

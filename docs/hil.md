@@ -1,8 +1,6 @@
 # Experimental real-time HIL
 
-HIL is experimental, disabled by default, and not qualified for connected equipment. The `hil` capability remains `false`, including in experimental builds. Do not rely on this implementation for electrical safety or production control.
-
-The macro runtime can run a simulation module on the probe, sampling digital inputs and publishing digital outputs without a USB round trip per update. It uses runtime pin mappings, mixed GPIO ownership, and receiver-policy checks. A cooperative SWD session and valid runtime pinout and receiver policy are required; a disconnected target cannot satisfy the production receiver check. This experimental macro mode is built only with `PROBE_HIL_EXPERIMENTAL=ON` and the `blackpill-connected` profile.
+The standard `blackpill-connected` firmware includes on-probe HIL and advertises the `hil` capability. The runtime pin map and module binding select which inputs the module can sample. A drive-capable module requires a Cooperative Master SWD session, an output grant and fresh receiver validation. WCH fixtures can load and run passive modules. Driven HIL timing and electrical limits still depend on the qualified fixture.
 
 ## Module and SDK
 

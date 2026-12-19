@@ -432,34 +432,34 @@ test("installer preserves unrelated bytes in touched erase sectors", () => {
 
 test("sector-preserving upgrade and recovery keep bench banks, legacy slots and the occupied flash tail", () => {
     const flash = Buffer.alloc(4 * 1024 * 1024, 0xff);
-    flash.fill(0x66, 0x0db000, 0x1fc000);
+    flash.fill(0x66, 0x0d9000, 0x1fc000);
     flash.fill(0x55, 0x1fc000, 0x200000);
     flash.fill(0x33, 0x3ff000);
     const protectedBytes = Buffer.from(flash.subarray(0x1fc000, 0x200000));
-    const benchBytes = Buffer.from(flash.subarray(0x0db000, 0x1fc000));
+    const benchBytes = Buffer.from(flash.subarray(0x0d9000, 0x1fc000));
     const occupiedTail = Buffer.from(flash.subarray(0x3ff000));
     const image = Buffer.alloc(512);
     image.writeUInt32LE(0x0a324655, 0); image.writeUInt32LE(0x9e5d5157, 4);
-    image.writeUInt32LE(0x2000, 8); image.writeUInt32LE(0x100daf00, 12);
+    image.writeUInt32LE(0x2000, 8); image.writeUInt32LE(0x100d8f00, 12);
     image.writeUInt32LE(256, 16); image.writeUInt32LE(1, 24);
     image.writeUInt32LE(0xe48bff59, 28); image.writeUInt32LE(0x0ab16f30, 508);
     const full = preserveUf2Sectors(image, flash);
-    const partial = preserveUf2Sectors(image, flash.subarray(0x0da000, 0x0db000), flash.length, 0x100da000);
+    const partial = preserveUf2Sectors(image, flash.subarray(0x0d8000, 0x0d9000), flash.length, 0x100d8000);
     assert.deepEqual(partial, full);
-    assert.equal(validateUf2(full, flash.length).maxAddressExclusive, 0x100db000);
+    assert.equal(validateUf2(full, flash.length).maxAddressExclusive, 0x100d9000);
     for (const version of [0x19, 0x28]) {
         image.fill(version, 32, 288);
         const payload = preserveUf2Sectors(image, flash);
-        flash.fill(0xff, 0x0da000, 0x0db000);
+        flash.fill(0xff, 0x0d8000, 0x0d9000);
         for (let offset = 0; offset < payload.length; offset += 512) {
             payload.copy(flash, payload.readUInt32LE(offset + 12) - 0x10000000, offset + 32, offset + 288);
         }
-        assert.equal(flash[0x0daf00], version);
-        assert.deepEqual(flash.subarray(0x0db000, 0x1fc000), benchBytes);
+        assert.equal(flash[0x0d8f00], version);
+        assert.deepEqual(flash.subarray(0x0d9000, 0x1fc000), benchBytes);
         assert.deepEqual(flash.subarray(0x1fc000, 0x200000), protectedBytes);
         assert.deepEqual(flash.subarray(0x3ff000), occupiedTail);
     }
-    for (const address of [0x100db000, 0x100dc000, 0x101fc000, 0x101fff00, 0x103ff000]) {
+    for (const address of [0x100d9000, 0x100dc000, 0x101fc000, 0x101fff00, 0x103ff000]) {
         image.writeUInt32LE(address, 12);
         assert.throws(() => preserveUf2Sectors(image, flash), /Unsafe/);
     }

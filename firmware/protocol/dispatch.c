@@ -1,6 +1,7 @@
 #include "dispatch.h"
 #include "macro/module.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #ifdef PROBE_BLACKPILL
@@ -11,9 +12,6 @@
 #endif
 #ifndef PROBE_PROFILE_CONNECTED
 #define PROBE_PROFILE_CONNECTED 0
-#endif
-#ifndef PROBE_PROFILE_WCH_SWIO
-#define PROBE_PROFILE_WCH_SWIO 0
 #endif
 #ifndef PROBE_PROFILE_NAME
 #define PROBE_PROFILE_NAME "blackpill-standalone"
@@ -57,15 +55,46 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"asyncStimulus\":" DRIVE_CONFIGURED ",\"stepDirQuadrature\":" DRIVE_CONFIGURED ","
     "\"stepDirQuadratureDiagnostics\":" DRIVE_CONFIGURED ","
     "\"stepDirQuadratureMacroGrant\":" DRIVE_CONFIGURED ",\"dirPwm\":" DRIVE_CONFIGURED ",\"halfBridge\":" DRIVE_CONFIGURED ","
-    "\"swd\":" SWD_CONFIGURED ",\"swdBatch\":" SWD_CONFIGURED ",\"swdStats\":" SWD_CONFIGURED ",\"swdPioClock\":" SWD_CONFIGURED ",\"swdAdaptiveClock\":" SWD_CONFIGURED ",\"jtag\":" SWD_CONFIGURED ",\"jtagPioClock\":" SWD_CONFIGURED ",\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
-    "\"targetPower\":false,\"hardwareIsolation\":false,\"hil\":false,\"capture\":true,\"internalTiming\":true,"
+    "\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
+    "\"targetPower\":false,\"hardwareIsolation\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true,"
     "\"runtimePinout\":" PINOUT_CONFIGURED ",\"routedStimulus\":" ROUTED_DRIVE_CONFIGURED ","
-    "\"receiverPolicy\":" PINOUT_CONFIGURED
-#if PROBE_PROFILE_WCH_SWIO
-    ",\"wchSwio\":true,\"wchSwioArdulink\":true"
+    "\"receiverPolicy\":" PINOUT_CONFIGURED;
+
+static const char *json_bool(bool value) { return value ? "true" : "false"; }
+
+static bool arm_master_enabled(const probe_state *state) {
+    return PROBE_PROFILE_CONNECTED && (!state->runtime_pinout ||
+        (state->debug_protocol == PROBE_DEBUG_ARM && (state->debug_interfaces & PROBE_DEBUG_MASTER)));
+}
+
+static bool wch_master_enabled(const probe_state *state) {
+    return state->debug_protocol == PROBE_DEBUG_WCH && (state->debug_interfaces & PROBE_DEBUG_MASTER);
+}
+
+static uint32_t write_capabilities(const probe_state *state, uint8_t *data) {
+    const char *swd = json_bool(arm_master_enabled(state));
+    const char *jtag = json_bool(arm_master_enabled(state) && (!state->runtime_pinout ||
+                     (state->debug_interfaces & PROBE_DEBUG_JTAG)));
+    bool ardulink = state->debug_protocol == PROBE_DEBUG_WCH && (state->debug_interfaces & PROBE_DEBUG_ARDULINK);
+    bool dap = PROBE_PROFILE_CONNECTED && (!state->runtime_pinout ||
+        (state->debug_protocol == PROBE_DEBUG_ARM && (state->debug_interfaces & PROBE_DEBUG_DAP)));
+    memcpy(data, capabilities, sizeof capabilities - 1);
+    int added = snprintf((char *)data + sizeof capabilities - 1, PROBE_MAX_PAYLOAD - sizeof capabilities + 1,
+        ",\"swd\":%s,\"swdBatch\":%s,\"swdStats\":%s,\"swdPioClock\":%s,\"swdAdaptiveClock\":%s,"
+        "\"jtag\":%s,\"jtagPioClock\":%s,\"hil\":%s,\"wchSwio\":%s,\"wchSwioArdulink\":%s,\"fixturePolicy\":%s,\"cmsisDapSwd\":%s}",
+        swd, swd, swd, swd, swd, jtag, jtag,
+#if PROBE_HIL_EXPERIMENTAL
+        "true",
+#else
+        "false",
 #endif
-    "}";
+        json_bool(wch_master_enabled(state)), json_bool(ardulink), json_bool(state->save_fixture != NULL),
+        json_bool(dap));
+    if (added < 0 || (size_t)added >= PROBE_MAX_PAYLOAD - sizeof capabilities + 1) return 0;
+    return (uint32_t)(sizeof capabilities - 1 + added);
+}
+
 
 static uint16_t pinout_mask(const uint8_t *data) {
     bool ended = false;
@@ -88,6 +117,102 @@ static uint16_t pinout_mask(const uint8_t *data) {
         mask |= (uint16_t)(1u << index);
     }
     return mask;
+}
+
+static size_t fixture_snapshot(const probe_state *state, uint8_t *data) {
+    data[0] = 1;
+    data[1] = state->debug_protocol;
+    data[2] = state->debug_interfaces;
+    data[3] = state->pinout_swdio;
+    data[4] = state->pinout_swclk;
+    data[5] = 0;
+    probe_put16(data + 6, state->pinout_outputs);
+    memcpy(data + 8, state->pinout, PINOUT_BYTES);
+    memcpy(data + PROBE_FIXTURE_HEADER_BYTES, state->receiver_policy, state->receiver_policy_size);
+    return PROBE_FIXTURE_HEADER_BYTES + state->receiver_policy_size;
+}
+
+static bool configure_fixture_routes(probe_state *state, const uint8_t *data, size_t size) {
+    bool arm = data[1] == PROBE_DEBUG_ARM;
+    const uint8_t *pinout = data + 8;
+    size_t policy_size = size - PROBE_FIXTURE_HEADER_BYTES;
+    if (policy_size || state->set_receiver_policy) {
+        if (!state->set_receiver_policy ||
+            !state->set_receiver_policy(data + PROBE_FIXTURE_HEADER_BYTES, policy_size,
+                                        pinout + PINOUT_NAME_BYTES)) return false;
+    }
+    return state->pinout_routes(arm ? data[3] : 16, arm ? data[4] : 17,
+        probe_get16(data + 6), pinout + PINOUT_NAME_BYTES);
+}
+
+static uint16_t apply_fixture(probe_state *state, const uint8_t *data, size_t size, bool persist) {
+    if (!state->runtime_pinout || !state->pinout_routes) return STATUS_UNSUPPORTED;
+    if (size < PROBE_FIXTURE_HEADER_BYTES || size > PROBE_FIXTURE_MAX_BYTES || data[0] != 1 || data[5])
+        return STATUS_INVALID;
+
+    static const uint8_t empty_pinout[PINOUT_BYTES];
+    uint16_t mask = pinout_mask(data + 8);
+    uint16_t outputs = probe_get16(data + 6);
+    uint8_t protocol = data[1], interfaces = data[2], dio = data[3], clock = data[4];
+    size_t policy_size = size - PROBE_FIXTURE_HEADER_BYTES;
+    if ((!mask && memcmp(data + 8, empty_pinout, PINOUT_BYTES)) || (outputs & ~mask) ||
+        (policy_size && !mask)) return STATUS_INVALID;
+
+    if (protocol == PROBE_DEBUG_ARM) {
+        if ((interfaces & ~(PROBE_DEBUG_MASTER | PROBE_DEBUG_DAP | PROBE_DEBUG_JTAG)) ||
+            !(interfaces & (PROBE_DEBUG_MASTER | PROBE_DEBUG_DAP)) || dio > 17 || clock > 17 ||
+            dio == clock || (((1u << dio) | (1u << clock)) & mask) ||
+            (outputs && !(interfaces & PROBE_DEBUG_MASTER))) return STATUS_INVALID;
+    } else if (protocol == PROBE_DEBUG_WCH) {
+        if (!(interfaces & (PROBE_DEBUG_MASTER | PROBE_DEBUG_ARDULINK)) ||
+            (interfaces & ~(PROBE_DEBUG_MASTER | PROBE_DEBUG_ARDULINK)) || !state->swio_command ||
+            dio > 17 || ((1u << dio) & mask) || clock != PROBE_NO_PIN || outputs || policy_size)
+            return STATUS_INVALID;
+    } else if (protocol != PROBE_DEBUG_NONE || interfaces || dio != PROBE_NO_PIN ||
+               clock != PROBE_NO_PIN || outputs || policy_size) return STATUS_INVALID;
+
+    static uint8_t previous[PROBE_FIXTURE_MAX_BYTES];
+    size_t previous_size = fixture_snapshot(state, previous);
+    bool changed = size != previous_size || memcmp(data, previous, size);
+    if (!configure_fixture_routes(state, data, size)) {
+        configure_fixture_routes(state, previous, previous_size);
+        return STATUS_INVALID;
+    }
+    if (persist && changed && state->save_fixture && !state->save_fixture(data, size)) {
+        configure_fixture_routes(state, previous, previous_size);
+        return STATUS_FIXTURE_STORAGE;
+    }
+    if (!changed) return 0;
+
+    state->debug_protocol = protocol;
+    state->debug_interfaces = interfaces;
+    state->pinout_swdio = dio;
+    state->pinout_swclk = clock;
+    state->pinout_mask = mask;
+    state->pinout_outputs = outputs;
+    memcpy(state->pinout, data + 8, PINOUT_BYTES);
+    memcpy(state->receiver_policy, data + PROBE_FIXTURE_HEADER_BYTES, policy_size);
+    state->receiver_policy_size = (uint16_t)policy_size;
+    ++state->pinout_revision;
+    ++state->receiver_revision;
+    return 0;
+}
+
+bool probe_fixture_restore(probe_state *state, const uint8_t *data, size_t size) {
+    return apply_fixture(state, data, size, false) == 0;
+}
+
+static bool fixture_idle(const probe_state *state) {
+    if (state->session.mode != PROBE_REPLAY || state->session.stopped || state->session.dap_owned) return false;
+    for (size_t i = 0; i < PROBE_RESOURCE_SLOTS; ++i)
+        if (state->session.resources.driver[i] || state->session.resources.observers[i]) return false;
+    return true;
+}
+
+static uint32_t fixture_debug_pins(const probe_state *state) {
+    uint32_t pins = state->pinout_swdio < 32 ? 1u << state->pinout_swdio : 0;
+    if (state->pinout_swclk < 32) pins |= 1u << state->pinout_swclk;
+    return pins;
 }
 
 static bool capture_outside_pinout(const probe_packet *request, uint16_t mask) {
@@ -158,7 +283,7 @@ static bool allowed_during_stimulus(uint16_t command) {
 static bool allowed_in_recovery(uint16_t command) {
     switch (command) {
         case CMD_INFO: case CMD_CAPABILITIES: case CMD_NEGOTIATE: case CMD_DIAGNOSTICS:
-        case CMD_GPIO_STATUS: case CMD_RECOVERY_STATUS: case CMD_BOOTSEL:
+        case CMD_GPIO_STATUS: case CMD_RECOVERY_STATUS: case CMD_BOOTSEL: case CMD_REBOOT:
             return true;
         default:
             return false;
@@ -193,6 +318,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
     reply->packet = (probe_packet){PROBE_VERSION, PROBE_RESPONSE, request->command, request->id, 0, NULL};
     reply->self_test = false;
     reply->enter_bootsel = false;
+    reply->reboot = false;
     uint16_t status = 0;
     probe_packet inner;
     if (request->command == CMD_MODULE_ROUTE_BOUND && request->payload &&
@@ -219,7 +345,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
         status = STATUS_VERSION;
     } else if (state->recovery_only && !allowed_in_recovery(request->command)) {
         status = STATUS_DENIED;
-    } else if (session->dap_owned && (request->command == CMD_BOOTSEL || request->command == CMD_RELEASE ||
+    } else if (session->dap_owned && (request->command == CMD_BOOTSEL || request->command == CMD_REBOOT || request->command == CMD_RELEASE ||
                 request->command == CMD_RECOVER || request->command == CMD_KEEPALIVE)) {
         status = STATUS_CONFLICT;
     } else if (state->stimulus_active && state->stimulus_active() && !allowed_during_stimulus(request->command)) {
@@ -258,88 +384,82 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                          (session->mode != PROBE_OBSERVE && session->mode != PROBE_COOPERATIVE)) status = STATUS_DENIED;
                 else reply->packet.size = route_environment(state,reply->data);
                 break;
+            case CMD_FIXTURE_GET:
+                if (!state->runtime_pinout) status = STATUS_UNSUPPORTED;
+                else if (request->size) status = STATUS_INVALID;
+                else reply->packet.size = fixture_snapshot(state, reply->data);
+                break;
             case CMD_PINOUT_SET:
             case CMD_PINOUT_GET:
             case CMD_PINOUT_ROUTES_SET:
             case CMD_PINOUT_ROUTES_GET:
             case CMD_RECEIVER_POLICY_SET:
             case CMD_RECEIVER_POLICY_GET:
-                if (!state->runtime_pinout) {
-                    status = STATUS_UNSUPPORTED;
-                } else if (request->command == CMD_RECEIVER_POLICY_GET) {
+            case CMD_FIXTURE_SET: {
+                uint16_t command = request->command;
+                if (!state->runtime_pinout) status = STATUS_UNSUPPORTED;
+                else if (command == CMD_PINOUT_GET || command == CMD_PINOUT_ROUTES_GET ||
+                         command == CMD_RECEIVER_POLICY_GET) {
                     if (request->size) status = STATUS_INVALID;
-                    else {
-                        memcpy(reply->data, state->receiver_policy, state->receiver_policy_size);
-                        reply->packet.size = state->receiver_policy_size;
-                    }
-                } else if (request->command == CMD_PINOUT_GET || request->command == CMD_PINOUT_ROUTES_GET) {
-                    if (request->size) status = STATUS_INVALID;
-                    else if (request->command == CMD_PINOUT_ROUTES_GET) {
+                    else if (command == CMD_PINOUT_GET && state->pinout_mask) {
+                        memcpy(reply->data, state->pinout, PINOUT_BYTES);
+                        reply->packet.size = PINOUT_BYTES;
+                    } else if (command == CMD_PINOUT_ROUTES_GET) {
                         reply->data[0] = state->pinout_swdio;
                         reply->data[1] = state->pinout_swclk;
                         probe_put16(reply->data + 2, state->pinout_outputs);
                         reply->packet.size = 4;
+                    } else if (command == CMD_RECEIVER_POLICY_GET) {
+                        memcpy(reply->data, state->receiver_policy, state->receiver_policy_size);
+                        reply->packet.size = state->receiver_policy_size;
                     }
-                    else if (state->pinout_mask) {
-                        memcpy(reply->data, state->pinout, PINOUT_BYTES);
-                        reply->packet.size = PINOUT_BYTES;
-                    }
-                } else if (session->mode != PROBE_REPLAY || session->stopped || session->dap_owned) {
-                    status = STATUS_CONFLICT;
-                } else if (!state->pinout_routes) {
-                    status = STATUS_UNSUPPORTED;
-                } else if (request->command == CMD_RECEIVER_POLICY_SET) {
-                    if (!state->set_receiver_policy) status = STATUS_UNSUPPORTED;
-                    else if (!state->pinout_mask || state->pinout_outputs || request->size > sizeof state->receiver_policy ||
-                        !state->set_receiver_policy(request->payload, request->size, state->pinout + PINOUT_NAME_BYTES)) {
-                        status = STATUS_INVALID;
-                    } else {
-                        if (request->size) memcpy(state->receiver_policy, request->payload, request->size);
-                        state->receiver_policy_size = request->size;
-                        ++state->receiver_revision;
-                    }
-                } else if (request->command == CMD_PINOUT_ROUTES_SET) {
-                    if (request->size != 4 || request->payload[0] > 17 || request->payload[1] > 17 ||
-                        request->payload[0] == request->payload[1]) {
-                        status = STATUS_INVALID;
-                    } else {
-                        uint8_t dio = request->payload[0], clock = request->payload[1];
-                        uint16_t outputs = probe_get16(request->payload + 2);
-                        if ((((1u << dio) | (1u << clock)) & state->pinout_mask) || (outputs & ~state->pinout_mask) ||
-                            !state->pinout_routes(dio, clock, outputs, state->pinout + PINOUT_NAME_BYTES)) {
-                            status = STATUS_INVALID;
-                        } else {
-                            state->pinout_swdio = dio;
-                            state->pinout_swclk = clock;
-                            state->pinout_outputs = outputs;
-                            ++state->pinout_revision;
-                        }
-                    }
-                } else if (request->size != PINOUT_BYTES) {
-                    status = STATUS_INVALID;
+                } else if (!fixture_idle(state)) status = STATUS_CONFLICT;
+                else if (command == CMD_FIXTURE_SET) {
+                    status = apply_fixture(state, request->payload, request->size, true);
                 } else {
-                    uint16_t mask = pinout_mask(request->payload);
-                    if (!mask || (((1u << state->pinout_swdio) | (1u << state->pinout_swclk)) & mask) ||
-                        !state->pinout_routes(state->pinout_swdio, state->pinout_swclk, 0, request->payload + PINOUT_NAME_BYTES)) {
-                        status = STATUS_INVALID;
+                    size_t size = fixture_snapshot(state, reply->data);
+                    if (command == CMD_PINOUT_SET) {
+                        if (request->size != PINOUT_BYTES || !pinout_mask(request->payload)) {
+                            status = STATUS_INVALID;
+                            break;
+                        }
+                        memcpy(reply->data + 8, request->payload, PINOUT_BYTES);
+                        probe_put16(reply->data + 6, 0);
+                        size = PROBE_FIXTURE_HEADER_BYTES;
+                    } else if (command == CMD_PINOUT_ROUTES_SET) {
+                        if (state->debug_protocol != PROBE_DEBUG_ARM || request->size != 4) {
+                            status = STATUS_INVALID;
+                            break;
+                        }
+                        reply->data[3] = request->payload[0];
+                        reply->data[4] = request->payload[1];
+                        memcpy(reply->data + 6, request->payload + 2, 2);
+                    } else {
+                        if (state->pinout_outputs || request->size > PROBE_RECEIVER_POLICY_BYTES) {
+                            status = STATUS_INVALID;
+                            break;
+                        }
+                        if (request->size)
+                            memcpy(reply->data + PROBE_FIXTURE_HEADER_BYTES, request->payload, request->size);
+                        size = PROBE_FIXTURE_HEADER_BYTES + request->size;
                     }
-                    else {
-                        if (state->set_receiver_policy) state->set_receiver_policy(NULL, 0, NULL);
-                        state->receiver_policy_size = 0;
-                        ++state->pinout_revision;
-                        ++state->receiver_revision;
-                        memcpy(state->pinout, request->payload, PINOUT_BYTES);
-                        state->pinout_mask = mask;
-                        state->pinout_outputs = 0;
-                    }
+                    status = apply_fixture(state, reply->data, size, true);
                 }
                 break;
+            }
             case CMD_BOOTSEL:
                 if (request->size != 7 || memcmp(request->payload, "BOOTSEL", 7)) {
                     status = STATUS_INVALID;
                 } else {
                     probe_release_state(state);
                     reply->enter_bootsel = true;
+                }
+                break;
+            case CMD_REBOOT:
+                if (request->size) status = STATUS_INVALID;
+                else {
+                    probe_release_state(state);
+                    reply->reboot = true;
                 }
                 break;
             case CMD_INFO:
@@ -350,8 +470,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     reply->packet.payload = (const uint8_t *)info;
                     reply->packet.size = sizeof(info) - 1;
                 } else {
-                    reply->packet.payload = (const uint8_t *)capabilities;
-                    reply->packet.size = sizeof(capabilities) - 1;
+                    reply->packet.size = write_capabilities(state, reply->data);
+                    if (!reply->packet.size) status = STATUS_INVALID;
                 }
                 break;
             case CMD_NEGOTIATE:
@@ -397,7 +517,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     status = STATUS_INVALID;
                 } else if (session->stopped) {
                     status = STATUS_DENIED;
-                } else if ((PROBE_PROFILE_CONNECTED || PROBE_PROFILE_WCH_SWIO) && request->payload[0] != 0) {
+                } else if (PROBE_PROFILE_CONNECTED && request->payload[0] != 0) {
                     status = STATUS_DENIED;
                 } else if (!state->internal_test) {
                     status = STATUS_UNSUPPORTED;
@@ -459,7 +579,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 uint32_t mask = (1u << pin) | (loader ? 1u << BOOT_PIN : 0u);
                 if (!state->open_drain_reset) status = STATUS_UNSUPPORTED;
                 else if (session->mode != PROBE_OBSERVE || session->dap_owned || state->pinout_outputs ||
-                         (mask & ((1u << state->pinout_swdio) | (1u << state->pinout_swclk))) ||
+                         (mask & fixture_debug_pins(state)) ||
                          memcmp(state->pinout, "esp01-uart", sizeof "esp01-uart") ||
                          probe_get16(state->pinout + PINOUT_NAME_BYTES + 2 * pin) != (pin == RESET_PIN ? 7 : 6) ||
                          (loader && probe_get16(state->pinout + PINOUT_NAME_BYTES + 2 * BOOT_PIN) != 5))
@@ -525,13 +645,13 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 break;
             case CMD_SWIO_BEGIN:
             case CMD_SWIO_TRANSFER:
-                if (!state->swio_command) status = STATUS_UNSUPPORTED;
+                if (!state->swio_command || !wch_master_enabled(state)) status = STATUS_UNSUPPORTED;
                 else if (request->command == CMD_SWIO_BEGIN) {
                     if (request->size != 4) status = STATUS_INVALID;
                     else if (session->dap_owned || !probe_authorize_swd(session, probe_get32(request->payload), now)) {
                         status = STATUS_DENIED;
                     } else {
-                        status = state->swio_command(session, request, reply->data, &reply->packet.size);
+                        status = state->swio_command(session, state->pinout_swdio, request, reply->data, &reply->packet.size);
                         if (status) probe_release_state(state);
                     }
                 } else if ((request->size != 1 && request->size != 5) || request->payload[0] > 0x7f) {
@@ -541,18 +661,20 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                            probe_deadline_reached(session, now)) {
                     status = STATUS_DENIED;
                 } else {
-                    status = state->swio_command(session, request, reply->data, &reply->packet.size);
+                    status = state->swio_command(session, state->pinout_swdio, request, reply->data, &reply->packet.size);
                     if (status == STATUS_SWIO_TIMEOUT) probe_release_state(state);
                 }
                 break;
             case CMD_SWD_BEGIN:
             case CMD_JTAG_BEGIN:
-                 if ((request->size != 4 && request->size != 8 && request->size != 12) ||
+                if (request->command == CMD_JTAG_BEGIN && state->runtime_pinout &&
+                    !(state->debug_interfaces & PROBE_DEBUG_JTAG)) status = STATUS_UNSUPPORTED;
+                else if ((request->size != 4 && request->size != 8 && request->size != 12) ||
                     (request->size == 8 && (probe_get32(request->payload + 4) < 1 || probe_get32(request->payload + 4) > 50)) ||
                     (request->size == 12 && (probe_get32(request->payload + 4) != 0 ||
                      probe_get32(request->payload + 8) < 1000 || probe_get32(request->payload + 8) > 5000000))) {
                     status = STATUS_INVALID;
-                } else if (!PROBE_PROFILE_CONNECTED || !state->swd_command) {
+                } else if (!arm_master_enabled(state) || !state->swd_command) {
                     status = STATUS_UNSUPPORTED;
                 } else if (!probe_authorize_swd(session, probe_get32(request->payload), now)) {
                     status = STATUS_DENIED;
@@ -563,7 +685,7 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 break;
             case CMD_JTAG_SEQUENCE:
                 if (!request->size || request->size > 63) status = STATUS_INVALID;
-                else if (!PROBE_PROFILE_CONNECTED || !state->swd_command) status = STATUS_UNSUPPORTED;
+                else if (!arm_master_enabled(state) || !state->swd_command) status = STATUS_UNSUPPORTED;
                 else status = state->swd_command(session, request, reply->data, &reply->packet.size, now);
                 break;
             case CMD_SWD_SELECT:
@@ -585,10 +707,10 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                         if (item[0] > 1 || item[1] > 1 || (item[2] & (uint8_t)~12u)) status = STATUS_INVALID;
                     }
                     if (status) break;
-                    if (!PROBE_PROFILE_CONNECTED || !state->swd_command) status = STATUS_UNSUPPORTED;
+                    if (!arm_master_enabled(state) || !state->swd_command) status = STATUS_UNSUPPORTED;
                     else if (session->stopped || session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now)) status = STATUS_DENIED;
                     else status = state->swd_command(session, request, reply->data, &reply->packet.size, now);
-                } else if (!PROBE_PROFILE_CONNECTED || !state->swd_command) {
+                } else if (!arm_master_enabled(state) || !state->swd_command) {
                     status = STATUS_UNSUPPORTED;
                 } else if (session->stopped || session->mode != PROBE_COOPERATIVE || probe_deadline_reached(session, now)) {
                     status = STATUS_DENIED;

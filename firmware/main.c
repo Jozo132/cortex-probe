@@ -11,9 +11,10 @@
 #include "protocol/dispatch.h"
 #include "safety/progress_watchdog.h"
 #include "usb/dap.h"
-#if PROBE_PROFILE_WCH_SWIO
 #include "swio/ardulink.h"
 #include "swio/wch.h"
+#if PROBE_RUNTIME_PINOUT
+#include "board/fixture_flash.h"
 #endif
 #if PROBE_PROFILE_CONNECTED
 #include "analyzer/cnc_run.h"
@@ -78,12 +79,11 @@ static probe_state state = {.gpio_status = board_gpio_status,
     .internal_test = probe_internal_test, .platform_report = probe_platform_report,
     .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce,
     .macro_command = probe_macro_command, .macro_active = probe_macro_active
-#if PROBE_PROFILE_WCH_SWIO
     , .swio_command = probe_wch_swio_command
-#endif
 #if PROBE_RUNTIME_PINOUT
         , .runtime_pinout = true, .open_drain_reset = open_drain_reset, .pinout_routes = probe_swd_master_routes, .set_receiver_policy = probe_swd_master_receiver_policy,
-            .pinout_swdio = 16, .pinout_swclk = 17
+            .pinout_swdio = 16, .pinout_swclk = 17, .save_fixture = probe_fixture_flash_save,
+            .debug_interfaces = PROBE_DEBUG_MASTER | PROBE_DEBUG_DAP | PROBE_DEBUG_JTAG
 #endif
 #if PROBE_PROFILE_CONNECTED
     , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver
@@ -111,6 +111,7 @@ static uint16_t stimulus_event_result;
 static bool master_was_connected;
 static uint64_t bootsel_deadline;
 static bool bootsel_ack_sent;
+static bool reboot_application;
 static char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
 static uint32_t core_usb_busy_us;
 
@@ -204,10 +205,8 @@ static void quiesce(probe_resources *resources) {
     esp_uart_close();
 #endif
     probe_macro_cancel(resources);
-#if PROBE_PROFILE_WCH_SWIO
     probe_ardulink_reset();
     probe_wch_swio_release(resources);
-#endif
 #if PROBE_PROFILE_CONNECTED
     probe_motion_cancel();
     probe_swd_master_reset();
@@ -251,10 +250,8 @@ void tud_cdc_line_state_cb(uint8_t interface, bool dtr, bool rts) {
         master_closed(false);
         master_was_connected = false;
     } else if (!dtr && interface == TUNNEL) {
-#if PROBE_PROFILE_WCH_SWIO
         if (state.session.swio_tunnel_owned) probe_release_state(&state);
         else probe_ardulink_reset();
-#endif
 #if PROBE_RUNTIME_PINOUT
         esp_uart_close();
 #endif
@@ -299,7 +296,8 @@ static void master_service(uint64_t now) {
                 if (reply.self_test) {
                     board_self_test(now);
                 }
-                if (reply.enter_bootsel) {
+                if (reply.enter_bootsel || reply.reboot) {
+                    reboot_application = reply.reboot;
                     bootsel_deadline = time_us_64() + 2000000;
                 }
                 tx_size = probe_encode(&reply.packet, tx);
@@ -364,14 +362,13 @@ static void module_tunnel(void) {
 #endif
 
 static void tunnel_service(void) {
-#if PROBE_PROFILE_WCH_SWIO
-    if (!state.session.loopback) {
+    if (!state.session.loopback && state.debug_protocol == PROBE_DEBUG_WCH &&
+        (state.debug_interfaces & PROBE_DEBUG_ARDULINK)) {
         if (!bootsel_deadline && probe_ardulink_service(&state, TUNNEL, time_us_64())) {
             board_activity_pulse(time_us_64());
         }
         return;
     }
-#endif
 #if PROBE_RUNTIME_PINOUT
     if (esp_uart_service()) return;
 #endif
@@ -410,7 +407,12 @@ static void dap_service(void) {
         uint8_t packet[PROBE_DAP_SIZE];
         uint32_t size = tud_vendor_read(packet, sizeof(packet));
     #if PROBE_PROFILE_CONNECTED
-        size_t reply = probe_swd_dap_command(&state.session, packet, size, serial, time_us_64());
+        size_t reply;
+        if (!state.runtime_pinout || (state.debug_protocol == PROBE_DEBUG_ARM &&
+                                     (state.debug_interfaces & PROBE_DEBUG_DAP))) {
+            reply = probe_swd_dap_command(&state.session, packet, size, serial, time_us_64(),
+                !state.runtime_pinout || (state.debug_interfaces & PROBE_DEBUG_JTAG));
+        } else reply = probe_dap_reply(packet, size, serial, NULL);
     #else
         size_t reply = probe_dap_reply(packet, size, serial, NULL);
     #endif
@@ -510,6 +512,15 @@ void probe_watchdog_end_drive(bool passive) {
 
 int main(void) {
     board_init();
+#if PROBE_RUNTIME_PINOUT
+    static uint8_t saved[PROBE_FIXTURE_MAX_BYTES];
+    size_t saved_size;
+    if (!probe_fixture_flash_load(saved, &saved_size) ||
+        (saved_size && !probe_fixture_restore(&state, saved, saved_size))) {
+        const uint8_t disabled[PROBE_FIXTURE_HEADER_BYTES] = {1, PROBE_DEBUG_NONE, 0, PROBE_NO_PIN, PROBE_NO_PIN};
+        probe_fixture_restore(&state, disabled, sizeof disabled);
+    }
+#endif
 #if PROBE_SYSTEM_WATCHDOG
     watchdog_start();
 #endif
@@ -533,7 +544,8 @@ int main(void) {
         tud_task();
         if (usb_ready) core_usb_busy_us += time_us_32() - start;
         if (bootsel_ack_sent) {
-            reset_usb_boot(0, 0);
+            if (reboot_application) watchdog_reboot(0, 0, 0);
+            else reset_usb_boot(0, 0);
         }
         uint64_t now = time_us_64();
         if (bootsel_deadline && now >= bootsel_deadline) {

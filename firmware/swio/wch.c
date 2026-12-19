@@ -6,19 +6,20 @@
 #include "swio.pio.h"
 
 enum {
-    SWIO_PIN = PROBE_WCH_SWIO_PIN, SWIO_OWNER = 23, PIO_HZ = 10000000,
+    SWIO_OWNER = 23, PIO_HZ = 10000000,
     TRANSFER_TIMEOUT_US = 250, LINE_RESET_US = 40,
     DM_CONTROL = 0x10, DM_STATUS = 0x11, SDI_CAPABILITY = 0x7c,
     SDI_CONFIG = 0x7d, SDI_SHADOW_CONFIG = 0x7e
 };
 static const uint32_t sdi_output_enable = UINT32_C(0x5aa50400);
 static probe_pio_dma engine;
+static uint8_t active_pin;
 
 void probe_wch_swio_release(probe_resources *resources) {
     if (!engine.pio) return;
-    gpio_set_oeover(SWIO_PIN, GPIO_OVERRIDE_LOW);
-    gpio_init(SWIO_PIN);
-    gpio_disable_pulls(SWIO_PIN);
+    gpio_set_oeover(active_pin, GPIO_OVERRIDE_LOW);
+    gpio_init(active_pin);
+    gpio_disable_pulls(active_pin);
     probe_pio_dma_release(resources, &engine);
 }
 
@@ -42,39 +43,41 @@ static bool write_register(uint8_t address, uint32_t value) {
     return transfer(true, address, &value);
 }
 
-uint16_t probe_wch_swio_begin(probe_resources *resources, uint32_t registers[3]) {
-    const probe_claim claims[] = {{RES_DEBUG, 0, true}, {RES_GPIO, SWIO_PIN, true}};
+uint16_t probe_wch_swio_begin(probe_resources *resources, uint8_t pin, uint32_t registers[3]) {
+    if (pin > 17) return STATUS_INVALID;
+    const probe_claim claims[] = {{RES_DEBUG, 0, true}, {RES_GPIO, pin, true}};
     if (!probe_pio_dma_claim(resources, &engine, SWIO_OWNER, &probe_wch_swio_program, 1, 0,
                              claims, sizeof claims / sizeof claims[0])) return STATUS_CONFLICT;
+    active_pin = pin;
 
-    gpio_init(SWIO_PIN);
-    gpio_pull_up(SWIO_PIN);
-    gpio_set_drive_strength(SWIO_PIN, GPIO_DRIVE_STRENGTH_2MA);
-    gpio_put(SWIO_PIN, false);
-    gpio_set_oeover(SWIO_PIN, GPIO_OVERRIDE_NORMAL);
+    gpio_init(active_pin);
+    gpio_pull_up(active_pin);
+    gpio_set_drive_strength(active_pin, GPIO_DRIVE_STRENGTH_2MA);
+    gpio_put(active_pin, false);
+    gpio_set_oeover(active_pin, GPIO_OVERRIDE_NORMAL);
     busy_wait_us_32(5);
-    if (!gpio_get(SWIO_PIN)) return STATUS_SWIO_NO_RESPONSE;
+    if (!gpio_get(active_pin)) return STATUS_SWIO_NO_RESPONSE;
 
     // The reset pulse only drives low.
-    gpio_set_dir(SWIO_PIN, GPIO_OUT);
+    gpio_set_dir(active_pin, GPIO_OUT);
     busy_wait_us_32(LINE_RESET_US);
-    gpio_set_dir(SWIO_PIN, GPIO_IN);
+    gpio_set_dir(active_pin, GPIO_IN);
     busy_wait_us_32(5);
 
     PIO pio = engine.pio;
     uint sm = engine.sms[0];
     pio_sm_config config = probe_wch_swio_program_get_default_config(engine.offset);
-    sm_config_set_in_pins(&config, SWIO_PIN);
-    sm_config_set_set_pins(&config, SWIO_PIN, 1);
-    sm_config_set_sideset_pins(&config, SWIO_PIN);
+    sm_config_set_in_pins(&config, active_pin);
+    sm_config_set_set_pins(&config, active_pin, 1);
+    sm_config_set_sideset_pins(&config, active_pin);
     sm_config_set_out_shift(&config, false, false, 32);
     sm_config_set_in_shift(&config, false, false, 32);
     uint32_t divider = ((uint64_t)clock_get_hz(clk_sys) * 256 + PIO_HZ / 2) / PIO_HZ;
     sm_config_set_clkdiv_int_frac8(&config, divider >> 8, (uint8_t)divider);
     pio_sm_init(pio, sm, engine.offset, &config);
-    pio_sm_set_pins_with_mask(pio, sm, 0, 1u << SWIO_PIN);
-    pio_sm_set_consecutive_pindirs(pio, sm, SWIO_PIN, 1, false);
-    pio_gpio_init(pio, SWIO_PIN);
+    pio_sm_set_pins_with_mask(pio, sm, 0, 1u << active_pin);
+    pio_sm_set_consecutive_pindirs(pio, sm, active_pin, 1, false);
+    pio_gpio_init(pio, active_pin);
     pio_sm_set_enabled(pio, sm, true);
 
     uint32_t capability, config_readback, dmstatus;
@@ -101,11 +104,11 @@ uint16_t probe_wch_swio_transfer(bool write, uint8_t address, uint32_t *value) {
     return transfer(write, address, value) ? 0 : STATUS_SWIO_TIMEOUT;
 }
 
-uint16_t probe_wch_swio_command(probe_session *session, const probe_packet *request,
+uint16_t probe_wch_swio_command(probe_session *session, uint8_t pin, const probe_packet *request,
                                 uint8_t *reply, uint32_t *size) {
     if (request->command == CMD_SWIO_BEGIN) {
         uint32_t registers[3];
-        uint16_t status = probe_wch_swio_begin(&session->resources, registers);
+        uint16_t status = probe_wch_swio_begin(&session->resources, pin, registers);
         if (status) return status;
         for (size_t i = 0; i < 3; ++i) probe_put32(reply + 4 * i, registers[i]);
         *size = 12;

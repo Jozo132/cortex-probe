@@ -12,6 +12,5 @@ pico_board_cmake_set_default(PICO_FLASH_SIZE_BYTES, (2 * 1024 * 1024))
 #define PROBE_BUTTON_PIN 23
 #define PROBE_LED1_PIN 24
 #define PROBE_LED2_PIN 25
-#define PROBE_WCH_SWIO_PIN 16
 
 #endif

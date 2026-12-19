@@ -80,15 +80,16 @@ const jobs = {
             '-DPROBE_PROFILE=blackpill-connected', '-DPROBE_SYSTEM_WATCHDOG=OFF',
             '-DPROBE_MACRO_STORE_SERIAL=', '-DPROBE_BENCH_STORE_SERIAL=0123456789ABCDEF');
         run('cmake', '--build', benchCandidate);
-        const wchCandidate = 'build/wch-swio-ci';
-        run('cmake', '-S', '.', '-B', wchCandidate, '-G', 'Ninja', sdkOption,
-            '-DPROBE_PROFILE=blackpill-wch-swio', '-DPROBE_BUILD_ID=wch-swio-ci');
-        run('cmake', '--build', wchCandidate);
+        const runtimeCandidate = 'build/runtime-ci';
+        run('cmake', '-S', '.', '-B', runtimeCandidate, '-G', 'Ninja', sdkOption,
+            '-DPROBE_PROFILE=blackpill-connected', '-DPROBE_BUILD_ID=runtime-ci',
+            '-DPROBE_MACRO_STORE_SERIAL=', '-DPROBE_BENCH_STORE_SERIAL=');
+        run('cmake', '--build', runtimeCandidate);
         run(process.execPath, '--input-type=module', '--eval',
             'import { readFileSync } from "node:fs"; import { validateUf2 } from "./host/src/install.js";' +
             'for (const file of process.argv.slice(1)) console.log(file, validateUf2(readFileSync(file), 2 * 1024 * 1024));',
             'build/cortex_probe.uf2', `${candidate}/cortex_probe.uf2`, `${benchCandidate}/cortex_probe.uf2`,
-            `${wchCandidate}/cortex_probe.uf2`);
+            `${runtimeCandidate}/cortex_probe.uf2`);
     },
     carrier() { carrierReplay(false); },
     'carrier-sweep'() { carrierReplay(true); },

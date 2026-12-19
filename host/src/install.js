@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const flashLayout = JSON.parse(readFileSync(new URL("../../boards/rp2350-flash-layout.json", import.meta.url), "utf8"));
-const { flashBase, applicationEnd, moduleEnd, eraseBytes } = flashLayout;
+const { flashBase, policyBegin, moduleEnd, eraseBytes } = flashLayout;
 
 /** @param {string} command @param {string[]} args
  * @param {{cwd: string, capture?: boolean, timeoutMs: number}} options */
@@ -83,7 +83,7 @@ export function validateUf2(image, flashBytes) {
             image.readUInt32LE(offset + 16) !== 256 || image.readUInt32LE(offset + 24) !== count ||
             image.readUInt32LE(offset + 28) !== 0xe48bff59 || number >= count || numbers.has(number) ||
             address % 256 !== 0 || address < flashBase ||
-            Math.ceil((address + 256 - flashBase) / eraseBytes) * eraseBytes + flashBase > applicationEnd ||
+            Math.ceil((address + 256 - flashBase) / eraseBytes) * eraseBytes + flashBase > policyBegin ||
             address + 256 > flashBase + flashBytes || addresses.has(address)) {
             throw new Error("Unsafe or malformed RP2350 UF2 block");
         }

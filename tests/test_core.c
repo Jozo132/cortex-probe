@@ -336,7 +336,7 @@ static bool policy_set(const uint8_t *data, size_t size, const uint8_t *pads) {
 
 static void check_receiver_policy_dispatch(void) {
     probe_state state = {.runtime_pinout = true, .pinout_routes = policy_routes,
-        .set_receiver_policy = policy_set, .pinout_swdio = 16, .pinout_swclk = 17};
+        .set_receiver_policy = policy_set, .pinout_swdio = 16, .pinout_swclk = 17, .debug_interfaces = PROBE_DEBUG_MASTER};
     uint8_t pinout[PINOUT_BYTES] = {0};
     memcpy(pinout, "fixture", 7);
     probe_put16(pinout + PINOUT_NAME_BYTES, 1);
@@ -477,16 +477,56 @@ static unsigned quiesce_calls;
 
 static uint16_t mock_swio_failure;
 
-static uint16_t mock_swio(probe_session *session, const probe_packet *request, uint8_t *data,
+static uint16_t mock_swio(probe_session *session, uint8_t pin_number, const probe_packet *request, uint8_t *data,
                           uint32_t *size) {
     (void)data;
     (void)size;
     assert(session->mode == PROBE_COOPERATIVE);
     if (request->command == CMD_SWIO_BEGIN) {
-        const probe_claim pin = {RES_GPIO, 16, true};
+        const probe_claim pin = {RES_GPIO, pin_number, true};
         assert(probe_claim_resources(&session->resources, 23, &pin, 1));
     }
     return mock_swio_failure;
+}
+
+static unsigned fixture_writes;
+static bool fixture_save_ok;
+static uint8_t saved_fixture[PROBE_FIXTURE_MAX_BYTES];
+static size_t saved_fixture_size;
+
+static bool save_fixture(const uint8_t *data, size_t size) {
+    ++fixture_writes;
+    if (!fixture_save_ok) return false;
+    memcpy(saved_fixture, data, size);
+    saved_fixture_size = size;
+    return true;
+}
+
+static void check_fixture_dispatch(void) {
+    probe_state state = {.runtime_pinout = true, .pinout_routes = policy_routes, .set_receiver_policy = policy_set,
+        .save_fixture = save_fixture, .swio_command = mock_swio, .pinout_swdio = 16, .pinout_swclk = 17,
+        .debug_interfaces = PROBE_DEBUG_MASTER};
+    uint8_t wch[PROBE_FIXTURE_HEADER_BYTES] = {1, PROBE_DEBUG_WCH, PROBE_DEBUG_MASTER, 15, PROBE_NO_PIN};
+    memcpy(wch + 8, "wch", 3);
+    probe_put16(wch + 8 + PINOUT_NAME_BYTES, 3);
+    const uint8_t watchdog[] = {250, 0, 0, 0};
+    fixture_writes = 0;
+    fixture_save_ok = true;
+    mock_swio_failure = 0;
+    assert(!dispatch(&state, CMD_FIXTURE_SET, wch, sizeof wch));
+    assert(!dispatch(&state, CMD_FIXTURE_SET, wch, sizeof wch) && fixture_writes == 1);
+    assert(!dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof watchdog));
+    assert(state.session.resources.driver[15] && !state.session.resources.driver[16]);
+    assert(dispatch(&state, CMD_FIXTURE_SET, wch, sizeof wch) == STATUS_CONFLICT);
+    assert(!dispatch(&state, CMD_RELEASE, NULL, 0));
+    wch[3] = 0;
+    assert(dispatch(&state, CMD_FIXTURE_SET, wch, sizeof wch) == STATUS_INVALID && fixture_writes == 1);
+    wch[3] = 17;
+    fixture_save_ok = false;
+    assert(dispatch(&state, CMD_FIXTURE_SET, wch, sizeof wch) == STATUS_FIXTURE_STORAGE);
+    assert(state.pinout_swdio == 15 && fixture_writes == 2);
+    assert(probe_fixture_restore(&state, saved_fixture, saved_fixture_size));
+    assert(state.pinout_swdio == 15 && state.debug_protocol == PROBE_DEBUG_WCH && fixture_writes == 2);
 }
 
 static void check_swio_dispatch(void) {
@@ -496,6 +536,9 @@ static void check_swio_dispatch(void) {
     const uint8_t bad_address[] = {0x80};
     assert(dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog)) == STATUS_UNSUPPORTED);
     state.swio_command = mock_swio;
+    state.debug_protocol = PROBE_DEBUG_WCH;
+    state.debug_interfaces = PROBE_DEBUG_MASTER;
+    state.pinout_swdio = 16;
     assert(dispatch(&state, CMD_SWIO_TRANSFER, read, sizeof(read)) == STATUS_DENIED);
     assert(dispatch(&state, CMD_SWIO_BEGIN, watchdog, sizeof(watchdog) - 1) == STATUS_INVALID);
     mock_swio_failure = STATUS_SWIO_NO_RESPONSE;
@@ -767,6 +810,7 @@ int main(void) {
     check_swd_lease();
     check_swd_dispatch();
     check_swio_dispatch();
+    check_fixture_dispatch();
     check_resources();
     check_dispatch();
     check_teardown();

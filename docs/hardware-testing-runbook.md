@@ -19,7 +19,7 @@ own guidelines before editing its checkout.
    Record the old and new revisions and regenerate coverage from the intended
    staged pin after verification.
 3. Identify the live probe and ask it for capabilities. Check the target
-   identity by SWD before running a target-specific case. Select one probe
+   identity through the fixture's debug transport before running a target-specific case. Select one probe
    explicitly. Resolve a target or pin-map mismatch before authorizing any
    output.
 4. Run offline replay, then the fixture’s smoke test. Run the full matrix
@@ -83,20 +83,24 @@ that drives lines. Preserve SWD and any reset lines in all target pin writes.
 
 ### CH32V003F4P6 quick start
 
-Build the probe with `-DPROBE_PROFILE=blackpill-wch-swio`. The fixture shares
-3.3 V and ground and connects RP2350 GP16 to SWIO on PD1 (package pin 18)
-through 470 Ω. GP22 connects to PD7/NRST (package pin 4). The SWIO commands
-use GP16 only. The profile keeps ARM SWD and JTAG target driving disabled.
+Use the standard `blackpill-connected` firmware. The fixture shares 3.3 V
+and ground and connects RP2350 GP16 through 470 Ω to PD1/SWIO (pad 18).
+GP22 connects to PD7/NRST (pad 4). The supplied fixture policy selects
+WCH SWIO on GP16, enables Master and Ardulink, and maps GP0–GP15 for
+capture. GP22 stays passive.
 
 ```sh
-node host/cli/cortex-probe.js --serial "$serial" info
+node host/cli/cortex-probe.js --serial "$serial" fixture host/targets/ch32v003-blackpill.json
 node host/cli/cortex-probe.js --serial "$serial" swio-info
 ```
 
-The smoke test checks the WCH serial interface and Debug Module, then
-releases GP16. The WCH profile defaults to active-high onboard LEDs.
-On an existing CMake cache that used active-low LEDs, configure explicitly
-with `-DPROBE_LED1_ACTIVE=1 -DPROBE_LED2_ACTIVE=1`.
+The `fixture` command applies the file immediately and saves it to probe
+flash. Run `fixture` without a file to inspect the saved selection.
+Switch to another verified fixture by applying its policy. Protocol,
+interface, pinout and receiver-policy changes take effect on the running
+firmware. A reboot restores the last saved policy and starts with passive
+GPIOs and no active session. The smoke test checks the WCH serial
+interface and Debug Module, then releases SWIO.
 
 Use minichlink from ch32fun on PATH or in `build-deps/minichlink/minichlink`.
 Pass `--minichlink /path/to/minichlink` to select a specific copy. The CLI selects the Tunnel port from

@@ -1,0 +1,11 @@
+{
+  "protocol": "wch-swio",
+  "interfaces": ["master", "ardulink"],
+  "dataPin": 16,
+  "pinout": {
+    "name": "ch32v003-tssop20",
+    "pads": [3, 2, 1, 20, 17, 10, 15, 16, 11, 12, 19, 8, 13, 14, 5, 6]
+  },
+  "outputs": 0,
+  "receiverPolicy": null
+}

@@ -6,6 +6,8 @@ For bench work, start with the [hardware testing and calibration runbook](docs/h
 
 ## Roadmap and ownership
 
+Ship target transports, debugger interfaces and peripheral backends in the normal RP2350 firmware. Select and constrain them through persisted runtime fixture policy. A fixture or protocol change must take effect without rebuilding or reflashing the probe.
+
 Organize the roadmap around Cortex-M emulation capabilities and reusable probe operations. The STM32F103 is one silicon reference; CNC is one workload for exercising timers, GPIO, interrupts, and timing under load. Neither defines the platform roadmap.
 
 | Layer | Owns |

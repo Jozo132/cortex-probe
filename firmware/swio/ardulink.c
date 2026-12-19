@@ -19,7 +19,7 @@ static bool begin(probe_state *state, uint64_t now) {
     if (session->swio_tunnel_owned) return true;
     if (session->dap_owned || !probe_authorize_swd(session, LINK_WATCHDOG_MS, now)) return false;
     uint32_t registers[3];
-    if (probe_wch_swio_begin(&session->resources, registers)) {
+    if (probe_wch_swio_begin(&session->resources, state->pinout_swdio, registers)) {
         probe_release_state(state);
         return false;
     }

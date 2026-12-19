@@ -12,6 +12,7 @@ enum {
     CMD_GPIO_INPUT = 0x0100, CMD_GPIO_STATUS, CMD_GPIO_RECEIVE, CMD_GPIO_SNAPSHOT, CMD_GPIO_RELEASE, CMD_GPIO_DRIVE_BATCH,
     CMD_PINOUT_SET = 0x0120, CMD_PINOUT_GET, CMD_PINOUT_ROUTES_SET, CMD_PINOUT_ROUTES_GET,
     CMD_RECEIVER_POLICY_SET, CMD_RECEIVER_POLICY_GET, CMD_OPEN_DRAIN_RESET,
+    CMD_FIXTURE_SET, CMD_FIXTURE_GET,
     CMD_SWD_BEGIN = 0x0400, CMD_SWD_SELECT, CMD_SWD_TRANSFER, CMD_SWD_STATS, CMD_SWD_BATCH, CMD_SWD_CLOCK,
     CMD_JTAG_BEGIN = 0x0410, CMD_JTAG_SEQUENCE,
     CMD_SWIO_BEGIN = 0x0420, CMD_SWIO_TRANSFER,
@@ -35,11 +36,16 @@ enum {
     CMD_BENCH_CAPS = 0x0670, CMD_BENCH_LIST, CMD_BENCH_UPLOAD, CMD_BENCH_COMMIT,
     CMD_BENCH_READ, CMD_BENCH_RESTORE, CMD_BENCH_REMOVE, CMD_BENCH_SAVE, CMD_BENCH_PROVISION,
     CMD_LOOPBACK = 0x0700, CMD_AUTHORIZE = 0x0800,
-    CMD_KEEPALIVE, CMD_RELEASE, CMD_STOP, CMD_RECOVER, CMD_BOOTSEL = 0x0a00, CMD_EVENT = 0x00f0
+    CMD_KEEPALIVE, CMD_RELEASE, CMD_STOP, CMD_RECOVER, CMD_BOOTSEL = 0x0a00, CMD_REBOOT, CMD_EVENT = 0x00f0
 };
 enum { STATUS_INVALID = 1, STATUS_VERSION, STATUS_UNSUPPORTED, STATUS_DENIED, STATUS_CONFLICT,
-       STATUS_SWIO_NO_RESPONSE, STATUS_SWIO_TIMEOUT };
+       STATUS_SWIO_NO_RESPONSE, STATUS_SWIO_TIMEOUT, STATUS_FIXTURE_STORAGE };
 enum { PINOUT_NAME_BYTES = 32, PINOUT_CHANNELS = 16, PINOUT_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_CHANNELS };
+enum { PROBE_DEBUG_ARM, PROBE_DEBUG_WCH, PROBE_DEBUG_NONE };
+enum { PROBE_DEBUG_MASTER = 1, PROBE_DEBUG_DAP = 2, PROBE_DEBUG_ARDULINK = 4, PROBE_DEBUG_JTAG = 8 };
+enum { PROBE_NO_PIN = 255, PROBE_RECEIVER_POLICY_BYTES = 4 + 16 * 48,
+       PROBE_FIXTURE_HEADER_BYTES = 8 + PINOUT_BYTES,
+       PROBE_FIXTURE_MAX_BYTES = PROBE_FIXTURE_HEADER_BYTES + PROBE_RECEIVER_POLICY_BYTES };
 
 typedef struct {
     probe_session session;
@@ -52,11 +58,13 @@ typedef struct {
     uint16_t pinout_mask;
     uint16_t pinout_outputs;
     uint8_t pinout_swdio, pinout_swclk;
+    uint8_t debug_protocol, debug_interfaces;
     uint8_t pinout[PINOUT_BYTES];
-    uint8_t receiver_policy[4 + 16 * 48];
+    uint8_t receiver_policy[PROBE_RECEIVER_POLICY_BYTES];
     uint16_t receiver_policy_size;
     bool (*pinout_routes)(uint8_t dio, uint8_t clock, uint16_t outputs, const uint8_t *pads);
     bool (*set_receiver_policy)(const uint8_t *data, size_t size, const uint8_t *pads);
+    bool (*save_fixture)(const uint8_t *data, size_t size);
     const probe_gpio_io *gpio_io;
     uint16_t (*gpio_drive_batch)(probe_gpio_lease *, const probe_packet *);
     uint16_t (*stimulus_command)(probe_gpio_lease *, const probe_packet *, uint8_t *, uint32_t *);
@@ -77,7 +85,7 @@ typedef struct {
     size_t (*cpu_activity)(uint8_t *data);
     uint16_t (*capture_command)(probe_resources *, const probe_packet *, uint8_t *, size_t, uint32_t *);
     uint16_t (*swd_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
-    uint16_t (*swio_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *);
+    uint16_t (*swio_command)(probe_session *, uint8_t, const probe_packet *, uint8_t *, uint32_t *);
     void (*quiesce)(probe_resources *);
 } probe_state;
 
@@ -86,6 +94,7 @@ typedef struct {
     uint8_t data[PROBE_MAX_PAYLOAD];
     bool self_test;
     bool enter_bootsel;
+    bool reboot;
 } probe_reply;
 
 void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply *reply,
@@ -93,5 +102,6 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
 void probe_emergency(probe_state *state);
 void probe_release_state(probe_state *state);
 bool probe_expire_state(probe_state *state, uint64_t now);
+bool probe_fixture_restore(probe_state *state, const uint8_t *data, size_t size);
 
 #endif

@@ -81,3 +81,33 @@ gdb-multiarch build/wch-swio-standard/fixture-alias.elf -ex 'target remote local
 ```
 
 [Upstream Ardulink client](https://github.com/cnlohr/ch32fun/blob/ea8b51574c3a09bee56667cc07f9f6cfd9f1f204/minichlink/ardulink.c)
+
+## Runtime fixture qualification
+
+The same probe and target ran the default `blackpill-connected` firmware
+with build ID `runtime-fixture`. The migration UF2 SHA-256 was
+`5bcc87721af9815a8769ee161a0f49b89360a00420b0238715e7f6c989fd7013`.
+All policy changes below used that installed image.
+
+| Check | Observation |
+| --- | --- |
+| Persistent ARM policy | ARM pin routes, Master/CMSIS-DAP/JTAG selection and a stored receiver policy matched after application reboot |
+| Persistent disabled policy | Master ARM and WCH debug entry points rejected before and after reboot |
+| Ardulink-only policy | CDC Tunnel read debug part `0x00310500`; raw Master SWIO was denied |
+| Persistent WCH policy | GP16/PD1, the 16-channel pin map and both USB interfaces restored after reboot. Raw Master attach returned CPBR `0x00010403` and running DMSTATUS `0x004f0c82` |
+| GDB after migration | Read the existing SRAM boot signature, stepped from PC `0x10` to `0x14` and observed `t1` increment by one |
+| Policy isolation | Rejected pin overlap and WCH output grants. An active Master or Ardulink SWIO lease fenced policy changes |
+| Passive HIL | `node modules/tests/board.mjs 22FAAD0DBB8CB83E` passed dynamic module load, run, parameter updates, stop and release |
+| Idle fixture | CH32V003 running the existing image, GP16 passive and unowned, GP24/GP25 low |
+
+ARM persistence was checked through policy readback on the CH32V003
+fixture. ARM target transfers and driven WCH HIL were outside this
+campaign. Native flash tests exercise an interrupted policy write and
+fallback to the preceding valid record.
+
+```sh
+node host/cli/cortex-probe.js --serial 22FAAD0DBB8CB83E fixture host/targets/ch32v003-blackpill.json
+node host/cli/cortex-probe.js --serial 22FAAD0DBB8CB83E reboot
+node host/cli/cortex-probe.js --serial 22FAAD0DBB8CB83E fixture
+node host/cli/cortex-probe.js --serial 22FAAD0DBB8CB83E swio-info
+```

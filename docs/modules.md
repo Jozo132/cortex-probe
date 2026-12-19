@@ -29,7 +29,7 @@ records in provisioned builds. The legacy store cannot save these images.
 Use a fresh build directory and set PICO_SDK_PATH to a Pico SDK with TinyUSB.
 
 ```sh
-cmake -S . -B build-modules -G Ninja -DPROBE_PROFILE=blackpill-connected -DPROBE_HIL_EXPERIMENTAL=ON -DPROBE_SYSTEM_WATCHDOG=ON -DPROBE_BUILD_ID=modules4
+cmake -S . -B build-modules -G Ninja -DPROBE_PROFILE=blackpill-connected -DPROBE_SYSTEM_WATCHDOG=ON -DPROBE_BUILD_ID=modules4
 cmake --build build-modules -j8
 cmake -S tests -B build-tests -G Ninja
 cmake --build build-tests -j8

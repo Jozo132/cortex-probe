@@ -159,7 +159,7 @@ node host/cli/cortex-probe.js --serial YOUR_PROBE_SERIAL info
 node host/cli/cortex-probe.js --serial YOUR_PROBE_SERIAL capabilities
 ```
 
-Use `blackpill-bluepill-profile-a` for the soldered target harness. Reserve `blackpill-standalone` for a disconnected probe. Profile A shares its 3.3 V rail with the target and has no independent target power switch. Check the [pinout and electrical limits](docs/architecture.md) before configuring a physical experiment.
+Use the default `blackpill-connected` firmware to switch fixtures at runtime. Apply the wiring and debugger policy with `cortex-probe --serial YOUR_PROBE_SERIAL fixture POLICY.json`. Changes persist across reboots. The legacy `blackpill-bluepill-profile-a` profile remains available for the fixed Blue Pill harness. Check the [pinout and electrical limits](docs/architecture.md) before configuring a physical experiment.
 
 ## Developer resources
 
