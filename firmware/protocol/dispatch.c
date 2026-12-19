@@ -2,7 +2,6 @@
 #include "board/onboard.h"
 #include "macro/module.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #ifdef PROBE_BLACKPILL
@@ -64,6 +63,15 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
 
 static const char *json_bool(bool value) { return value ? "true" : "false"; }
 
+static bool append_capability_text(uint8_t *data, size_t *size, const char *text) {
+    while (*text) {
+        if (*size >= PROBE_MAX_PAYLOAD - 1) return false;
+        data[(*size)++] = (uint8_t)*text++;
+    }
+    data[*size] = 0;
+    return true;
+}
+
 static bool arm_master_enabled(const probe_state *state) {
     return PROBE_PROFILE_CONNECTED && (!state->runtime_pinout ||
         (state->debug_protocol == PROBE_DEBUG_ARM && (state->debug_interfaces & PROBE_DEBUG_MASTER)));
@@ -81,20 +89,30 @@ static uint32_t write_capabilities(const probe_state *state, uint8_t *data) {
     bool dap = PROBE_PROFILE_CONNECTED && (!state->runtime_pinout ||
         (state->debug_protocol == PROBE_DEBUG_ARM && (state->debug_interfaces & PROBE_DEBUG_DAP)));
     memcpy(data, capabilities, sizeof capabilities - 1);
-    int added = snprintf((char *)data + sizeof capabilities - 1, PROBE_MAX_PAYLOAD - sizeof capabilities + 1,
-        ",\"swd\":%s,\"swdBatch\":%s,\"swdStats\":%s,\"swdPioClock\":%s,\"swdAdaptiveClock\":%s,"
-        "\"jtag\":%s,\"jtagPioClock\":%s,\"hil\":%s,\"wchSwio\":%s,\"wchSwioArdulink\":%s,\"fixturePolicy\":%s,\"cmsisDapSwd\":%s,"
-        "\"wideGpio\":%s,\"uartTunnel\":%s}",
-        swd, swd, swd, swd, swd, jtag, jtag,
+    size_t size = sizeof capabilities - 1;
+    data[size] = 0;
+    const struct { const char *key; const char *value; } fields[] = {
+        {",\"swd\":", swd}, {",\"swdBatch\":", swd}, {",\"swdStats\":", swd},
+        {",\"swdPioClock\":", swd}, {",\"swdAdaptiveClock\":", swd},
+        {",\"jtag\":", jtag}, {",\"jtagPioClock\":", jtag},
 #if PROBE_HIL_EXPERIMENTAL
-        "true",
+        {",\"hil\":", "true"},
 #else
-        "false",
+        {",\"hil\":", "false"},
 #endif
-        json_bool(wch_master_enabled(state)), json_bool(ardulink), json_bool(state->save_fixture != NULL),
-        json_bool(dap), json_bool(state->runtime_pinout), json_bool(state->uart_enabled));
-    if (added < 0 || (size_t)added >= PROBE_MAX_PAYLOAD - sizeof capabilities + 1) return 0;
-    return (uint32_t)(sizeof capabilities - 1 + added);
+        {",\"wchSwio\":", json_bool(wch_master_enabled(state))},
+        {",\"wchSwioArdulink\":", json_bool(ardulink)},
+        {",\"fixturePolicy\":", json_bool(state->save_fixture != NULL)},
+        {",\"cmsisDapSwd\":", json_bool(dap)},
+        {",\"wideGpio\":", json_bool(state->runtime_pinout)},
+        {",\"uartTunnel\":", json_bool(state->uart_enabled)},
+        {"}", ""}
+    };
+    for (size_t index = 0; index < sizeof fields / sizeof fields[0]; ++index) {
+        if (!append_capability_text(data, &size, fields[index].key) ||
+            !append_capability_text(data, &size, fields[index].value)) return 0;
+    }
+    return (uint32_t)size;
 }
 
 
