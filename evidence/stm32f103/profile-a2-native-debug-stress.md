@@ -82,7 +82,13 @@ WASM reported 262 cycles with DMA idle or active. Prefetch-enabled
 Flash also showed remaining undercounts for certain wide instructions
 and line-crossing branches. The strict WCET calibration check
 continues to reject the model.
-[Execution timing and replay evidence](https://github.com/Jozo132/cortex-emu/blob/c3d2f4b7042fe458dcd6e541a688e053d5296ebc/docs/stm32f103-timing.md)
+
+A second SRAM-only sweep recorded 100 more DWT windows. It varied DMA
+element width and count and added dependent SRAM reads and SRAM stores.
+For 128 DMA elements, the dependent-read window grew from 266 to
+394 cycles on silicon. The emulator reported 262 cycles in both
+conditions. Each active transfer's destination bytes were checked.
+[Execution timing and replay evidence](https://github.com/Jozo132/cortex-emu/blob/0ea0df7da5de6b92e6e79c5bdbf2c90afa81872f/docs/stm32f103-timing.md)
 
 The Flash timing payload occupied three initially erased target pages.
 The bench erased those pages after the run, verified the first 64 KiB
