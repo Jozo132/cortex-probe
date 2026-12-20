@@ -50,10 +50,20 @@ and `0xc0ffee12`.
 | AHB DMA1 SRAM-to-SRAM, 1–64 elements of 8/16/32 bits | 512 transfers | All four signatures matched, zero error or timeout cases |
 
 DWT cycles for the whole workload were 1,077,626–1,082,372 on silicon
-and 739,955–744,483 in WASM. The model was about 31% below the silicon
-counts across the combined CPU, MMIO and DMA workload. Per-bus timing
-attribution and external timer waveforms remain open. The APB result
-covers register round trips.
+and 739,955–744,483 in the original WASM replay. The model was about
+31% below the silicon counts across the combined CPU, MMIO and DMA
+workload. The APB result covers register round trips.
+
+A follow-up on the same fixture captured 144 DWT windows of SRAM CPU,
+SRAM data, and timer APB activity at nominal 64 MHz HCLK. The probes used
+32, 65 and 128 repetitions per window and left the installed target
+firmware running afterward. Cortex-emu now accounts for the measured
+sustained TIM1/TIM2 aligned word costs at the tested APB dividers.
+Same-image replay kept all functional signatures and counted
+887,411–891,939 cycles, about 18% below silicon. WCET reports carry
+the partial calibration scope. The isolated timing payload SHA-256
+was `8d19bd859a7b04b697ecdfdeb2c0dc863ef41e7266e9c2ac9d2d40946e9f30ba`.
+[Cortex-emu calibration and WCET scope](https://github.com/Jozo132/cortex-emu/blob/eba558d1c3c8037497d9a5d872e6ded30a0c6f52/docs/stm32f103-timing.md)
 
 ## Passive matrix and offline suites
 

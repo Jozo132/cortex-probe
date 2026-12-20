@@ -64,6 +64,7 @@ test('one hardware device table spans the pinned unified inventory', () => {
         assert.ok(output.includes(`[${device.name}](https://github.com/Jozo132/cortex-emu/blob/${revision}/${device.inventory})`));
     }
     assert.match(output, /STM32F103C8.*6\/7 \| 18\/30 \| 18\/24 \| 12/);
+    assert.match(output, /STM32F103C8.*partial-silicon-calibration/);
     assert.match(output, /ESP8266.*4\/10 \| — \| 6/);
     assert.match(output, /\| Native C \| WASM \| Silicon agreement \|/);
     assert.match(output, /STM32F401RC.*#stm32f401rc-native-c\).*#stm32f401rc-wasm\)/);
