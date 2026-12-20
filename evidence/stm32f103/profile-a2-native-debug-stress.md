@@ -95,6 +95,26 @@ The bench erased those pages after the run, verified the first 64 KiB
 against the pre-test hash, and reset the target to the installed mirror
 application with mailbox `0xa2cafe0b`.
 
+## DMA arbitration and Flash prefetch follow-up
+
+The next campaign recorded 906 additional DWT windows. Flash tests
+varied wait states, instruction widths and branch placements. Their
+WASM replay was within three cycles of silicon. SRAM DMA tests varied
+HCLK between 8 and 64 MHz, element width, transfer count and CPU
+traffic. With 128 elements configured, dependent SRAM loads took 394
+cycles on silicon and 390 in WASM. Both had 84 elements remaining in
+the timed window. The sustained-store case measured 371 and 366
+cycles respectively, with 86 and 87 elements remaining.
+
+The eight live stress seeds matched their reference and WASM
+signatures. WASM whole-workload timing was 1.526–1.547% below silicon.
+One mixed dependent-load and ALU window measured 205 cycles on silicon
+and 173 in WASM. The strict 100 µs deadline check continued to reject
+the partial calibration. Scratch Flash was erased and checked against
+the pre-test hash. Final native SWD inspection confirmed that the
+installed application was running and GP16, GP17 and GP22 were passive.
+[Follow-up timing model and measurements](https://github.com/Jozo132/cortex-emu/blob/5b663fff9a19f16d462ee0f32ec269c7b2ebb7f9/docs/stm32f103-timing.md)
+
 ## Passive matrix and offline suites
 
 The transition counter was rebuilt for the upgraded firmware's reported
