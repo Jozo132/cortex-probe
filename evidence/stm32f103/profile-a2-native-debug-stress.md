@@ -65,6 +65,30 @@ the partial calibration scope. The isolated timing payload SHA-256
 was `8d19bd859a7b04b697ecdfdeb2c0dc863ef41e7266e9c2ac9d2d40946e9f30ba`.
 [Cortex-emu calibration and WCET scope](https://github.com/Jozo132/cortex-emu/blob/eba558d1c3c8037497d9a5d872e6ded30a0c6f52/docs/stm32f103-timing.md)
 
+## Execution timing and held-out replay
+
+The next bench pass captured 1,220 DWT windows covering instruction
+fetch, aligned data access, SRAM exceptions and concurrent DMA.
+The eight held-out seeds and the original four matched their
+independent functional reference in silicon and WASM. The combined
+replay covered 49,152 vectors per CPU or bus group and 1,536 DMA
+transfers. The calibrated WASM cycle counts were 1.461–1.475% below
+silicon across the 12 runs. Measured SRAM exception markers replayed
+within three cycles.
+
+The timing model remains partially calibrated. In the concurrent
+DMA test the silicon SRAM load window rose from 202 to 297 cycles.
+WASM reported 262 cycles with DMA idle or active. Prefetch-enabled
+Flash also showed remaining undercounts for certain wide instructions
+and line-crossing branches. The strict WCET calibration check
+continues to reject the model.
+[Execution timing and replay evidence](https://github.com/Jozo132/cortex-emu/blob/c3d2f4b7042fe458dcd6e541a688e053d5296ebc/docs/stm32f103-timing.md)
+
+The Flash timing payload occupied three initially erased target pages.
+The bench erased those pages after the run, verified the first 64 KiB
+against the pre-test hash, and reset the target to the installed mirror
+application with mailbox `0xa2cafe0b`.
+
 ## Passive matrix and offline suites
 
 The transition counter was rebuilt for the upgraded firmware's reported
