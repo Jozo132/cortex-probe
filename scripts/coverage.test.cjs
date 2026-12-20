@@ -23,14 +23,14 @@ test('missing entries differ from unverified entries', () => {
 });
 
 test('new targets propagate and inconsistent totals fail', () => {
-    const m = structuredClone(source);
-    m.mcus.push({...m.mcus[0],id:'fixture',name:'Test MCU'});
-    assert.match(render(m,evidence,'test',unified),/Test MCU/);
+    const m = structuredClone(unified);
+    m.devices.push({...m.devices[0],id:'fixture',name:'Test MCU'});
+    assert.match(render(source,evidence,'test',m),/Test MCU/);
     const bad = structuredClone(evidence);
     bad.baseline566.frames++;
-    assert.throws(()=>render(m,bad,'test',unified),/totals/);
-    m.mcus.push(m.mcus[0]);
-    assert.throws(()=>render(m,evidence,'test',unified));
+    assert.throws(()=>render(source,bad,'test',m),/totals/);
+    m.devices.push(m.devices[0]);
+    assert.throws(()=>render(source,evidence,'test',m),/Duplicate device/);
 });
 
 test('MM32 cases stay synchronized with the signature archive', () => {
@@ -54,12 +54,13 @@ test('CH32V003 report combines pinned emulator coverage with bench observations'
     assert.throws(() => renderCh32(malformed, unified), /mismatch count/);
 });
 
-test('both device inventories reach the hardware report even without bench evidence', () => {
+test('one hardware device table spans the pinned unified inventory', () => {
     const revision = 'pinned-revision';
     const output = render(source, evidence, revision, unified);
-    assert.match(output, /STM32F103C8/);
-    for (const device of unified.devices.filter(device => device.architecture !== 'cortex-m')) {
+    assert.equal(output.match(/\| Target \| Architecture \| Core \| CPU features \| Peripherals \| AF routes \| Peripheral gaps \|/g).length, 1);
+    for (const device of unified.devices) {
         assert.ok(output.includes(`[${device.name}](https://github.com/Jozo132/cortex-emu/blob/${revision}/${device.inventory})`));
     }
-    assert.match(output, /ESP8266.*Unrecorded/);
+    assert.match(output, /STM32F103C8.*6\/7 \| 18\/30 \| 18\/24 \| 12/);
+    assert.match(output, /ESP8266.*4\/10 \| — \| 6/);
 });

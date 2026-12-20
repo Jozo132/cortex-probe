@@ -5,7 +5,7 @@ const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {renderMm32, renderCh32} = require('./coverage-sources.cjs');
-const {renderNonCortexDevices} = require('../tools/cortex-emu/scripts/unified-matrix.cjs');
+const {renderDeviceCoverage} = require('../tools/cortex-emu/scripts/unified-matrix.cjs');
 const root = path.resolve(__dirname, '..');
 const submodule = 'tools/cortex-emu';
 const inventory = 'coverage/mcu-matrix.json';
@@ -35,30 +35,21 @@ function render(matrix, report, revision, unifiedMatrix) {
     assert.equal(report.schemaVersion, 1);
     assert(matrix.mcus.length && new Set(matrix.mcus.map(m => m.id)).size === matrix.mcus.length);
     const lines = [
-        '**' + matrix.mcus.length + ' Cortex-M profiles** · [Coverage specification](docs/hardware-coverage.md) · [Cortex-M inventory](' + inventoryUrl(revision) + '/' + inventory + ') · [Unified inventory](' + inventoryUrl(revision) + '/' + unified + ')',
+        '**' + unifiedMatrix.devices.length + ' device profiles across ' + unifiedMatrix.architectures.length + ' architectures** · [Coverage specification](docs/hardware-coverage.md) · [Unified inventory](' + inventoryUrl(revision) + '/' + unified + ')',
         '',
-        'Each fraction counts entries marked `verified` out of the entries listed in the pinned Cortex-M inventory. The last column counts peripheral entries without that label. Recorded bench results appear below.',
-        '',
-        '| Target | Core | CPU features | Peripherals | AF routes | Peripheral gaps |',
-        '| --- | --- | ---: | ---: | ---: | ---: |'
+        renderDeviceCoverage(unifiedMatrix, inventoryUrl(revision) + '/')
     ];
     const detail = [];
     for (const m of matrix.mcus) {
         assert(m.id && m.name && m.coreEnum.startsWith('CORTEX_EMU_CORE_'));
         const name = m.name.replaceAll('|', '&#124;');
-        const core = m.coreEnum.slice('CORTEX_EMU_CORE_'.length).replace('PLUS','+');
-        const gap = m.peripherals.filter(x => x.status !== 'verified').length;
-        lines.push('| ' + [name, core, ratio(m.cpuFeatures), ratio(m.peripherals), ratio(m.alternateFunctions), gap].join(' | ') + ' |');
         const cells = Object.values(groups).map(re => ratio(m.peripherals.filter(p => re.test(p.id))));
         detail.push('| ' + [name, ...cells].join(' | ') + ' |');
     }
-    lines.push('', '<details>', '<summary>Compare selected peripheral groups by MCU</summary>', '',
-        'A dot means no entry in this group. Serial includes UART, USART, SCI, SPI and I²C. Expand each target’s inventory for specific instances and modes.',
+    lines.push('', '<details>', '<summary>Verified Cortex-M peripheral groups</summary>', '',
+        'Each fraction counts entries marked `verified`. A dot means the group has no listed entries. Serial includes UART, USART, SCI, SPI and I²C.',
         '', '| Target | ' + Object.keys(groups).join(' | ') + ' |', '| --- |' + ' ---: |'.repeat(Object.keys(groups).length),
         ...detail, '', '</details>', '',
-        '### RISC-V and Xtensa device coverage', '',
-        'Peripheral fractions count listed emulator blocks marked `implemented` or `verified`. RISC-V CPU counts are configured extensions. Xtensa fractions count implemented or verified instruction groups among those applicable to each variant.', '',
-        renderNonCortexDevices(unifiedMatrix, inventoryUrl(revision) + '/'), '',
         '### Recorded STM32F103 Profile A results', '',
         '[Archived evidence](' + evidence + ') from ' + report.date + ' against Cortex-emu `' + report.cortexEmuAfter.slice(0,8) + '`. Repeated controls count toward replay totals. Each row has its own denominator.',
         '', '| Campaign | Unit | Matched | Mismatch | Inconclusive | Blocked | Untested | Unsupported |',

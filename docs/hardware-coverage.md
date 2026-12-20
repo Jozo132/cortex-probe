@@ -1,6 +1,6 @@
 # Hardware calibration coverage
 
-The [README tables](../README.md#hardware-coverage) answer two questions. Which entries does Cortex-emu mark verified for each MCU? What did the archived hardware experiments actually measure? The case catalogue below specifies how to extend those views to comparable silicon calibration across targets.
+The [README tables](../README.md#hardware-coverage) show implementation coverage across Cortex-M, RISC-V, and Xtensa and record what the archived hardware experiments measured. The case catalogue below specifies how to extend those views to comparable silicon calibration across targets.
 
 ## Updating the README today
 
@@ -19,13 +19,13 @@ Only the content between the two hardware-coverage comments is generated. Missin
 
 | Source | Unit and interpretation |
 | --- | --- |
-| `tools/cortex-emu/coverage/mcu-matrix.json` | Each listed feature, peripheral or alternate function contributes once to its own column. Only the exact verified label contributes to its numerator. |
-| `tools/cortex-emu/coverage/unified-support-matrix.json` | RISC-V and Xtensa targets each get a row. CPU counts use configured RISC-V extensions or applicable Xtensa instruction groups. Peripheral fractions count listed blocks marked implemented or verified. |
+| `tools/cortex-emu/coverage/unified-support-matrix.json` | One device table covers all architectures. Peripheral and AF numerators count implemented or verified entries. Peripheral gaps count applicable entries with partial or missing implementation. A dash indicates missing coverage data. |
+| `tools/cortex-emu/coverage/mcu-matrix.json` | The expandable Cortex-M peripheral view counts entries with the exact verified label. |
 | [Profile A summary](../evidence/stm32f103/profile-a-gpio-af-summary-20261205.json) | Historical campaign rows retain their original units, emulator revision and test conditions. The adapter handles this file’s schema. New campaign formats need a reviewed adapter. |
 | [MM32 silicon signatures](../host/tests/mm32-silicon.json) and [campaign notes](mm32-sweep.md) | Check replay case names against the known campaign. Physical measurements and limits live in the campaign notes. |
 | [CH32V003 probe summary](../evidence/ch32v003/probe-coverage.json), [bench report](../evidence/ch32v003/probe-calibration.md) and pinned `tools/cortex-emu/coverage/unified-support-matrix.json` | Native WCH transport and passive capture observations, emulator replay agreement, and measured timing differences. Transport pairs and SPI frames retain their own denominators. |
 
-The expandable view groups peripheral identifiers by prefix. DMA includes multiplexers, GPIO includes IO banks and SIO, timer includes PWM, and serial includes synchronous and asynchronous instances. Missing inventory entries appear as dots. A verified timer instance can still lack tests for a particular channel, mode or clock. A peripheral gap can mean missing implementation, missing evidence or outdated inventory metadata.
+The expandable view groups peripheral identifiers by prefix. DMA includes multiplexers, GPIO includes IO banks and SIO, timer includes PWM, and serial includes synchronous and asynchronous instances. Missing inventory entries appear as dots. A verified timer instance can still lack tests for a particular channel, mode or clock.
 
 The GPIO/AF campaign matched 36 routes. The separate ADC campaign accounts for one additional route in the documented combined result of 37/43. Never sum the replay frames and route counts. The two I²C routes are inconclusive without external pulls. Four routes are blocked. Repeated controls and held-out seeds provide distinct evidence for existing requirements.
 

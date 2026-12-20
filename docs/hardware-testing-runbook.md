@@ -306,7 +306,7 @@ passing coverage. Keep private workloads, proprietary images and
 workstation paths out of shared changes.
 
 ```sh
-(cd tools/cortex-emu && node scripts/mcu-matrix.cjs --generate && npm run test:matrix)
+(cd tools/cortex-emu && npm run matrix:generate && npm run test:matrix)
 node scripts/ci.cjs native host
 (cd tools/cortex-emu && npm run test:skip-build && npm run test:differential:skip-build)
 node --test scripts/coverage.test.cjs

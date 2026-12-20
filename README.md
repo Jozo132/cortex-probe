@@ -67,29 +67,35 @@ Require pull requests as well if direct pushes must not bypass hosted CI.
 
 <!-- hardware-coverage:start -->
 
-**12 Cortex-M profiles** · [Coverage specification](docs/hardware-coverage.md) · [Cortex-M inventory](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/mcu-matrix.json) · [Unified inventory](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/unified-support-matrix.json)
+**18 device profiles across 3 architectures** · [Coverage specification](docs/hardware-coverage.md) · [Unified inventory](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/unified-support-matrix.json)
 
-Each fraction counts entries marked `verified` out of the entries listed in the pinned Cortex-M inventory. The last column counts peripheral entries without that label. Recorded bench results appear below.
+Fractions count applicable inventory entries marked `implemented` or `verified`. Peripheral gaps count partial or unimplemented entries, including virtual interfaces with limited coverage. RISC-V CPU features count configured extensions. Xtensa CPU features count applicable instruction groups. A dash marks an unlisted inventory or evidence link.
 
-| Target | Core | CPU features | Peripherals | AF routes | Peripheral gaps |
-| --- | --- | ---: | ---: | ---: | ---: |
-| STM32C011F6 | M0+ | 6/7 | 20/24 | 7/19 | 4 |
-| STM32F103C8 | M3 | 1/7 | 15/30 | 18/24 | 15 |
-| STM32F401RC | M4 | 0/7 | 3/37 | 1/14 | 34 |
-| MM32F0010 | M0 | 4/5 | 11/17 | 23/27 | 6 |
-| RP2350A | M33 | 0/7 | 0/27 | 0/12 | 27 |
-| STM32H743VIT6 | M7 | 0/7 | 0/34 | 0/12 | 34 |
-| STM32H723VGT6 | M7 | 0/7 | 0/31 | 0/10 | 31 |
-| STM32G431CB | M4 | 0/6 | 0/35 | 0/12 | 35 |
-| STM32WB55CG | M4 | 0/7 | 0/29 | 0/10 | 29 |
-| Air105 (MH1903S) | M4 | 0/7 | 0/31 | 0/22 | 31 |
-| STM32N657X0 | M55 | 0/8 | 0/28 | 0/10 | 28 |
-| Renesas RA8M1 (R7FA8M1AF) | M85 | 0/9 | 0/29 | 0/11 | 29 |
+| Target | Architecture | Core | CPU features | Peripherals | AF routes | Peripheral gaps | Offline tests | Silicon agreement | Model timing |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |
+| [STM32C011F6](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M0+ | 7/7 | 20/24 | 9/19 | 4 | — | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
+| [STM32F103C8](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M3 | 6/7 | 18/30 | 18/24 | 12 | — | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
+| [STM32F401RC](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M4 | 4/7 | 5/37 | 1/14 | 32 | — | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/README.md#recorded-cortex-m-calibration) | datasheet-estimated |
+| [MM32F0010](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M0 | 4/5 | 12/17 | 24/27 | 5 | — | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
+| [RP2350A](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M33 | 1/7 | 14/27 | 4/12 | 13 | — | — | datasheet-estimated |
+| [STM32H743VIT6](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M7 | 4/7 | 8/34 | 0/12 | 26 | — | — | datasheet-estimated |
+| [STM32H723VGT6](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M7 | 4/7 | 8/31 | 0/10 | 23 | — | — | datasheet-estimated |
+| [STM32G431CB](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M4 | 4/6 | 7/35 | 0/12 | 28 | — | — | datasheet-estimated |
+| [STM32WB55CG](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M4 | 4/7 | 8/29 | 0/10 | 21 | — | — | datasheet-estimated |
+| [Air105 (MH1903S)](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M4 | 5/7 | 4/31 | 0/22 | 27 | — | — | datasheet-estimated |
+| [STM32N657X0](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M55 | 4/8 | 8/28 | 0/10 | 20 | — | — | datasheet-estimated |
+| [Renesas RA8M1 (R7FA8M1AF)](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/mcu-matrix.json) | cortex-m | M85 | 4/9 | 4/29 | 0/11 | 25 | — | — | datasheet-estimated |
+| [RP2350 (Hazard3)](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/riscv-instructions.json) | riscv32 | Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core) | [18 configured extensions](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/riscv-instructions.json) | — | — | — | [Suite](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/tests/riscv-rp2350.test.cjs) | — | datasheet-estimated |
+| [WCH CH32V003](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A (RV32EC + Xwchc) | [5 configured extensions](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/riscv-instructions.json) | 21/21 | — | 0 | [Suite](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/tests/ch32v003.test.cjs) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | datasheet-estimated |
+| [WCH CH32V307VCT6](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F (RV32IMACF + Xwchc) | [9 configured extensions](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/riscv-instructions.json) | 15/25 | — | 10 | [Suite](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/tests/ch32v307.test.cjs) | — | datasheet-estimated |
+| [Espressif ESP32-C3](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/esp32c3-matrix.json) | riscv32 | ESP32-C3 (RV32IMC + Zicsr + Zifencei + PMP + INTC) | [7 configured extensions](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/riscv-instructions.json) | 20/29 | — | 9 | [Suite](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/tests/esp32c3.test.cjs) | — | datasheet-estimated |
+| [Espressif ESP8266EX](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/esp8266-matrix.json) | xtensa | Xtensa LX106 (CALL0 ABI, 16 ARs) | [5/8 instruction groups](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/xtensa-instructions.json) | 4/10 | — | 6 | [Suite](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/tests/esp8266.test.cjs) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/docs/esp8266-iq-estimator.md#silicon-evidence) | datasheet-estimated |
+| [Espressif ESP32 (Original)](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/esp32-matrix.json) | xtensa | Single/Dual-Core Xtensa LX6 (Windowed ABI, 64 ARs, FPU, MAC16, S32C1I) | [13/13 instruction groups](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/coverage/xtensa-instructions.json) | 9/11 | — | 2 | [Suite](https://github.com/Jozo132/cortex-emu/blob/ea830e96acf3eef7e2a673d5fb848baeea100285/tests/esp32.test.cjs) | — | datasheet-estimated |
 
 <details>
-<summary>Compare selected peripheral groups by MCU</summary>
+<summary>Verified Cortex-M peripheral groups</summary>
 
-A dot means no entry in this group. Serial includes UART, USART, SCI, SPI and I²C. Expand each target’s inventory for specific instances and modes.
+Each fraction counts entries marked `verified`. A dot means the group has no listed entries. Serial includes UART, USART, SCI, SPI and I²C.
 
 | Target | GPIO | Timer | Serial | Analog | DMA | CRC |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -107,19 +113,6 @@ A dot means no entry in this group. Serial includes UART, USART, SCI, SPI and I�
 | Renesas RA8M1 (R7FA8M1AF) | 0/1 | 0/4 | 0/6 | 0/3 | 0/1 | 0/1 |
 
 </details>
-
-### RISC-V and Xtensa device coverage
-
-Peripheral fractions count listed emulator blocks marked `implemented` or `verified`. RISC-V CPU counts are configured extensions. Xtensa fractions count implemented or verified instruction groups among those applicable to each variant.
-
-| Target | Architecture | Core | CPU inventory | Peripheral blocks | Offline tests | Silicon agreement | Model timing |
-| --- | --- | --- | ---: | ---: | --- | --- | --- |
-| [RP2350 (Hazard3)](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/riscv-instructions.json) | riscv32 | Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core) | [18 configured extensions](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/riscv-instructions.json) | Inventory unavailable | [Suite](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/tests/riscv-rp2350.test.cjs) | Unrecorded | datasheet-estimated |
-| [WCH CH32V003](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A (RV32EC + Xwchc) | [5 configured extensions](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/riscv-instructions.json) | 21/21 | [Suite](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/tests/ch32v003.test.cjs) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | datasheet-estimated |
-| [WCH CH32V307VCT6](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F (RV32IMACF + Xwchc) | [9 configured extensions](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/riscv-instructions.json) | 15/25 | [Suite](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/tests/ch32v307.test.cjs) | Unrecorded | datasheet-estimated |
-| [Espressif ESP32-C3](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/esp32c3-matrix.json) | riscv32 | ESP32-C3 (RV32IMC + Zicsr + Zifencei + PMP + INTC) | [7 configured extensions](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/riscv-instructions.json) | 20/29 | [Suite](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/tests/esp32c3.test.cjs) | Unrecorded | datasheet-estimated |
-| [Espressif ESP8266EX](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/esp8266-matrix.json) | xtensa | Xtensa LX106 (CALL0 ABI, 16 ARs) | [5/8 instruction groups](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/xtensa-instructions.json) | 4/11 | [Suite](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/tests/esp8266.test.cjs) | Unrecorded | datasheet-estimated |
-| [Espressif ESP32 (Original)](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/esp32-matrix.json) | xtensa | Single/Dual-Core Xtensa LX6 (Windowed ABI, 64 ARs, FPU, MAC16, S32C1I) | [13/13 instruction groups](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/coverage/xtensa-instructions.json) | 9/12 | [Suite](https://github.com/Jozo132/cortex-emu/blob/1a5991a2c3cdf077f02505c7bbd41ee1f97747f6/tests/esp32.test.cjs) | Unrecorded | datasheet-estimated |
 
 ### Recorded STM32F103 Profile A results
 
