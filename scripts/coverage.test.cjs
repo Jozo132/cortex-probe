@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {patch,render,ratio} = require('./coverage.cjs');
 const source = require('../tools/cortex-emu/coverage/mcu-matrix.json');
+const unified = require('../tools/cortex-emu/coverage/unified-support-matrix.json');
 const evidence = require('../evidence/stm32f103/profile-a-gpio-af-summary-20261205.json');
 const a = '<!-- hardware-coverage:start -->', b = '<!-- hardware-coverage:end -->';
 
@@ -24,12 +25,12 @@ test('missing entries differ from unverified entries', () => {
 test('new targets propagate and inconsistent totals fail', () => {
     const m = structuredClone(source);
     m.mcus.push({...m.mcus[0],id:'fixture',name:'Test MCU'});
-    assert.match(render(m,evidence,'test'),/Test MCU/);
+    assert.match(render(m,evidence,'test',unified),/Test MCU/);
     const bad = structuredClone(evidence);
     bad.baseline566.frames++;
-    assert.throws(()=>render(m,bad,'test'),/totals/);
+    assert.throws(()=>render(m,bad,'test',unified),/totals/);
     m.mcus.push(m.mcus[0]);
-    assert.throws(()=>render(m,evidence,'test'));
+    assert.throws(()=>render(m,evidence,'test',unified));
 });
 
 test('MM32 cases stay synchronized with the signature archive', () => {
@@ -42,16 +43,23 @@ test('MM32 cases stay synchronized with the signature archive', () => {
 test('CH32V003 report combines pinned emulator coverage with bench observations', () => {
     const {renderCh32} = require('./coverage-sources.cjs');
     const archive = require('../evidence/ch32v003/probe-coverage.json');
-    const unified = require('../tools/cortex-emu/coverage/unified-support-matrix.json');
-    const output = renderCh32(archive, unified, 'inventory-revision');
-    const {ready, total} = unified.devices.find(device => device.id === archive.target).peripheralInventory;
-    assert.match(output, /WCH CH32V003.*QingKe V2A/);
-    assert.ok(output.includes(`${ready}/${total} listed peripheral blocks`));
+    const output = renderCh32(archive, unified);
+    assert.match(output, /Recorded CH32V003 results/);
     assert.match(output, /4,096 DATA0 pairs with 0 mismatches/);
     assert.match(output, /Branch loop 512 vs\. 384/);
     assert.match(output, /datasheet-estimated/);
-    assert.throws(() => renderCh32(archive, {...unified, devices: []}, 'inventory-revision'), /pinned unified inventory/);
+    assert.throws(() => renderCh32(archive, {...unified, devices: []}), /pinned unified inventory/);
     const malformed = structuredClone(archive);
     malformed.spiFrames.mismatches = malformed.spiFrames.decoded + 1;
-    assert.throws(() => renderCh32(malformed, unified, 'inventory-revision'), /mismatch count/);
+    assert.throws(() => renderCh32(malformed, unified), /mismatch count/);
+});
+
+test('both device inventories reach the hardware report even without bench evidence', () => {
+    const revision = 'pinned-revision';
+    const output = render(source, evidence, revision, unified);
+    assert.match(output, /STM32F103C8/);
+    for (const device of unified.devices.filter(device => device.architecture !== 'cortex-m')) {
+        assert.ok(output.includes(`[${device.name}](https://github.com/Jozo132/cortex-emu/blob/${revision}/${device.inventory})`));
+    }
+    assert.match(output, /ESP8266.*Unrecorded/);
 });

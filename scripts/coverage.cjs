@@ -5,6 +5,7 @@ const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {renderMm32, renderCh32} = require('./coverage-sources.cjs');
+const {renderNonCortexDevices} = require('../tools/cortex-emu/scripts/unified-matrix.cjs');
 const root = path.resolve(__dirname, '..');
 const submodule = 'tools/cortex-emu';
 const inventory = 'coverage/mcu-matrix.json';
@@ -29,7 +30,7 @@ function ratio(items) {
     for (const x of items) assert(['verified','implemented','partial','unimplemented'].includes(x.status), 'Unknown inventory status');
     return items.length ? items.filter(x => x.status === 'verified').length + '/' + items.length : '·';
 }
-function render(matrix, report, revision) {
+function render(matrix, report, revision, unifiedMatrix) {
     assert.equal(matrix.schemaVersion, 1);
     assert.equal(report.schemaVersion, 1);
     assert(matrix.mcus.length && new Set(matrix.mcus.map(m => m.id)).size === matrix.mcus.length);
@@ -55,6 +56,9 @@ function render(matrix, report, revision) {
         'A dot means no entry in this group. Serial includes UART, USART, SCI, SPI and I²C. Expand each target’s inventory for specific instances and modes.',
         '', '| Target | ' + Object.keys(groups).join(' | ') + ' |', '| --- |' + ' ---: |'.repeat(Object.keys(groups).length),
         ...detail, '', '</details>', '',
+        '### RISC-V and Xtensa device coverage', '',
+        'Peripheral fractions count listed emulator blocks marked `implemented` or `verified`. RISC-V CPU counts are configured extensions. Xtensa fractions count implemented or verified instruction groups among those applicable to each variant.', '',
+        renderNonCortexDevices(unifiedMatrix, inventoryUrl(revision) + '/'), '',
         '### Recorded STM32F103 Profile A results', '',
         '[Archived evidence](' + evidence + ') from ' + report.date + ' against Cortex-emu `' + report.cortexEmuAfter.slice(0,8) + '`. Repeated controls count toward replay totals. Each row has its own denominator.',
         '', '| Campaign | Unit | Matched | Mismatch | Inconclusive | Blocked | Untested | Unsupported |',
@@ -88,10 +92,11 @@ function refresh(check) {
     const fromEmulator = file => JSON.parse(execFileSync('git',
         ['-C',path.join(root,submodule),'show',revision + ':' + file],{encoding:'utf8'}));
     const matrix = fromEmulator(inventory);
+    const unifiedMatrix = fromEmulator(unified);
     const next = patch(old,[
-        render(matrix,JSON.parse(read(evidence)),revision),
+        render(matrix,JSON.parse(read(evidence)),revision,unifiedMatrix),
         renderMm32(JSON.parse(read(mm32))),
-        renderCh32(JSON.parse(read(ch32)),fromEmulator(unified),inventoryUrl(revision)),
+        renderCh32(JSON.parse(read(ch32)),unifiedMatrix),
         'Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.cjs --watch` while editing.'
     ].join('\n\n'));
     if (old === next) return;

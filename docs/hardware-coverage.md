@@ -20,6 +20,7 @@ Only the content between the two hardware-coverage comments is generated. Missin
 | Source | Unit and interpretation |
 | --- | --- |
 | `tools/cortex-emu/coverage/mcu-matrix.json` | Each listed feature, peripheral or alternate function contributes once to its own column. Only the exact verified label contributes to its numerator. |
+| `tools/cortex-emu/coverage/unified-support-matrix.json` | RISC-V and Xtensa targets each get a row. CPU counts use configured RISC-V extensions or applicable Xtensa instruction groups. Peripheral fractions count listed blocks marked implemented or verified. |
 | [Profile A summary](../evidence/stm32f103/profile-a-gpio-af-summary-20261205.json) | Historical campaign rows retain their original units, emulator revision and test conditions. The adapter handles this file’s schema. New campaign formats need a reviewed adapter. |
 | [MM32 silicon signatures](../host/tests/mm32-silicon.json) and [campaign notes](mm32-sweep.md) | Check replay case names against the known campaign. Physical measurements and limits live in the campaign notes. |
 | [CH32V003 probe summary](../evidence/ch32v003/probe-coverage.json), [bench report](../evidence/ch32v003/probe-calibration.md) and pinned `tools/cortex-emu/coverage/unified-support-matrix.json` | Native WCH transport and passive capture observations, emulator replay agreement, and measured timing differences. Transport pairs and SPI frames retain their own denominators. |

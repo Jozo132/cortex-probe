@@ -15,13 +15,13 @@ function renderMm32(signatures) {
     return '**MM32F0010A1T** · ' + keys.length + ' archived silicon signatures cover CPU and interrupts, timers, GPIO, ADC sequencing, serial registers, CRC, clock and power registers, and scratch flash. The same campaign notes record input routes and relative timing. See the [campaign results and measurement limits](docs/mm32-sweep.md).';
 }
 
-function renderCh32(archive, matrix, inventoryUrl) {
+function renderCh32(archive, matrix) {
     assert.equal(archive.schemaVersion, 1);
     assert.equal(matrix.schemaVersion, 1);
     const devices = matrix.devices.filter(device => device.id === archive.target);
     assert.equal(devices.length, 1, 'Expected one CH32V003 in the pinned unified inventory');
     const [device] = devices;
-    const {benchQualification: bench, peripheralInventory: inventory} = device;
+    const {benchQualification: bench} = device;
     const swio = archive.wchSwio;
     const spi = archive.spiFrames;
     for (const n of [swio.attachCycles, swio.dataPairs, swio.flashBytesVerified, spi.decoded]) {
@@ -34,7 +34,7 @@ function renderCh32(archive, matrix, inventoryUrl) {
     return [
         '### Recorded CH32V003 results',
         '',
-        `**${device.name}** · ${device.core} · ${inventory.ready}/${inventory.total} listed peripheral blocks implemented or verified in Cortex-emu. [Device inventory](${inventoryUrl}/${device.inventory}) · [Probe report](${archive.report})`,
+        `[Probe report](${archive.report})`,
         '',
         '| Area | Recorded coverage |',
         '| --- | --- |',
