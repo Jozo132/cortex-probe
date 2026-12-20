@@ -13,7 +13,7 @@ node --test scripts/coverage.test.cjs
 node scripts/coverage.cjs --check
 ```
 
-Run `node scripts/coverage.cjs --watch` during development. It refreshes the marked block on startup and watches the archived Profile A report, MM32 signatures, Git index and README. Inventory changes take effect when the new submodule pin is staged. Stop it with Ctrl+C. Review and commit the README with its inputs. CI checks freshness on pushes and pull requests without writing to branches.
+Run `node scripts/coverage.cjs --watch` during development. It refreshes the marked block on startup and watches the Profile A summary, MM32 signatures, CH32V003 summary, Git index and README. Inventory changes take effect when the new submodule pin is staged. Stop it with Ctrl+C. Review and commit the README with its inputs. CI checks freshness on pushes and pull requests without writing to branches.
 
 Only the content between the two hardware-coverage comments is generated. Missing, reversed or duplicate markers fail validation. Leave the curated Profile A explanation below the end marker. The generator reads the following sources.
 
@@ -22,6 +22,7 @@ Only the content between the two hardware-coverage comments is generated. Missin
 | `tools/cortex-emu/coverage/mcu-matrix.json` | Each listed feature, peripheral or alternate function contributes once to its own column. Only the exact verified label contributes to its numerator. |
 | [Profile A summary](../evidence/stm32f103/profile-a-gpio-af-summary-20261205.json) | Historical campaign rows retain their original units, emulator revision and test conditions. The adapter handles this file’s schema. New campaign formats need a reviewed adapter. |
 | [MM32 silicon signatures](../host/tests/mm32-silicon.json) and [campaign notes](mm32-sweep.md) | Check replay case names against the known campaign. Physical measurements and limits live in the campaign notes. |
+| [CH32V003 probe summary](../evidence/ch32v003/probe-coverage.json), [bench report](../evidence/ch32v003/probe-calibration.md) and pinned `tools/cortex-emu/coverage/unified-support-matrix.json` | Native WCH transport and passive capture observations, emulator replay agreement, and measured timing differences. Transport pairs and SPI frames retain their own denominators. |
 
 The expandable view groups peripheral identifiers by prefix. DMA includes multiplexers, GPIO includes IO banks and SIO, timer includes PWM, and serial includes synchronous and asynchronous instances. Missing inventory entries appear as dots. A verified timer instance can still lack tests for a particular channel, mode or clock. A peripheral gap can mean missing implementation, missing evidence or outdated inventory metadata.
 

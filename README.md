@@ -67,13 +67,13 @@ Require pull requests as well if direct pushes must not bypass hosted CI.
 
 <!-- hardware-coverage:start -->
 
-**12 MCU profiles** · [Coverage specification](docs/hardware-coverage.md) · [Inventory](https://github.com/Jozo132/cortex-emu/blob/858f0d663d44174f3dccdf5b2565f1b6cef7974e/coverage/mcu-matrix.json)
+**12 Cortex-M profiles** · [Coverage specification](docs/hardware-coverage.md) · [Cortex-M inventory](https://github.com/Jozo132/cortex-emu/blob/9f0f185b95720e1814d12063813cf9ade897960a/coverage/mcu-matrix.json) · [Unified inventory](https://github.com/Jozo132/cortex-emu/blob/9f0f185b95720e1814d12063813cf9ade897960a/coverage/unified-support-matrix.json)
 
-Each fraction counts entries marked `verified` out of the entries listed in the pinned Cortex-emu inventory. The last column counts peripheral entries without that label. These are inventory status counts. See the separate physical results for MM32F0010A1T and STM32F103.
+Each fraction counts entries marked `verified` out of the entries listed in the pinned Cortex-M inventory. The last column counts peripheral entries without that label. Recorded bench results appear below.
 
 | Target | Core | CPU features | Peripherals | AF routes | Peripheral gaps |
 | --- | --- | ---: | ---: | ---: | ---: |
-| STM32C011F6 | M0+ | 6/7 | 11/24 | 7/19 | 13 |
+| STM32C011F6 | M0+ | 6/7 | 20/24 | 7/19 | 4 |
 | STM32F103C8 | M3 | 1/7 | 15/30 | 18/24 | 15 |
 | STM32F401RC | M4 | 0/7 | 3/37 | 1/14 | 34 |
 | MM32F0010 | M0 | 4/5 | 11/17 | 23/27 | 6 |
@@ -93,7 +93,7 @@ A dot means no entry in this group. Serial includes UART, USART, SCI, SPI and I�
 
 | Target | GPIO | Timer | Serial | Analog | DMA | CRC |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| STM32C011F6 | 3/4 | 2/5 | 1/3 | 1/1 | 1/2 | 1/1 |
+| STM32C011F6 | 4/4 | 5/5 | 1/3 | 1/1 | 2/2 | 1/1 |
 | STM32F103C8 | 3/4 | 4/4 | 3/7 | 1/2 | 1/1 | 0/1 |
 | STM32F401RC | 1/5 | 1/8 | 0/10 | 0/1 | 0/2 | 1/1 |
 | MM32F0010 | 2/2 | 3/3 | 0/4 | 1/1 | · | 1/1 |
@@ -121,9 +121,20 @@ A dot means no entry in this group. Serial includes UART, USART, SCI, SPI and I�
 
 The primary campaign records **16 timing-qualified routes**. These overlap functional results. See the [route breakdown](docs/profile-a-gpio-af-20261205.md) for the separate ADC campaign.
 
-Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.cjs --watch` while editing.
-
 **MM32F0010A1T** · 30 archived silicon signatures cover CPU and interrupts, timers, GPIO, ADC sequencing, serial registers, CRC, clock and power registers, and scratch flash. The same campaign notes record input routes and relative timing. See the [campaign results and measurement limits](docs/mm32-sweep.md).
+
+### Recorded CH32V003 results
+
+**WCH CH32V003** · QingKe V2A (RV32EC + Xwchc) · 21/21 listed peripheral blocks implemented or verified in Cortex-emu. [Device inventory](https://github.com/Jozo132/cortex-emu/blob/9f0f185b95720e1814d12063813cf9ade897960a/coverage/ch32v003-matrix.json) · [Probe report](evidence/ch32v003/probe-calibration.md)
+
+| Area | Recorded coverage |
+| --- | --- |
+| WCH SWIO | 40 attach cycles, 4,096 DATA0 pairs with 0 mismatches, and 1,788 flash bytes verified. GDB single-step passed. Detach recovery used a target reboot. |
+| Passive capture | TIM1/TIM2 PWM, software GPIO, UART TX bit timing, and 664 decoded SPI frames with 0 mismatches. |
+| Emulator replay | Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration. Replay revision `cf89b4a1`. |
+| Timing | Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator). Model calibration remains `datasheet-estimated`. |
+
+Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.cjs --watch` while editing.
 
 <!-- hardware-coverage:end -->
 

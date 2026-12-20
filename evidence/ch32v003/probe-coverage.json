@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "target": "ch32v003",
+  "report": "evidence/ch32v003/probe-calibration.md",
+  "wchSwio": {
+    "attachCycles": 40,
+    "dataPairs": 4096,
+    "dataMismatches": 0,
+    "flashBytesVerified": 1788,
+    "gdbSingleStep": true,
+    "gdbDetachRecovery": "target reboot"
+  },
+  "spiFrames": {
+    "decoded": 664,
+    "mismatches": 0
+  }
+}

@@ -38,3 +38,20 @@ test('MM32 cases stay synchronized with the signature archive', () => {
     assert.match(renderMm32(signatures), /30 archived silicon signatures/);
     assert.throws(() => renderMm32({...signatures, FUTURE: '0'}), /Review MM32 coverage claims/);
 });
+
+test('CH32V003 report combines pinned emulator coverage with bench observations', () => {
+    const {renderCh32} = require('./coverage-sources.cjs');
+    const archive = require('../evidence/ch32v003/probe-coverage.json');
+    const unified = require('../tools/cortex-emu/coverage/unified-support-matrix.json');
+    const output = renderCh32(archive, unified, 'inventory-revision');
+    const {ready, total} = unified.devices.find(device => device.id === archive.target).peripheralInventory;
+    assert.match(output, /WCH CH32V003.*QingKe V2A/);
+    assert.ok(output.includes(`${ready}/${total} listed peripheral blocks`));
+    assert.match(output, /4,096 DATA0 pairs with 0 mismatches/);
+    assert.match(output, /Branch loop 512 vs\. 384/);
+    assert.match(output, /datasheet-estimated/);
+    assert.throws(() => renderCh32(archive, {...unified, devices: []}, 'inventory-revision'), /pinned unified inventory/);
+    const malformed = structuredClone(archive);
+    malformed.spiFrames.mismatches = malformed.spiFrames.decoded + 1;
+    assert.throws(() => renderCh32(malformed, unified, 'inventory-revision'), /mismatch count/);
+});

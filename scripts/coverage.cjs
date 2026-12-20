@@ -4,15 +4,18 @@ const fs = require('node:fs');
 const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {renderMm32} = require('./coverage-sources.cjs');
+const {renderMm32, renderCh32} = require('./coverage-sources.cjs');
 const root = path.resolve(__dirname, '..');
 const submodule = 'tools/cortex-emu';
 const inventory = 'coverage/mcu-matrix.json';
+const unified = 'coverage/unified-support-matrix.json';
 const mm32 = 'host/tests/mm32-silicon.json';
+const ch32 = 'evidence/ch32v003/probe-coverage.json';
 const evidence = 'evidence/stm32f103/profile-a-gpio-af-summary-20261205.json';
 const begin = '<!-- hardware-coverage:start -->';
 const end = '<!-- hardware-coverage:end -->';
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const inventoryUrl = revision => 'https://github.com/Jozo132/cortex-emu/blob/' + revision;
 const groups = {
     GPIO: /^(GPIO|PORT|IO_BANK|SIO$)/,
     Timer: /^(TIM|GPT|AGT|PWM)/,
@@ -31,9 +34,9 @@ function render(matrix, report, revision) {
     assert.equal(report.schemaVersion, 1);
     assert(matrix.mcus.length && new Set(matrix.mcus.map(m => m.id)).size === matrix.mcus.length);
     const lines = [
-        '**' + matrix.mcus.length + ' MCU profiles** · [Coverage specification](docs/hardware-coverage.md) · [Inventory](https://github.com/Jozo132/cortex-emu/blob/' + revision + '/coverage/mcu-matrix.json)',
+        '**' + matrix.mcus.length + ' Cortex-M profiles** · [Coverage specification](docs/hardware-coverage.md) · [Cortex-M inventory](' + inventoryUrl(revision) + '/' + inventory + ') · [Unified inventory](' + inventoryUrl(revision) + '/' + unified + ')',
         '',
-        'Each fraction counts entries marked `verified` out of the entries listed in the pinned Cortex-emu inventory. The last column counts peripheral entries without that label. These are inventory status counts. See the separate physical results for MM32F0010A1T and STM32F103.',
+        'Each fraction counts entries marked `verified` out of the entries listed in the pinned Cortex-M inventory. The last column counts peripheral entries without that label. Recorded bench results appear below.',
         '',
         '| Target | Core | CPU features | Peripherals | AF routes | Peripheral gaps |',
         '| --- | --- | ---: | ---: | ---: | ---: |'
@@ -71,8 +74,7 @@ function render(matrix, report, revision) {
     const b = report.baseline566;
     row('Baseline','Frames',b.frames,[b.matches,b.mismatches,b.inconclusive,0,0,b.unsupported]);
     assert(Number.isSafeInteger(a.timingQualified) && a.timingQualified >= 0 && a.timingQualified <= a.match);
-    lines.push('', 'The primary campaign records **' + a.timingQualified + ' timing-qualified routes**. These overlap functional results. See the [route breakdown](docs/profile-a-gpio-af-20261205.md) for the separate ADC campaign.', '',
-        'Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.cjs --watch` while editing.');
+    lines.push('', 'The primary campaign records **' + a.timingQualified + ' timing-qualified routes**. These overlap functional results. See the [route breakdown](docs/profile-a-gpio-af-20261205.md) for the separate ADC campaign.');
     return lines.join('\n');
 }
 function patch(txt, body) {
@@ -86,8 +88,12 @@ function refresh(check) {
     const fromEmulator = file => JSON.parse(execFileSync('git',
         ['-C',path.join(root,submodule),'show',revision + ':' + file],{encoding:'utf8'}));
     const matrix = fromEmulator(inventory);
-    const next = patch(old,render(matrix,JSON.parse(read(evidence)),revision) +
-        '\n\n' + renderMm32(JSON.parse(read(mm32))));
+    const next = patch(old,[
+        render(matrix,JSON.parse(read(evidence)),revision),
+        renderMm32(JSON.parse(read(mm32))),
+        renderCh32(JSON.parse(read(ch32)),fromEmulator(unified),inventoryUrl(revision)),
+        'Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.cjs --watch` while editing.'
+    ].join('\n\n'));
     if (old === next) return;
     if (check) throw Error('Stale coverage. Run node scripts/coverage.cjs --write');
     fs.writeFileSync(path.join(root,'README.md'),next);
@@ -99,7 +105,7 @@ if (require.main === module) {
     refresh(mode === '--check');
     if (mode === '--watch') {
         const index = execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim();
-        for (const file of [path.join(root,evidence),path.join(root,mm32),path.join(root,'README.md'),index]) {
+        for (const file of [path.join(root,evidence),path.join(root,mm32),path.join(root,ch32),path.join(root,'README.md'),index]) {
             fs.watchFile(file,{interval:500},() => {
                 try { refresh(false); } catch (e) { console.error(e.message); }
             });
