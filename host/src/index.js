@@ -4,6 +4,8 @@ export { liveExperiment } from "./module-live.js";
 export { closedLoop } from "./module-loop.js";
 export { createReplayModel, replayModule } from "./module-emu.js";
 export { JtagTransport } from "./jtag.js";
+export { openDebugTarget } from "./debug/target.js";
+export { startGdbServer } from "./debug/rsp.js";
 // @ts-check
 
 import { CortexProbe as Probe } from "./probe.js";

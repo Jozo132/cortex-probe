@@ -17,7 +17,9 @@ import { characterize } from "./characterize.js";
 
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
 Commands: list, info, capabilities, swio-info, self-test, diagnostics, gpio D0..D17,
-          fixture [POLICY.json], reboot, program IMAGE.bin [--minichlink PATH], debug [--minichlink PATH],
+          fixture [POLICY.json], reboot, debug-info,
+          program IMAGE.bin [--native | --minichlink PATH],
+          debug [--native [--gdb-port PORT] [--allow-flash] | --minichlink PATH],
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
           stop, recover, bootsel --yes, capture [--mask GPIO_MASK] [--vcd PATH], capture self-test | packed-self-test,
           pinout-evidence PATH, pinout-walk PATH, characterize --suite all|gpio|exti|timers|uart|spi|i2c|adc|dma|cpu|system|safety|async,
@@ -56,6 +58,7 @@ async function main() {
         vid: { type: "string" }, pid: { type: "string" }, "tunnel-port": { type: "string" },
         human: { type: "boolean" }, yes: { type: "boolean" }, vcd: { type: "string" },
         suite: { type: "string" }, seed: { type: "string" }, repeat: { type: "string" }, evidence: { type: "string" },
+        native: { type: "boolean" }, "gdb-port": { type: "string" }, "allow-flash": { type: "boolean" },
         direction: { type: "string" }, minichlink: { type: "string" }, mask: { type: "string" }
     } });
     const [command, argument, ...extra] = positionals;
@@ -66,8 +69,14 @@ async function main() {
     if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence", "pinout-walk", "program", "fixture"].includes(command))) throw new Error(usage);
     if (values.port && values.serial) throw new Error("Choose either --serial or --port");
     if (values.minichlink !== undefined && !["program", "debug"].includes(command)) throw new Error(usage);
+    if (values.native !== undefined && (!["program", "debug"].includes(command) || values.minichlink !== undefined)) throw new Error(usage);
+    if ((values["gdb-port"] !== undefined || values["allow-flash"] !== undefined) &&
+        (command !== "debug" || !values.native)) throw new Error(usage);
+    if (values["gdb-port"] !== undefined && !/^\d+$/.test(values["gdb-port"])) throw new Error(usage);
+    if (command === "debug-info") return (await import("./native-debug.js")).nativeDebugCommand(values, command);
     if (command === "program" || command === "debug") {
         if (command === "program" && !argument) throw new Error(usage);
+        if (values.native) return (await import("./native-debug.js")).nativeDebugCommand(values, command, argument);
         return (await import("./wch.js")).wchCommand(values, command, argument);
     }
     if (command === "characterize") return characterize(values);

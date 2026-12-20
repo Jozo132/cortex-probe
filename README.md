@@ -137,7 +137,7 @@ The primary campaign records **16 timing-qualified routes**. These overlap funct
 
 | Area | Recorded coverage |
 | --- | --- |
-| WCH SWIO | 40 attach cycles, 4,096 DATA0 pairs with 0 mismatches, and 1,788 flash bytes verified. GDB single-step passed. Detach recovery used a target reboot. |
+| WCH SWIO baseline | 40 attach cycles, 4,096 DATA0 pairs with 0 mismatches, and 1,788 flash bytes verified. GDB single-step passed. The original minichlink test used a target reboot after detach. [Current debug coverage](docs/probe-coverage-report.md#native-debug-protocols) |
 | Passive capture | TIM1/TIM2 PWM, software GPIO, UART TX bit timing, and 664 decoded SPI frames with 0 mismatches. |
 | Emulator replay | Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration. Replay revision `cf89b4a1`. |
 | Timing | Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator). Model calibration remains `datasheet-estimated`. |
@@ -173,7 +173,7 @@ The probe exposes three USB functions:
 | Master CDC | Control the probe, query capabilities, run experiments, and retrieve captures through the CLI or SDK. |
 | Tunnel CDC | Exercise a separate serial data path using the implemented software loopback. |
 | CMSIS-DAP v2 | Connect standard SWD tools such as OpenOCD and GDB. |
-| WCH SWIO | Program and debug a CH32V003 via the RP2350's native SWIO backend and minichlink. [WCH fixture and commands](docs/hardware-testing-runbook.md#ch32v003f4p6-quick-start) |
+| WCH SWIO | First-party CH32V003 flashing and GDB over Master CDC. Ardulink and minichlink remain available. [WCH fixture and commands](docs/hardware-testing-runbook.md#ch32v003f4p6-quick-start) |
 
 With the probe firmware already installed, you can inspect a connected probe from Linux:
 

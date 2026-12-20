@@ -136,6 +136,34 @@ firmware. A reboot restores the last saved policy and starts with passive
 GPIOs and no active session. The smoke test checks the WCH serial
 interface and Debug Module, then releases SWIO.
 
+#### First-party flasher and GDB server
+
+The native driver reads the active fixture policy for each connection,
+uses its Master debugger interface, and matches the live target ID to an
+adapter. The CH32V003 Master SWIO adapter is bench-qualified. The
+medium-density STM32F103 Arm SWD adapter has offline checks. The host SDK
+exports `openDebugTarget(probe)` for scripted use. The caller owns the
+USB connection and releases the debugger lease with `target.close()`.
+
+```sh
+node host/cli/cortex-probe.js --serial "$serial" debug-info
+node host/cli/cortex-probe.js --serial "$serial" program firmware.bin --native
+node host/cli/cortex-probe.js --serial "$serial" debug --native
+gdb-multiarch firmware.elf -ex 'set osabi none' -ex 'target remote 127.0.0.1:3333'
+```
+
+The CLI programmer verifies the touched flash pages before resetting
+the target. A raw image starts at main flash and fills any remainder of
+its final erase page with `0xff`. The GDB server listens on loopback.
+In GDB, use `monitor reset halt` to reset the target and halt it again.
+Use `--gdb-port PORT` to select another port, and `--allow-flash` to
+enable GDB `load`. Without that option the flash map is read-only. If
+the client disconnects during programming, the driver finishes the
+current controller operation, relocks flash, leaves the target halted,
+and releases the pin lease. See the [native bench record](../evidence/ch32v003/native-debug.md).
+
+#### Ardulink compatibility workflow
+
 On Linux, build the bench-qualified minichlink with
 `scripts/build-minichlink.sh`. The script needs Git, patch, make, a C
 compiler, the libusb and libudev development packages, and local TCP

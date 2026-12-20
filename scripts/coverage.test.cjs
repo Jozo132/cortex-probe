@@ -91,6 +91,8 @@ test('probe report gives every architecture and target a row while preserving na
     assert.match(output, /ardulink-swio-gp16-ch32v003\).*Observed \| Open/);
     assert.match(output, /tests\/test_minichlink_detach\.c/);
     assert.match(output, /Patched minichlink passed five detach cycles/);
+    assert.match(output, /first-party-gdb-swio-gp16-ch32v003\).*Observed \| Open/);
+    assert.match(output, /Offline medium-density STM32F103 adapter checks/);
 
     const malformed = structuredClone(archive);
     malformed.paths[0].fixtures[0].results.breakpoints = ['observed', 'contradictory status'];

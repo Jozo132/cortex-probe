@@ -14,6 +14,23 @@ Three USB functions occupy five USB interface descriptors because each CDC funct
 
 Bulk max packet 64 bytes and CDC notification max packet 8 bytes. The ARM target profiles share exclusive SWD pin ownership between CMSIS-DAP v2 and Master. Master also provides explicit JTAG sequences. CMSIS-DAP advertises SWD on the ARM profiles and answers identification when the selected policy leaves CMSIS-DAP disabled. The runtime fixture policy can assign the WCH SWIO backend to Master, the Ardulink Tunnel, or both, with one active owner at a time. Tunnel exposes Ardulink to minichlink, which handles target flash and GDB on the host. The Tunnel DTR state controls the lifetime of that lease. See the [CH32V003 fixture and commands](hardware-testing-runbook.md#ch32v003f4p6-quick-start).
 
+The first-party host debugger uses Master CDC directly. It selects a
+transport from the saved fixture, then validates the silicon ID before
+opening a device adapter. Adapters define register layouts, memory
+regions, flash aliases and geometry, run control, and verified page
+programming. The raw-image CLI and loopback GDB server share that
+contract. The RP2350 enforces the active fixture and pin lease. The host
+owns GDB framing and target-specific flash operations. The GDB server
+opens one debugger session per client and releases the lease when the
+session ends. [Native driver commands](hardware-testing-runbook.md#first-party-flasher-and-gdb-server)
+
+New target adapters can use the SDK's `startGdbServer` with a client
+factory that returns a target and its cleanup callback. Flash regions
+describe their erase block size and any alias to a physical address.
+An adapter without a page programmer exposes those regions as read-only.
+New wire protocols need a firmware transport. A new adapter using an
+existing transport runs with the selected fixture on the installed probe.
+
 ## Prototype pin policy
 
 Select `PROBE_PROFILE=blackpill-standalone` only without a target harness. For the specified Blue Pill Profile A use `PROBE_PROFILE=blackpill-bluepill-profile-a`; INFO reports the selected profile. The connected profile rejects internal hardware diagnostic IDs 1-68 in the firmware dispatcher, including direct Master requests. ID 0 reads GPIO configuration only. Explicit Master SWD sessions can access and modify target memory; the raw interface is not a target-specific safety policy. Profile metadata is not an electrical interlock.

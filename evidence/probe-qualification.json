@@ -155,6 +155,43 @@
       ]
     },
     {
+      "id": "first-party-gdb-swio",
+      "transport": "WCH SWIO (SDI)",
+      "interface": "Master CDC with first-party flash and GDB",
+      "offline": ["host/tests/native-debug.test.js"],
+      "offlineScope": "Mocked flash controller, fixture selection, and GDB packet and session lifecycle tests over loopback.",
+      "notExposed": ["breakpoints"],
+      "fixtures": [
+        {
+          "id": "gp16-ch32v003",
+          "target": "ch32v003",
+          "fixture": "CH32V003, GP16 to PD1 through 470 Ω",
+          "build": "runtime-gpio18",
+          "date": "2026-12-20",
+          "report": "evidence/ch32v003/native-debug.md",
+          "results": {
+            "attach": ["observed", "Read silicon identity through Master SWIO, attached GDB and reattached after TCP loss"],
+            "transfer": ["observed", "Native DMI operations supporting both the CLI and the GDB server"],
+            "runControl": ["observed", "Halt, continue, Ctrl-C interrupt and single-step worked on the bench"],
+            "registers": ["limited", "GDB read the RV32E register file and wrote PC"],
+            "memory": ["limited", "Read instruction memory and unaligned flash bytes. SRAM writes have offline coverage."],
+            "flash": ["observed", "CLI programmed and verified 3,612 bytes. GDB programmed 4,072 bytes with independent readback."],
+            "reset": ["observed", "Native CLI issued a Debug Module reset and verified the hart running"],
+            "release": ["observed", "TCP loss, reconnect and repeated detach left the target running, GP16 passive and both indicators low"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "first-party-gdb-swd",
+      "transport": "Arm SWD",
+      "interface": "Master CDC with first-party flash and GDB",
+      "offline": ["host/tests/native-debug.test.js", "host/tests/swd-write32-block.test.js"],
+      "offlineScope": "Offline medium-density STM32F103 adapter checks cover register transfer and run control. Silicon qualification for this path is open.",
+      "notExposed": ["breakpoints"],
+      "fixtures": []
+    },
+    {
       "id": "ardulink-swio",
       "transport": "WCH SWIO (SDI)",
       "interface": "Ardulink CDC with minichlink and GDB",

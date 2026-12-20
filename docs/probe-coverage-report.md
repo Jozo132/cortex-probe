@@ -16,6 +16,8 @@ Requested clock rates and host latency belong in functional results. Electrical 
 | [STM32F103C8 · JTAG via Master CDC raw TAP scans](#master-jtag-profile-a2-f103) | Limited | Limited | N/E | N/E | N/E | N/E | N/E | N/E | Observed | Open |
 | [STM32F103C8 · JTAG via Explicit CMSIS-DAP JTAG sequence commands](#dap-jtag-profile-a2-f103) | Limited | Limited | N/E | N/E | N/E | N/E | N/E | N/E | Observed | Open |
 | [WCH CH32V003 · WCH SWIO (SDI) via Master CDC raw debug-module registers](#master-swio-gp16-ch32v003) | Observed | Observed | Limited | Limited | Open | N/E | N/E | N/E | Observed | Open |
+| [WCH CH32V003 · WCH SWIO (SDI) via Master CDC with first-party flash and GDB](#first-party-gdb-swio-gp16-ch32v003) | Observed | Observed | Observed | Limited | Limited | N/E | Observed | Observed | Observed | Open |
+| Arm SWD, Master CDC with first-party flash and GDB | Open | Open | Open | Open | Open | N/E | Open | Open | Open | Open |
 | [WCH CH32V003 · WCH SWIO (SDI) via Ardulink CDC with minichlink and GDB](#ardulink-swio-gp16-ch32v003) | Observed | Observed | Limited | Limited | Limited | Open | Limited | Limited | Observed | Open |
 
 ### Arm SWD via Master CDC and host SWD memory/programmer
@@ -108,6 +110,28 @@ Mocked begin/transfer, policy fencing and timeout cleanup. PIO waveform evidence
 - **Core registers** · Limited. Read MISA, DPC, SP and MHARTID
 - **Release and reconnect** · Observed. Release, STOP, lease expiry and USB disconnect freed GP16
 
+### WCH SWIO (SDI) via Master CDC with first-party flash and GDB
+
+Mocked flash controller, fixture selection, and GDB packet and session lifecycle tests over loopback. [host/tests/native-debug.test.js](../host/tests/native-debug.test.js)
+
+<a id="first-party-gdb-swio-gp16-ch32v003"></a>
+#### WCH CH32V003 · CH32V003, GP16 to PD1 through 470 Ω
+
+2026-12-20 · Build `runtime-gpio18` · [Bench record](../evidence/ch32v003/native-debug.md)
+
+- **Attach and identify** · Observed. Read silicon identity through Master SWIO, attached GDB and reattached after TCP loss
+- **Protocol transfers or TAP scans** · Observed. Native DMI operations supporting both the CLI and the GDB server
+- **Halt, resume and step** · Observed. Halt, continue, Ctrl-C interrupt and single-step worked on the bench
+- **Core registers** · Limited. GDB read the RV32E register file and wrote PC
+- **Target memory** · Limited. Read instruction memory and unaligned flash bytes. SRAM writes have offline coverage.
+- **Program and verify** · Observed. CLI programmed and verified 3,612 bytes. GDB programmed 4,072 bytes with independent readback.
+- **Target reset** · Observed. Native CLI issued a Debug Module reset and verified the hart running
+- **Release and reconnect** · Observed. TCP loss, reconnect and repeated detach left the target running, GP16 passive and both indicators low
+
+### Arm SWD via Master CDC with first-party flash and GDB
+
+Offline medium-density STM32F103 adapter checks cover register transfer and run control. Silicon qualification for this path is open. [host/tests/native-debug.test.js](../host/tests/native-debug.test.js) · [host/tests/swd-write32-block.test.js](../host/tests/swd-write32-block.test.js)
+
 ### WCH SWIO (SDI) via Ardulink CDC with minichlink and GDB
 
 Fixture selection and shared debug policy, plus a native C regression for GDB detach and reconnect with the patched minichlink socket code. End-to-end SWIO evidence is on hardware. [tests/test_core.c](../tests/test_core.c) · [tests/test_minichlink_detach.c](../tests/test_minichlink_detach.c)
@@ -160,7 +184,7 @@ Offline suite links may cover only profile selection or selected behavior. A ben
 | Target | Native C | WASM | Native probe bench evidence |
 | --- | --- | --- | --- |
 | [RP2350 (Hazard3)](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/riscv-instructions.json) | [Hazard3 instruction execution, atomics and interrupt handling](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#rp2350-rv-native-c) | [Hazard3 execution, ELF/UF2 boot, peripherals and dual-core synchronization](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#rp2350-rv-wasm) | Unrecorded |
-| [WCH CH32V003](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/ch32v003-matrix.json) | [RV32E registers, CHIPID, flash aliasing, Xwchc and missing boot ROM behavior](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#ch32v003-native-c) | [QingKe V2A ISA, PFIC, flash aliasing, snapshots, and seeded timer AF, ADC timing and serial cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#ch32v003-wasm) | [Master CDC raw debug-module registers](#master-swio-gp16-ch32v003) · [Ardulink CDC with minichlink and GDB](#ardulink-swio-gp16-ch32v003) |
+| [WCH CH32V003](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/ch32v003-matrix.json) | [RV32E registers, CHIPID, flash aliasing, Xwchc and missing boot ROM behavior](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#ch32v003-native-c) | [QingKe V2A ISA, PFIC, flash aliasing, snapshots, and seeded timer AF, ADC timing and serial cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#ch32v003-wasm) | [Master CDC raw debug-module registers](#master-swio-gp16-ch32v003) · [Master CDC with first-party flash and GDB](#first-party-gdb-swio-gp16-ch32v003) · [Ardulink CDC with minichlink and GDB](#ardulink-swio-gp16-ch32v003) |
 | [WCH CH32V307VCT6](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/ch32v307-matrix.json) | [Register file, CHIPID, illegal instruction handling and unmapped access faults](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#ch32v307vct6-native-c) | [QingKe V4F execution and device peripheral cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#ch32v307vct6-wasm) | Unrecorded |
 | [Espressif ESP32-C3](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/esp32c3-matrix.json) | [IRAM and DRAM aliasing, missing ROM and unmapped access faults](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#esp32c3-native-c) | [RISC-V execution, peripheral state and image loading](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#esp32c3-wasm) | Unrecorded |
 

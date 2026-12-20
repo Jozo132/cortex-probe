@@ -38,7 +38,7 @@ function renderCh32(archive, matrix) {
         '',
         '| Area | Recorded coverage |',
         '| --- | --- |',
-        `| WCH SWIO | ${n(swio.attachCycles)} attach cycles, ${n(swio.dataPairs)} DATA0 pairs with ${n(swio.dataMismatches)} mismatches, and ${n(swio.flashBytesVerified)} flash bytes verified. GDB single-step ${swio.gdbSingleStep ? 'passed' : 'failed'}. Detach recovery used a ${swio.gdbDetachRecovery}. |`,
+        `| WCH SWIO baseline | ${n(swio.attachCycles)} attach cycles, ${n(swio.dataPairs)} DATA0 pairs with ${n(swio.dataMismatches)} mismatches, and ${n(swio.flashBytesVerified)} flash bytes verified. GDB single-step ${swio.gdbSingleStep ? 'passed' : 'failed'}. The original minichlink test used a ${swio.gdbDetachRecovery} after detach. [Current debug coverage](docs/probe-coverage-report.md#native-debug-protocols) |`,
         `| Passive capture | TIM1/TIM2 PWM, software GPIO, UART TX bit timing, and ${n(spi.decoded)} decoded SPI frames with ${n(spi.mismatches)} mismatches. |`,
         `| Emulator replay | ${bench.siliconAgreement}. Replay revision \`${bench.emulatorRevision.slice(0, 8)}\`. |`,
         `| Timing | ${bench.timingEvidence} Model calibration remains \`${device.timingCalibration}\`. |`,
