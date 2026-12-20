@@ -117,7 +117,7 @@ class DebugSession {
         }
         if (this.detached) return "";
         if (packet === "?") return this.stopReply;
-        if (/^qSupported(?::|$)/.test(packet)) return "PacketSize=1000;qXfer:features:read+;qXfer:memory-map:read+";
+        if (/^qSupported(?::|$)/.test(packet)) return "PacketSize=1000;qXfer:features:read+;qXfer:memory-map:read+;vContSupported+";
         if (packet === "qfThreadInfo") return "m1";
         if (packet === "qsThreadInfo") return "l";
         if (packet === "qC") return "QC1";
@@ -169,13 +169,17 @@ class DebugSession {
             await target.writeMemory(address, data);
             return "OK";
         }
-        if (packet === "vCont?") return "vCont;c;s";
-        const move = /^(c|s)([\da-f]+)?$/i.exec(packet) ?? /^vCont;([cs])(?::1)?$/.exec(packet);
-        if (move) {
+        if (packet === "vCont?") return "vCont;c;C;s;S";
+        const move = /^([cs])([\da-fA-F]+)?$/.exec(packet);
+        const verbose = /^vCont;([cs]|[CS][\da-fA-F]{2})(?::(?:1|0|-1)(?:;c)?)?$/.exec(packet);
+        if (move || verbose) {
             if (this.flashFailed) return "E01";
-            const address = move[2] === undefined ? undefined : parseInt(move[2], 16);
+            const action = move?.[1] ?? verbose[1];
+            // Bare-metal targets can resume without delivering a process signal.
+            if (action.length > 1 && action.slice(1) !== "00") return "E01";
+            const address = move?.[2] === undefined ? undefined : parseInt(move[2], 16);
             if (address !== undefined && !inRange(address, 1, 0, 0x100000000)) return "E01";
-            if (move[1] === "s") {
+            if (action[0].toLowerCase() === "s") {
                 await target.step(address);
                 return this.stopReply = "S05";
             }

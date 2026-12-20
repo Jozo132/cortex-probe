@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { startGdbServer } from "../src/debug/rsp.js";
 import { inspectDebugPolicy } from "../src/debug/target.js";
 import { Stm32f103Debug } from "../src/debug/stm32f103.js";
+import { ProbeError } from "../src/probe.js";
 import { FLASH_BASE, FLASH_PAGE, imagePages, programFlash } from "../src/debug/flash.js";
 
 function fakeTarget(events) {
@@ -103,6 +104,24 @@ test("Cortex-M register and run control use the SWD memory adapter", async () =>
     ]);
 });
 
+test("native selection permits legacy Master SWD only when the fixture command is unsupported", async () => {
+    let status = 3;
+    const capabilities = { swd: true };
+    const probe = { system: {
+        getFixture: async () => { throw new ProbeError(status, 0x0128); },
+        capabilities: async () => capabilities,
+        getPinoutRoutes: async () => ({ swdio: 16, swclk: 17 })
+    } };
+    const { fixture, adapter } = await inspectDebugPolicy(probe);
+    assert.equal(adapter, Stm32f103Debug);
+    assert.deepEqual(fixture, { protocol: "arm", interfaces: ["master"], dataPin: 16, clockPin: 17 });
+    status = 4;
+    await assert.rejects(inspectDebugPolicy(probe), { status: 4 });
+    status = 3;
+    capabilities.wchSwio = true;
+    await assert.rejects(inspectDebugPolicy(probe), { status: 3 });
+});
+
 test("RSP checksum, fragmented and binary packets, continue interrupt and idempotent detach", { timeout: 5000 }, async () => {
     const events = [];
     const server = await startGdbServer(openFake(events), { port: 0, log: () => {} });
@@ -121,8 +140,11 @@ test("RSP checksum, fragmented and binary packets, continue interrupt and idempo
         assert.equal(await connection.send("M20000000,1:ab1"), "E01");
         assert.equal(await connection.send("vFlashErase:0,400"), "");
         assert.equal(await connection.send("qRcmd,72657365742068616c74"), "OK");
-        assert.equal(await connection.send("s"), "S05");
-        socket.write(packet("vCont;c"));
+        assert.equal(await connection.send("vCont?"), "vCont;c;C;s;S");
+        assert.equal(await connection.send("vCont;S02:1;c"), "E01");
+        assert.equal(await connection.send("vCont;s:1;c"), "S05");
+        assert.equal(await connection.send("vCont;S00:1;c"), "S05");
+        socket.write(packet("vCont;C00"));
         socket.write(Buffer.of(3));
         assert.match(await connection.read(/^\+\$S02#[\da-f]{2}$/), /S02/);
         assert.equal(await connection.send("D"), "OK");
@@ -131,7 +153,7 @@ test("RSP checksum, fragmented and binary packets, continue interrupt and idempo
         await once(socket, "close");
     } finally { await server.close(); }
     assert.deepEqual(events, ["halt", { index: 0, value: 0x12345678 }, { address: 0x20000000, data: Buffer.from("#$*}\x03\xff", "latin1") },
-        "reset", "halt", "step", "resume", "halt", "resume", "release"]);
+        "reset", "halt", "step", "step", "resume", "halt", "resume", "release"]);
 });
 
 test("RSP flash stages canonical pages, verifies erase coverage and discards an unfinished transaction", { timeout: 5000 }, async () => {

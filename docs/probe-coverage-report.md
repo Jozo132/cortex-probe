@@ -17,7 +17,7 @@ Requested clock rates and host latency belong in functional results. Electrical 
 | [STM32F103C8 · JTAG via Explicit CMSIS-DAP JTAG sequence commands](#dap-jtag-profile-a2-f103) | Limited | Limited | N/E | N/E | N/E | N/E | N/E | N/E | Observed | Open |
 | [WCH CH32V003 · WCH SWIO (SDI) via Master CDC raw debug-module registers](#master-swio-gp16-ch32v003) | Observed | Observed | Limited | Limited | Open | N/E | N/E | N/E | Observed | Open |
 | [WCH CH32V003 · WCH SWIO (SDI) via Master CDC with first-party flash and GDB](#first-party-gdb-swio-gp16-ch32v003) | Observed | Observed | Observed | Limited | Limited | N/E | Observed | Observed | Observed | Open |
-| Arm SWD, Master CDC with first-party flash and GDB | Open | Open | Open | Open | Open | N/E | Open | Open | Open | Open |
+| [STM32F103C8 · Arm SWD via Master CDC with first-party flash and GDB](#first-party-gdb-swd-profile-a2-f103) | Observed | Observed | Observed | Limited | Observed | N/E | Limited | Observed | Observed | Open |
 | [WCH CH32V003 · WCH SWIO (SDI) via Ardulink CDC with minichlink and GDB](#ardulink-swio-gp16-ch32v003) | Observed | Observed | Limited | Limited | Limited | Open | Limited | Limited | Observed | Open |
 
 ### Arm SWD via Master CDC and host SWD memory/programmer
@@ -130,7 +130,21 @@ Mocked flash controller, fixture selection, and GDB packet and session lifecycle
 
 ### Arm SWD via Master CDC with first-party flash and GDB
 
-Offline medium-density STM32F103 adapter checks cover register transfer and run control. Silicon qualification for this path is open. [host/tests/native-debug.test.js](../host/tests/native-debug.test.js) · [host/tests/swd-write32-block.test.js](../host/tests/swd-write32-block.test.js)
+Mocked medium-density STM32F103 register and run control, flash controller and GDB packet tests. [host/tests/native-debug.test.js](../host/tests/native-debug.test.js) · [host/tests/swd-write32-block.test.js](../host/tests/swd-write32-block.test.js)
+
+<a id="first-party-gdb-swd-profile-a2-f103"></a>
+#### STM32F103C8 · Profile A2, 470 Ω series harness
+
+2026-12-20 · Build `a2-native-7604b88` · [Bench record](../evidence/stm32f103/profile-a2-native-debug-stress.md)
+
+- **Attach and identify** · Observed. Master SWD target identity and GDB attachment
+- **Protocol transfers or TAP scans** · Observed. DP/AP transfers over Master and native GDB packets
+- **Halt, resume and step** · Observed. GDB hardware-stepped two Thumb instructions in SRAM, then reset and resumed
+- **Core registers** · Limited. GDB read core registers and wrote PC
+- **Target memory** · Observed. GDB SRAM upload, readback and native SRAM stress firmware
+- **Program and verify** · Limited. GDB loaded 64 bytes in one erased scratch page. Readback, flash lock and full 64 KiB application hash were verified.
+- **Target reset** · Observed. GDB monitor reset halt and return to installed mirror application
+- **Release and reconnect** · Observed. Detach left the target running, debug pads passive and both indicators low
 
 ### WCH SWIO (SDI) via Ardulink CDC with minichlink and GDB
 
@@ -165,7 +179,7 @@ Offline suite links may cover only profile selection or selected behavior. A ben
 | Target | Native C | WASM | Native probe bench evidence |
 | --- | --- | --- | --- |
 | [STM32C011F6](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/mcu-matrix.json) | [RTC, GPIO, power, SPI, USART and bus timing cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#stm32c011-native-c) | [Clock, flash, ADC and DMA register behavior](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#stm32c011-wasm) | Unrecorded |
-| [STM32F103C8](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/mcu-matrix.json) | [Timer output, ADC, GPIO, RTC and backup-register cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#stm32f103c8-native-c) | [Device selection, DMA profile isolation and pin-serial USART cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#stm32f103c8-wasm) | [Master CDC and host SWD memory/programmer](#master-swd-profile-a-f103) · [CMSIS-DAP v2 with OpenOCD and GDB](#dap-swd-profile-a-f103) · [Master CDC raw TAP scans](#master-jtag-profile-a2-f103) · [Explicit CMSIS-DAP JTAG sequence commands](#dap-jtag-profile-a2-f103) |
+| [STM32F103C8](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/mcu-matrix.json) | [Timer output, ADC, GPIO, RTC and backup-register cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#stm32f103c8-native-c) | [Device selection, DMA profile isolation and pin-serial USART cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#stm32f103c8-wasm) | [Master CDC and host SWD memory/programmer](#master-swd-profile-a-f103) · [CMSIS-DAP v2 with OpenOCD and GDB](#dap-swd-profile-a-f103) · [Master CDC raw TAP scans](#master-jtag-profile-a2-f103) · [Explicit CMSIS-DAP JTAG sequence commands](#dap-jtag-profile-a2-f103) · [Master CDC with first-party flash and GDB](#first-party-gdb-swd-profile-a2-f103) |
 | [STM32F401RC](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/mcu-matrix.json) | [SYSCFG and EXTI cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#stm32f401rc-native-c) | [Selected FPU, DMA, CRC, SPI, UART and timer modes](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#stm32f401rc-wasm) | Unrecorded |
 | [MM32F0010](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/mcu-matrix.json) | [Device-specific native peripheral and timing cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#mm32f0010-native-c) | [Clock and IRQ behavior, TIM14 and instruction trace parity](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#mm32f0010-wasm) | [Master CDC and host SWD memory/programmer](#master-swd-isolated-mm32) |
 | [RP2350A](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/mcu-matrix.json) | [Dual-core startup, flash fetch, watchdog, PIO/DMA and timer alarm cases](https://github.com/Jozo132/cortex-emu/blob/38c296b32b8d32b5c63c966f3fa9711a34ec36fc/coverage/offline-test-report.md#rp2350a-native-c) | — | Unrecorded |

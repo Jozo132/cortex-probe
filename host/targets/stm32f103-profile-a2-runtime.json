@@ -1,0 +1,12 @@
+{
+  "protocol": "arm",
+  "interfaces": ["master", "cmsis-dap", "jtag"],
+  "dataPin": 16,
+  "clockPin": 17,
+  "pinout": {
+    "name": "blackpill-bluepill-profile-a2",
+    "pads": [10, 11, 12, 13, 14, 15, 16, 17, 29, 30, 31, 19, 43, 45, 46, 18]
+  },
+  "outputs": 0,
+  "receiverPolicy": null
+}

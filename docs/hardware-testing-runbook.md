@@ -140,8 +140,8 @@ interface and Debug Module, then releases SWIO.
 
 The native driver reads the active fixture policy for each connection,
 uses its Master debugger interface, and matches the live target ID to an
-adapter. The CH32V003 Master SWIO adapter is bench-qualified. The
-medium-density STM32F103 Arm SWD adapter has offline checks. The host SDK
+adapter. CH32V003 Master SWIO and medium-density STM32F103 Arm SWD are
+bench-qualified on their documented fixtures. The host SDK
 exports `openDebugTarget(probe)` for scripted use. The caller owns the
 USB connection and releases the debugger lease with `target.close()`.
 
@@ -278,6 +278,12 @@ instructions](modules.md#profile-a2-and-hardware-timestamps) when that
 programming is authorized. The SWD throughput runner
 `host/cli/swd-benchmark.js` expects the built F103 pinout observer.
 Do not use it as an arbitrary-target benchmark.
+
+After updating an A2 probe, apply
+`host/targets/stm32f103-profile-a2-runtime.json` with the `fixture`
+command to select Arm debug on GP16/17 and the D11/PB1 mapping.
+The [A2 bench record](../evidence/stm32f103/profile-a2-native-debug-stress.md)
+records native GDB, passive matrix, and CPU/APB/AHB stress results.
 
 ## High-speed measurement procedure
 

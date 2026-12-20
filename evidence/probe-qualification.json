@@ -187,9 +187,28 @@
       "transport": "Arm SWD",
       "interface": "Master CDC with first-party flash and GDB",
       "offline": ["host/tests/native-debug.test.js", "host/tests/swd-write32-block.test.js"],
-      "offlineScope": "Offline medium-density STM32F103 adapter checks cover register transfer and run control. Silicon qualification for this path is open.",
+      "offlineScope": "Mocked medium-density STM32F103 register and run control, flash controller and GDB packet tests.",
       "notExposed": ["breakpoints"],
-      "fixtures": []
+      "fixtures": [
+        {
+          "id": "profile-a2-f103",
+          "target": "stm32f103c8",
+          "fixture": "Profile A2, 470 Ω series harness",
+          "build": "a2-native-7604b88",
+          "date": "2026-12-20",
+          "report": "evidence/stm32f103/profile-a2-native-debug-stress.md",
+          "results": {
+            "attach": ["observed", "Master SWD target identity and GDB attachment"],
+            "transfer": ["observed", "DP/AP transfers over Master and native GDB packets"],
+            "runControl": ["observed", "GDB hardware-stepped two Thumb instructions in SRAM, then reset and resumed"],
+            "registers": ["limited", "GDB read core registers and wrote PC"],
+            "memory": ["observed", "GDB SRAM upload, readback and native SRAM stress firmware"],
+            "flash": ["limited", "GDB loaded 64 bytes in one erased scratch page. Readback, flash lock and full 64 KiB application hash were verified."],
+            "reset": ["observed", "GDB monitor reset halt and return to installed mirror application"],
+            "release": ["observed", "Detach left the target running, debug pads passive and both indicators low"]
+          }
+        }
+      ]
     },
     {
       "id": "ardulink-swio",
