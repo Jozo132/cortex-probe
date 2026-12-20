@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {renderMm32, renderCh32} = require('./coverage-sources.cjs');
+const {renderMm32, renderCh32, renderCh32Af} = require('./coverage-sources.cjs');
 const {renderDeviceCoverage} = require('../tools/cortex-emu/scripts/unified-matrix.cjs');
 const {renderProbeCoverage} = require('./probe-coverage.cjs');
 const root = path.resolve(__dirname, '..');
@@ -13,6 +13,7 @@ const inventory = 'coverage/mcu-matrix.json';
 const unified = 'coverage/unified-support-matrix.json';
 const mm32 = 'host/tests/mm32-silicon.json';
 const ch32 = 'evidence/ch32v003/probe-coverage.json';
+const ch32Af = 'evidence/ch32v003/af-calibration.json';
 const evidence = 'evidence/stm32f103/profile-a-gpio-af-summary-20261205.json';
 const probeEvidence = 'evidence/probe-qualification.json';
 const probeReport = 'docs/probe-coverage-report.md';
@@ -91,6 +92,7 @@ function refresh(check) {
         render(matrix,JSON.parse(read(evidence)),revision,unifiedMatrix),
         renderMm32(JSON.parse(read(mm32))),
         renderCh32(JSON.parse(read(ch32)),unifiedMatrix),
+        renderCh32Af(JSON.parse(read(ch32Af)),unifiedMatrix),
         'Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.cjs --watch` while editing.'
     ].join('\n\n'));
     const report = renderProbeCoverage(JSON.parse(read(probeEvidence)),unifiedMatrix,
@@ -109,7 +111,7 @@ if (require.main === module) {
     refresh(mode === '--check');
     if (mode === '--watch') {
         const index = execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim();
-        for (const file of [evidence,mm32,ch32,probeEvidence,probeReport,'README.md'].map(file => path.join(root,file)).concat(index)) {
+        for (const file of [evidence,mm32,ch32,ch32Af,probeEvidence,probeReport,'README.md'].map(file => path.join(root,file)).concat(index)) {
             fs.watchFile(file,{interval:500},() => {
                 try { refresh(false); } catch (e) { console.error(e.message); }
             });

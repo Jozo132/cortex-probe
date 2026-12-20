@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "report": "evidence/ch32v003/af-calibration.md",
+  "target": "ch32v003",
+  "physicalFrames": 20,
+  "seeds": ["0x92e5a041", "0xc903f621", "0xf64f7e13", "0x71ed5254"],
+  "routesObserved": {
+    "TIM1": 25,
+    "TIM2": 14,
+    "USART1": 4,
+    "SPI1": 6
+  },
+  "protectedTimerRoutes": 5,
+  "physicalObservations": {
+    "timerOutputs": 780,
+    "uartSlots": 80,
+    "spiSlots": 40,
+    "gpioWalk": 320,
+    "gpioLatch": 128,
+    "exti": 128,
+    "dma": 128,
+    "adc": 128
+  },
+  "seededModelCases": {
+    "timerConfigurations": 1536,
+    "adcConfigurations": 512,
+    "serialTransactionsPerController": 256
+  }
+}

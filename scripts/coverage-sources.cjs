@@ -45,4 +45,26 @@ function renderCh32(archive, matrix) {
     ].join('\n');
 }
 
-module.exports = {renderMm32, renderCh32};
+function renderCh32Af(archive, matrix) {
+    assert.equal(archive.schemaVersion, 1);
+    const target = matrix.devices.find(device => device.id === archive.target);
+    assert(target && target.alternateFunctionInventory, 'Expected a pinned CH32V003 AF inventory');
+    const total = target.alternateFunctionInventory.total;
+    const routeCounts = Object.values(archive.routesObserved);
+    assert(routeCounts.every(count => Number.isSafeInteger(count) && count >= 0), 'Invalid AF observation count');
+    const observed = routeCounts.reduce((sum, count) => sum + count, 0);
+    const protectedRoutes = archive.protectedTimerRoutes;
+    assert(Number.isSafeInteger(protectedRoutes) && protectedRoutes >= 0, 'Invalid protected timer route count');
+    assert(observed + protectedRoutes <= total, 'AF qualification exceeds pin/selector inventory');
+    const {physicalFrames: frames, physicalObservations: physical, seededModelCases: seeded} = archive;
+    const timerRoutes = archive.routesObserved.TIM1 + archive.routesObserved.TIM2;
+    return [
+        '#### CH32V003 AF and seeded calibration',
+        '',
+        `**${observed}/${total} pin/selector entries observed on silicon**, including ${timerRoutes} PWM routes. ${frames} complete frames exercised ${archive.seeds.length} seeds. ${protectedRoutes} timer routes share the reserved SWIO and NRST pads. [Campaign evidence and open configurations](${archive.report})`,
+        '',
+        `The bench recorded ${physical.timerOutputs} PWM observations, ${physical.uartSlots} UART slots, ${physical.spiSlots} SPI slots and ${physical.adc} internal-reference conversions. The model suite covers ${seeded.timerConfigurations} timer configurations, ${seeded.adcConfigurations} ADC configurations and ${seeded.serialTransactionsPerController} byte sequences per virtual serial controller.`,
+    ].join('\n');
+}
+
+module.exports = {renderMm32, renderCh32, renderCh32Af};

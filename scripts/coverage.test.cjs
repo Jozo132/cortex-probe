@@ -70,6 +70,14 @@ test('one hardware device table spans the pinned unified inventory', () => {
     assert.match(output, /ESP32 \(Original\).*\| xtensa \| LX6 \|/);
 });
 
+test('CH32V003 AF coverage shows fixture observations against the pinned route inventory', () => {
+    const {renderCh32Af} = require('./coverage-sources.cjs');
+    const archive = require('../evidence/ch32v003/af-calibration.json');
+    const output = renderCh32Af(archive, unified);
+    assert.match(output, /49\/97 pin\/selector entries observed on silicon/);
+    assert.throws(() => renderCh32Af({...archive, routesObserved: {TIM1: 100}}, unified), /exceeds/);
+});
+
 test('probe report gives every architecture and target a row while preserving native debug outcomes', () => {
     const archive = require('../evidence/probe-qualification.json');
     const output = renderProbeCoverage(archive, unified, 'pinned/', file => existsSync(file));

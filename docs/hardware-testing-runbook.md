@@ -155,6 +155,8 @@ qualified version.
 The [protocol reference](protocol.md) describes the two USB interfaces.
 See the [CH32V003 bench results](../evidence/ch32v003/wch-swio.md) for the
 qualified fixture and observed register values.
+See the [CH32V003 AF and calibration campaign](../evidence/ch32v003/af-calibration.md)
+for observed pin/selector routes, seeded tests, and remaining fixture needs.
 
 ### MM32F0010A1T quick start
 
