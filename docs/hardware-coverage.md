@@ -19,7 +19,7 @@ Only the content between the two hardware-coverage comments is generated. Missin
 
 | Source | Unit and interpretation |
 | --- | --- |
-| `tools/cortex-emu/coverage/unified-support-matrix.json` | One device table covers all architectures. Peripheral and AF numerators count implemented or verified entries. Peripheral gaps count applicable entries with partial or missing implementation. A dash indicates missing coverage data. |
+| `tools/cortex-emu/coverage/unified-support-matrix.json` | One device table covers all architectures. Native C and WASM link to their respective offline test scopes. Silicon agreement links to physical observations. Peripheral and AF numerators count implemented or verified entries. Peripheral gaps count applicable entries with partial or missing implementation. A dash indicates missing coverage data. |
 | `tools/cortex-emu/coverage/mcu-matrix.json` | The expandable Cortex-M peripheral view counts entries with the exact verified label. |
 | [Profile A summary](../evidence/stm32f103/profile-a-gpio-af-summary-20261205.json) | Historical campaign rows retain their original units, emulator revision and test conditions. The adapter handles this file’s schema. New campaign formats need a reviewed adapter. |
 | [MM32 silicon signatures](../host/tests/mm32-silicon.json) and [campaign notes](mm32-sweep.md) | Check replay case names against the known campaign. Physical measurements and limits live in the campaign notes. |

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const {offlineTestLink} = require('../tools/cortex-emu/scripts/unified-matrix.cjs');
 
 const verdicts = {
     observed: 'Observed',
@@ -85,12 +86,12 @@ function renderProbeCoverage(archive, matrix, emulatorBase, hasFile) {
         'Offline suite links may cover only profile selection or selected behavior. A bench record for one target carries no coverage credit for other targets.');
     for (const architecture of matrix.architectures) {
         lines.push('', `### ${architecture.id}`, '',
-            `[Architecture inventory](${emulatorBase}${architecture.instructionInventory}) · [Core suite](${emulatorBase}${architecture.offlineSuite})`,
-            '', '| Target | Emulator offline scope | Native probe bench evidence |', '| --- | --- | --- |');
+            `[Architecture inventory](${emulatorBase}${architecture.instructionInventory}) · [Native C core suite](${emulatorBase}${architecture.offlineSuite})`,
+            '', '| Target | Native C | WASM | Native probe bench evidence |', '| --- | --- | --- | --- |');
         for (const device of matrix.devices.filter(device => device.architecture === architecture.id)) {
-            const offline = device.offlineSuite ?
-                `[${device.offlineScope}](${emulatorBase}coverage/offline-test-report.md#${device.id})` : 'Unrecorded';
-            lines.push(`| [${device.name}](${emulatorBase}${device.inventory}) | ${offline} | ${byTarget.get(device.id)?.join(' · ') ?? 'Unrecorded'} |`);
+            const native = offlineTestLink(device, 'native-c', emulatorBase, device.offlineTests?.['native-c']?.scope);
+            const wasm = offlineTestLink(device, 'wasm', emulatorBase, device.offlineTests?.wasm?.scope);
+            lines.push(`| [${device.name}](${emulatorBase}${device.inventory}) | ${native} | ${wasm} | ${byTarget.get(device.id)?.join(' · ') ?? 'Unrecorded'} |`);
         }
     }
     return lines.join('\n') + '\n';

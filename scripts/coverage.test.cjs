@@ -65,6 +65,9 @@ test('one hardware device table spans the pinned unified inventory', () => {
     }
     assert.match(output, /STM32F103C8.*6\/7 \| 18\/30 \| 18\/24 \| 12/);
     assert.match(output, /ESP8266.*4\/10 \| — \| 6/);
+    assert.match(output, /\| Native C \| WASM \| Silicon agreement \|/);
+    assert.match(output, /STM32F401RC.*#stm32f401rc-native-c\).*#stm32f401rc-wasm\)/);
+    assert.match(output, /ESP32 \(Original\).*\| xtensa \| LX6 \|/);
 });
 
 test('probe report gives every architecture and target a row while preserving native debug outcomes', () => {
@@ -72,7 +75,8 @@ test('probe report gives every architecture and target a row while preserving na
     const output = renderProbeCoverage(archive, unified, 'pinned/', file => existsSync(file));
     for (const architecture of unified.architectures) assert.ok(output.includes(`### ${architecture.id}\n`));
     for (const device of unified.devices) assert.ok(output.includes(`[${device.name}](pinned/${device.inventory})`));
-    assert.match(output, /STM32G431CB.*Profile selection and inventory checks.*Unrecorded/);
+    assert.match(output, /STM32G431CB.*Profile selection and inventory checks.*\| — \| Unrecorded/);
+    assert.match(output, /CH32V003.*#ch32v003-native-c\).*#ch32v003-wasm\)/);
     assert.match(output, /ESP8266.*Unrecorded/);
     assert.match(output, /STM32F103C8 · JTAG via Master.*Limited.*N\/E/);
     assert.match(output, /STM32F103C8 · JTAG via Explicit CMSIS-DAP.*Limited.*N\/E/);

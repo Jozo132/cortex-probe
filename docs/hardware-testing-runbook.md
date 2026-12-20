@@ -4,8 +4,8 @@ Use this runbook to start a Cortex-probe bench session from the repository root.
 
 ## Qualify a new target or architecture
 
-1. Add the target to the Cortex-emu unified inventory with its architecture,
-   offline suite and test scope. State whether the suite exercises profile
+1. Add the target to the Cortex-emu unified inventory with its architecture
+   and separate Native C and WASM test scopes. State whether each suite exercises profile
    selection, core behavior, peripherals or replay of archived observations.
    Run `npm run matrix:generate` and `npm run test:matrix` in Cortex-emu.
 2. Select a verified wiring map and persisted fixture policy. Record the
