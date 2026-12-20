@@ -158,8 +158,8 @@
       "id": "ardulink-swio",
       "transport": "WCH SWIO (SDI)",
       "interface": "Ardulink CDC with minichlink and GDB",
-      "offline": ["tests/test_core.c"],
-      "offlineScope": "Fixture selection and shared debug policy. End-to-end Ardulink evidence is on hardware.",
+      "offline": ["tests/test_core.c", "tests/test_minichlink_detach.c"],
+      "offlineScope": "Fixture selection and shared debug policy, plus a native C regression for GDB detach and reconnect with the patched minichlink socket code. End-to-end SWIO evidence is on hardware.",
       "fixtures": [
         {
           "id": "gp16-ch32v003",
@@ -176,7 +176,7 @@
             "memory": ["limited", "Verified flash and read the SRAM mailbox"],
             "flash": ["limited", "1,788 bytes programmed and read back"],
             "reset": ["limited", "minichlink target reboot"],
-            "release": ["failed", "Clean debugger detach did not resume the software loop. Reboot recovered execution."]
+            "release": ["observed", "Patched minichlink passed five detach cycles with automatic resume and zero reset requests. See [the detach report](../evidence/ch32v003/gdb-detach.md) for the upstream failure and patched hardware results."]
           }
         }
       ]

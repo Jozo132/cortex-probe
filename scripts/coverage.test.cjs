@@ -88,7 +88,9 @@ test('probe report gives every architecture and target a row while preserving na
     assert.match(output, /ESP8266.*Unrecorded/);
     assert.match(output, /STM32F103C8 · JTAG via Master.*Limited.*N\/E/);
     assert.match(output, /STM32F103C8 · JTAG via Explicit CMSIS-DAP.*Limited.*N\/E/);
-    assert.match(output, /ardulink-swio-gp16-ch32v003\).*Failed \| Open/);
+    assert.match(output, /ardulink-swio-gp16-ch32v003\).*Observed \| Open/);
+    assert.match(output, /tests\/test_minichlink_detach\.c/);
+    assert.match(output, /Patched minichlink passed five detach cycles/);
 
     const malformed = structuredClone(archive);
     malformed.paths[0].fixtures[0].results.breakpoints = ['observed', 'contradictory status'];

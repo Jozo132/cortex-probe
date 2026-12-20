@@ -136,22 +136,33 @@ firmware. A reboot restores the last saved policy and starts with passive
 GPIOs and no active session. The smoke test checks the WCH serial
 interface and Debug Module, then releases SWIO.
 
-Use minichlink from ch32fun on PATH or in `build-deps/minichlink/minichlink`.
-Pass `--minichlink /path/to/minichlink` to select a specific copy. The CLI selects the Tunnel port from
-the probe serial. Program a raw CH32V003 binary at `0x08000000`. The CLI
-checks the part, verifies the programmed range byte-for-byte, and then
-reboots the target.
+On Linux, build the bench-qualified minichlink with
+`scripts/build-minichlink.sh`. The script needs Git, patch, make, a C
+compiler, the libusb and libudev development packages, and local TCP
+access for its offline regression. Set `MINICHLINK_SOURCE` to a local
+ch32fun checkout containing the pinned revision to build offline. The
+helper installs the binary at `build-deps/minichlink/minichlink`, which
+the CLI uses automatically. Pass `--minichlink /path/to/minichlink` to
+choose another copy. The CLI selects the Tunnel port from the probe
+serial. Give `program` a raw binary for `0x08000000`. The CLI checks the
+part, verifies the programmed bytes, and then reboots the target.
 
 ```sh
 node host/cli/cortex-probe.js --serial "$serial" program firmware.bin
 node host/cli/cortex-probe.js --serial "$serial" debug
 # Open a second terminal for GDB.
-gdb-multiarch firmware.elf -ex 'target remote localhost:3333'
+gdb-multiarch firmware.elf -ex 'set osabi none' -ex 'target remote localhost:3333'
 ```
 
 Tools can also connect directly using `minichlink -C ardulink -c "$tunnel"`.
 Connect GDB to the port printed by minichlink, which is 3333 in the
 qualified version.
+Use `detach` in GDB before closing the debugger. To verify the release
+on the bench, compare target activity before attach and after the
+Tunnel closes. Read DMSTATUS for the running state, check GP16 is
+passive, and check GP24 and GP25 are low. The
+[GDB detach report](../evidence/ch32v003/gdb-detach.md) records the
+before-and-after hardware test.
 The [protocol reference](protocol.md) describes the two USB interfaces.
 See the [CH32V003 bench results](../evidence/ch32v003/wch-swio.md) for the
 qualified fixture and observed register values.

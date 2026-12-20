@@ -34,7 +34,9 @@ Both 20-pin emulator variants gave the same mailbox values except CHIPID.
   NOP from `0x6dc` to `0x6de`. The post-detach capture showed live
   PWM and no software GPIO, UART or SPI activity. A target reboot
   restored all four. This run establishes attach, read and step.
-  Clean execution after GDB detach remains unqualified.
+  The [GDB detach follow-up](gdb-detach.md) reproduced the failure and
+  verified that the patched host debugger releases the running target
+  without a reset.
 - GP16 returned to passive input with no owner or observers after
   release, 250 ms watchdog expiry, STOP and Master disconnect. STOP
   deliberately lit GP25. RECOVER cleared it. The final state was

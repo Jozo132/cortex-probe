@@ -1,0 +1,28 @@
+--- a/minichlink/microgdbstub.h
++++ b/minichlink/microgdbstub.h
+@@ -69,0 +70,3 @@
++static int gdbClientDetached;
++static void MicroGDBStubHandleDisconnect( void * dev );
++
+@@ -344 +347,4 @@
+-		// Handle disconnect.
++#ifdef MICROGDBSTUB_SOCKETS
++		MicroGDBStubHandleDisconnect( dev );
++		SendReplyFull( "OK" );
++#else
+@@ -346 +352 @@
+-		//SendReplyFull( "OK" );
++#endif
+@@ -705,2 +711,5 @@
+-void MicroGDBStubHandleDisconnect( void * dev )
+-{
++static void MicroGDBStubHandleDisconnect( void * dev )
++{
++	// An explicit detach may be followed by EOF, HUP, or server shutdown.
++	if( gdbClientDetached ) return;
++	gdbClientDetached = 1;
+@@ -820,0 +830 @@
++			gdbClientDetached = 0;
+@@ -843 +853 @@
+-	if( listenMode == 2 )
++	if( listenMode == 2 && !gdbClientDetached )
