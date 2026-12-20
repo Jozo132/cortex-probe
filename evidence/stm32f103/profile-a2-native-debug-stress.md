@@ -115,6 +115,29 @@ the pre-test hash. Final native SWD inspection confirmed that the
 installed application was running and GP16, GP17 and GP22 were passive.
 [Follow-up timing model and measurements](https://github.com/Jozo132/cortex-emu/blob/5b663fff9a19f16d462ee0f32ec269c7b2ebb7f9/docs/stm32f103-timing.md)
 
+## Paired SRAM and Flash execution
+
+The residency campaign recorded 360 mixed DMA windows across SRAM
+and Flash instruction placements and 16 repeated windows from
+byte-identical code linked for each residency. The target operated
+at 8, 32 and 64 MHz across the campaign. Flash scratch pages were
+erased after use and the first 64 KiB matched the pre-test hash.
+
+The earlier 205-cycle SRAM load/ALU window now replays in 201 cycles.
+The idle control differs by the same four cycles, so the 83-cycle
+DMA increment and final DMA count agree. The byte-identical Flash
+routine measured 148 cycles in both silicon and WASM. The SRAM
+variant measured 154 cycles on silicon and 173 in WASM. The 12 live
+stress seeds matched functionally, with cycle counts 1.526–1.552%
+below silicon in WASM.
+
+Both qualification ELFs were analyzed with strict WCET and a 100 µs
+deadline at 8 MHz. Each completed analysis without faults or
+unresolved paths. Strict verification rejected the partial timing
+calibration for both. The installed mirror firmware was running
+after cleanup and GP16, GP17 and GP22 were passive.
+[Residency timing and WCET evidence](https://github.com/Jozo132/cortex-emu/blob/4a6b917ff920a897182c83c3294f4e6221aa02a3/docs/stm32f103-timing.md#sram-and-flash-code-residency)
+
 ## Passive matrix and offline suites
 
 The transition counter was rebuilt for the upgraded firmware's reported
