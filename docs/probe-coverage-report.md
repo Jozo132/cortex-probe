@@ -1,0 +1,174 @@
+# Probe qualification report
+
+Generated from the pinned emulator inventory and [probe evidence records](../evidence/probe-qualification.json).
+Each observation applies to its listed target, fixture, interface and build. Suite links document offline coverage.
+
+## Native debug protocols
+
+Observed means the recorded operation succeeded. Limited means a subset was observed. Failed records an unsuccessful operation. Blocked means a prerequisite was missing. Inconclusive means the observation could not settle the outcome. Open means evidence has yet to be recorded. N/E means the listed workflow does not expose that operation.
+Requested clock rates and host latency belong in functional results. Electrical timing requires an independent capture.
+
+| Path and target | Attach and identify | Protocol transfers or TAP scans | Halt, resume and step | Core registers | Target memory | Breakpoints and watchpoints | Program and verify | Target reset | Release and reconnect | Electrical timing |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [STM32F103C8 · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-profile-a-f103) | Observed | Observed | Limited | Limited | Observed | N/E | Limited | Limited | Observed | Open |
+| [MM32F0010 · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-isolated-mm32) | Observed | Limited | Limited | Open | Observed | N/E | Limited | Limited | Open | Open |
+| [STM32F103C8 · Arm SWD via CMSIS-DAP v2 with OpenOCD and GDB](#dap-swd-profile-a-f103) | Observed | Observed | Observed | Observed | Observed | Observed | Limited | Limited | Observed | Open |
+| [STM32F103C8 · JTAG via Master CDC raw TAP scans](#master-jtag-profile-a2-f103) | Limited | Limited | N/E | N/E | N/E | N/E | N/E | N/E | Observed | Open |
+| [STM32F103C8 · JTAG via Explicit CMSIS-DAP JTAG sequence commands](#dap-jtag-profile-a2-f103) | Limited | Limited | N/E | N/E | N/E | N/E | N/E | N/E | Observed | Open |
+| [WCH CH32V003 · WCH SWIO (SDI) via Master CDC raw debug-module registers](#master-swio-gp16-ch32v003) | Observed | Observed | Limited | Limited | Open | N/E | N/E | N/E | Observed | Open |
+| [WCH CH32V003 · WCH SWIO (SDI) via Ardulink CDC with minichlink and GDB](#ardulink-swio-gp16-ch32v003) | Observed | Observed | Limited | Limited | Limited | Open | Limited | Limited | Failed | Open |
+
+### Arm SWD via Master CDC and host SWD memory/programmer
+
+Mocked DP/AP transfers, retry and lease checks, host memory writes and programmer [tests/test_swd_gpio.c](../tests/test_swd_gpio.c) · [host/tests/swd-write32-block.test.js](../host/tests/swd-write32-block.test.js) · [host/tests/stm32-programmer.test.js](../host/tests/stm32-programmer.test.js)
+
+<a id="master-swd-profile-a-f103"></a>
+#### STM32F103C8 · Profile A, 470 Ω series harness
+
+2026-12-05 · Build `27daef79898597979a16d3a5` · [Bench record](../docs/profile-a-resident-20261205.md)
+
+- **Attach and identify** · Observed. DP and MCU identity
+- **Protocol transfers or TAP scans** · Observed. Observer sweep and posted SRAM reads
+- **Halt, resume and step** · Limited. Halt and resume during SRAM agent operation
+- **Core registers** · Limited. Registers used by the SRAM agent
+- **Target memory** · Observed. SRAM write and independent readback
+- **Program and verify** · Limited. Verified STM32F103 flash rewrite
+- **Target reset** · Limited. AIRCR software reset with vector catch
+- **Release and reconnect** · Observed. Running observer and all probe pins passive
+
+<a id="master-swd-isolated-mm32"></a>
+#### MM32F0010 · MM32F0010A1T isolated 3.3 V harness
+
+2026-12-14 · [Bench record](../docs/mm32-sweep.md)
+
+- **Attach and identify** · Observed. Detected and attached across the SRAM sweep
+- **Protocol transfers or TAP scans** · Limited. DP/AP operations used to upload and read SRAM cases
+- **Halt, resume and step** · Limited. Halted for upload and ran the SRAM cases
+- **Target memory** · Observed. SRAM workload placement and result mailbox readback
+- **Program and verify** · Limited. Scratch-page program and erase observed
+- **Target reset** · Limited. SWD recovery from software lockup
+
+### Arm SWD via CMSIS-DAP v2 with OpenOCD and GDB
+
+DAP command handling, mock transfers, connection and ownership [tests/test_swd_gpio.c](../tests/test_swd_gpio.c)
+
+<a id="dap-swd-profile-a-f103"></a>
+#### STM32F103C8 · Profile A, 470 Ω series harness
+
+2026-12-04 · [Bench record](../docs/characterization.md#debugger-bench-results)
+
+- **Attach and identify** · Observed. OpenOCD 0.12.0 and GDB attach
+- **Protocol transfers or TAP scans** · Observed. OpenOCD SWD transfers through CMSIS-DAP v2
+- **Halt, resume and step** · Observed. Halt, resume and single-step
+- **Core registers** · Observed. Core register access
+- **Target memory** · Observed. Reversible SRAM write/readback
+- **Breakpoints and watchpoints** · Observed. Hardware breakpoints and watchpoints
+- **Program and verify** · Limited. OpenOCD verified the first 4 KiB sector
+- **Target reset** · Limited. Software reset-and-halt
+- **Release and reconnect** · Observed. Detach, resume and reconnect after client termination
+
+### JTAG via Master CDC raw TAP scans
+
+Sequence codec, chain discovery and synthetic boundary maps [tests/test_jtag_sequence.c](../tests/test_jtag_sequence.c) · [host/tests/jtag.test.js](../host/tests/jtag.test.js) · [host/tests/jtag-discovery.test.js](../host/tests/jtag-discovery.test.js) · [host/tests/jtag-boundary.test.js](../host/tests/jtag-boundary.test.js)
+
+<a id="master-jtag-profile-a2-f103"></a>
+#### STM32F103C8 · Profile A2, STM32F103 dual TAP
+
+2026-12-09 · Build `pio-native-20261209` · [Bench record](../docs/profile-a-jtag-discovery-20261205.md#pio-jtag-follow-up)
+
+- **Attach and identify** · Limited. TAP reset and IDCODE discovery
+- **Protocol transfers or TAP scans** · Limited. Two-TAP IDCODE and BYPASS scans through 5 MHz requested TCK. Package-matched SAMPLE remains open.
+- **Release and reconnect** · Observed. Released JTAG and recovered SWD, flash lock and passive inputs
+
+### JTAG via Explicit CMSIS-DAP JTAG sequence commands
+
+Explicit JTAG command dispatch and scan sequences [tests/test_swd_gpio.c](../tests/test_swd_gpio.c) · [tests/test_jtag_sequence.c](../tests/test_jtag_sequence.c)
+
+<a id="dap-jtag-profile-a2-f103"></a>
+#### STM32F103C8 · Profile A2, STM32F103 dual TAP
+
+2026-12-09 · Build `pio-native-20261209` · [Bench record](../docs/profile-a-jtag-discovery-20261205.md#pio-jtag-follow-up)
+
+- **Attach and identify** · Limited. Explicit JTAG connect. Advertised DAP capability is SWD only.
+- **Protocol transfers or TAP scans** · Limited. IDCODE and BYPASS at 1 and 5 MHz requested TCK
+- **Release and reconnect** · Observed. Released JTAG and recovered SWD
+
+### WCH SWIO (SDI) via Master CDC raw debug-module registers
+
+Mocked begin/transfer, policy fencing and timeout cleanup. PIO waveform evidence is separate. [tests/test_core.c](../tests/test_core.c)
+
+<a id="master-swio-gp16-ch32v003"></a>
+#### WCH CH32V003 · CH32V003, GP16 to PD1 through 470 Ω
+
+2026-12-20 · Build `runtime-gpio18` · [Bench record](../evidence/ch32v003/probe-calibration.md)
+
+- **Attach and identify** · Observed. 40 attaches with validated CPBR and DMSTATUS
+- **Protocol transfers or TAP scans** · Observed. 4,096 DATA0 read/write pairs with zero mismatches
+- **Halt, resume and step** · Limited. Raw halt and resume
+- **Core registers** · Limited. Read MISA, DPC, SP and MHARTID
+- **Release and reconnect** · Observed. Release, STOP, lease expiry and USB disconnect freed GP16
+
+### WCH SWIO (SDI) via Ardulink CDC with minichlink and GDB
+
+Fixture selection and shared debug policy. End-to-end Ardulink evidence is on hardware. [tests/test_core.c](../tests/test_core.c)
+
+<a id="ardulink-swio-gp16-ch32v003"></a>
+#### WCH CH32V003 · CH32V003, GP16 to PD1 through 470 Ω
+
+2026-12-20 · Build `runtime-gpio18` · [Bench record](../evidence/ch32v003/probe-calibration.md)
+
+- **Attach and identify** · Observed. minichlink attach and GDB connect
+- **Protocol transfers or TAP scans** · Observed. Ardulink readback and debug operations
+- **Halt, resume and step** · Limited. Single-step passed
+- **Core registers** · Limited. GDB read PC and SP
+- **Target memory** · Limited. Verified flash and read the SRAM mailbox
+- **Program and verify** · Limited. 1,788 bytes programmed and read back
+- **Target reset** · Limited. minichlink target reboot
+- **Release and reconnect** · Failed. Clean debugger detach did not resume the software loop. Reboot recovered execution.
+
+### Debug paths awaiting integration
+
+The raw JTAG scan paths cover TAP transport. Arm JTAG-DP, RISC-V JTAG DTM, and Xtensa core-debug workflows have no native target adapter in this inventory. Physical target reset and SWO trace are outside the covered workflows.
+
+## Coverage by architecture and target
+
+Offline suite links may cover only profile selection or selected behavior. A bench record for one target carries no coverage credit for other targets.
+
+### cortex-m
+
+[Architecture inventory](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/instructions.json) · [Core suite](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/tests/test_basic.c)
+
+| Target | Emulator offline scope | Native probe bench evidence |
+| --- | --- | --- |
+| [STM32C011F6](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [RTC, GPIO, power, SPI, USART and bus timing cases](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#stm32c011) | Unrecorded |
+| [STM32F103C8](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [Timer output, ADC, GPIO, RTC and backup-register cases](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#stm32f103c8) | [Master CDC and host SWD memory/programmer](#master-swd-profile-a-f103) · [CMSIS-DAP v2 with OpenOCD and GDB](#dap-swd-profile-a-f103) · [Master CDC raw TAP scans](#master-jtag-profile-a2-f103) · [Explicit CMSIS-DAP JTAG sequence commands](#dap-jtag-profile-a2-f103) |
+| [STM32F401RC](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [SYSCFG and EXTI cases. WASM regressions cover selected FPU, DMA, CRC, SPI, UART and timer modes](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#stm32f401rc) | Unrecorded |
+| [MM32F0010](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [Device-specific native peripheral and timing cases](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#mm32f0010) | [Master CDC and host SWD memory/programmer](#master-swd-isolated-mm32) |
+| [RP2350A](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [Dual-core startup, flash fetch, watchdog, PIO/DMA and timer alarm cases](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#rp2350a) | Unrecorded |
+| [STM32H743VIT6](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [Clock and power readiness, GPIO readback and IRQ dispatch](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#stm32h743vit6) | Unrecorded |
+| [STM32H723VGT6](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [IRQ dispatch](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#stm32h723vgt6) | Unrecorded |
+| [STM32G431CB](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [Profile selection and inventory checks](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#stm32g431cb) | Unrecorded |
+| [STM32WB55CG](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [Clock readiness](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#stm32wb55cg) | Unrecorded |
+| [Air105 (MH1903S)](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [Clock divisors, GPIO, UART status and IRQ dispatch](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#air105) | Unrecorded |
+| [STM32N657X0](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [CPUID, clock and power readiness, GPIO readback and IRQ dispatch](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#stm32n657x0) | Unrecorded |
+| [Renesas RA8M1 (R7FA8M1AF)](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/mcu-matrix.json) | [CPUID, protected clocks, ICU, GPIO, SCI status and IRQ dispatch](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#ra8m1) | Unrecorded |
+
+### riscv32
+
+[Architecture inventory](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/riscv-instructions.json) · [Core suite](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/tests/test_riscv.c)
+
+| Target | Emulator offline scope | Native probe bench evidence |
+| --- | --- | --- |
+| [RP2350 (Hazard3)](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/riscv-instructions.json) | [Hazard3 execution, ELF/UF2 boot, peripherals and dual-core synchronization](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#rp2350-rv) | Unrecorded |
+| [WCH CH32V003](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/ch32v003-matrix.json) | [QingKe V2A ISA, PFIC, peripherals, flash aliasing and snapshot cases](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#ch32v003) | [Master CDC raw debug-module registers](#master-swio-gp16-ch32v003) · [Ardulink CDC with minichlink and GDB](#ardulink-swio-gp16-ch32v003) |
+| [WCH CH32V307VCT6](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/ch32v307-matrix.json) | [QingKe V4F execution and device peripheral cases](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#ch32v307vct6) | Unrecorded |
+| [Espressif ESP32-C3](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/esp32c3-matrix.json) | [RISC-V execution, peripheral state and image loading](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#esp32c3) | Unrecorded |
+
+### xtensa
+
+[Architecture inventory](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/xtensa-instructions.json) · [Core suite](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/tests/test_xtensa.c)
+
+| Target | Emulator offline scope | Native probe bench evidence |
+| --- | --- | --- |
+| [Espressif ESP8266EX](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/esp8266-matrix.json) | [LX106 execution, ROM boot and virtual peripheral cases](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#esp8266) | Unrecorded |
+| [Espressif ESP32 (Original)](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/esp32-matrix.json) | [LX6 execution, boot, peripheral and multicore cases](https://github.com/Jozo132/cortex-emu/blob/a09c6cc15811d19f16d4231127ec83b3cc54764d/coverage/offline-test-report.md#esp32) | Unrecorded |

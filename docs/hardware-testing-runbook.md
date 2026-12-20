@@ -1,6 +1,40 @@
 # Hardware testing and calibration for agents
 
 Use this runbook to start a Cortex-probe bench session from the repository root.
+
+## Qualify a new target or architecture
+
+1. Add the target to the Cortex-emu unified inventory with its architecture,
+   offline suite and test scope. State whether the suite exercises profile
+   selection, core behavior, peripherals or replay of archived observations.
+   Run `npm run matrix:generate` and `npm run test:matrix` in Cortex-emu.
+2. Select a verified wiring map and persisted fixture policy. Record the
+   reported part and revision, fixture wiring, probe build, runtime policy,
+   host tool version, target image hash, nominal clock and test limits in
+   the linked bench record. Start from passive pins and verify identity.
+3. Use the same operation names for each native debug path. Begin with
+   attach and identity, followed by protocol transfers and applicable
+   register access, memory, halt, resume and step. Use a reserved scratch
+   region for writes. Qualify breakpoints, flash and reset independently
+   on fixtures authorized for each operation. Read back writes and record
+   the exact verified range.
+4. Exercise release and reconnect after normal completion, STOP,
+   disconnect and lease expiry where the interface exposes them. Record
+   the status, target execution state and actual probe pin ownership
+   after cleanup. Preserve failed or blocked operations in the record.
+5. Collect functional replay and timing as separate observations. Use
+   the same firmware image or documented equivalent stimulus for replay.
+   Record repetitions, mismatches and timeouts with their denominators.
+   For timing record the clock source, resolution, uncertainty and
+   overflow behavior. Absolute wire timing needs an independent capture.
+6. Add the compact result to
+   [probe qualification records](../evidence/probe-qualification.json)
+   under the matching native path and target. Record each exercised
+   operation as observed, limited, failed, blocked or inconclusive. The
+   generator fills missing results as Open. Stage the reviewed emulator
+   pin, then run `node scripts/coverage.cjs --write` and `--check`.
+   The [generated report](probe-coverage-report.md) lists every indexed
+   target and architecture, including those awaiting bench evidence.
 It covers fixture identification, high-speed capture and stimulus, live
 silicon versus Cortex-emu comparison, recovery, and coverage updates.
 Read the root [repository guidelines](../AGENTS.md). Read the emulator’s

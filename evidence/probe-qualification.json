@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "operations": {
+    "attach": "Attach and identify",
+    "transfer": "Protocol transfers or TAP scans",
+    "runControl": "Halt, resume and step",
+    "registers": "Core registers",
+    "memory": "Target memory",
+    "breakpoints": "Breakpoints and watchpoints",
+    "flash": "Program and verify",
+    "reset": "Target reset",
+    "release": "Release and reconnect",
+    "wireTiming": "Electrical timing"
+  },
+  "paths": [
+    {
+      "id": "master-swd",
+      "transport": "Arm SWD",
+      "interface": "Master CDC and host SWD memory/programmer",
+      "offline": ["tests/test_swd_gpio.c", "host/tests/swd-write32-block.test.js", "host/tests/stm32-programmer.test.js"],
+      "offlineScope": "Mocked DP/AP transfers, retry and lease checks, host memory writes and programmer",
+      "notExposed": ["breakpoints"],
+      "fixtures": [
+        {
+          "id": "profile-a-f103",
+          "target": "stm32f103c8",
+          "fixture": "Profile A, 470 Ω series harness",
+          "build": "27daef79898597979a16d3a5",
+          "date": "2026-12-05",
+          "report": "docs/profile-a-resident-20261205.md",
+          "results": {
+            "attach": ["observed", "DP and MCU identity"],
+            "transfer": ["observed", "Observer sweep and posted SRAM reads"],
+            "runControl": ["limited", "Halt and resume during SRAM agent operation"],
+            "registers": ["limited", "Registers used by the SRAM agent"],
+            "memory": ["observed", "SRAM write and independent readback"],
+            "flash": ["limited", "Verified STM32F103 flash rewrite"],
+            "reset": ["limited", "AIRCR software reset with vector catch"],
+            "release": ["observed", "Running observer and all probe pins passive"]
+          }
+        },
+        {
+          "id": "isolated-mm32",
+          "target": "mm32f0010",
+          "fixture": "MM32F0010A1T isolated 3.3 V harness",
+          "date": "2026-12-14",
+          "report": "docs/mm32-sweep.md",
+          "results": {
+            "attach": ["observed", "Detected and attached across the SRAM sweep"],
+            "transfer": ["limited", "DP/AP operations used to upload and read SRAM cases"],
+            "runControl": ["limited", "Halted for upload and ran the SRAM cases"],
+            "memory": ["observed", "SRAM workload placement and result mailbox readback"],
+            "flash": ["limited", "Scratch-page program and erase observed"],
+            "reset": ["limited", "SWD recovery from software lockup"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "dap-swd",
+      "transport": "Arm SWD",
+      "interface": "CMSIS-DAP v2 with OpenOCD and GDB",
+      "offline": ["tests/test_swd_gpio.c"],
+      "offlineScope": "DAP command handling, mock transfers, connection and ownership",
+      "fixtures": [
+        {
+          "id": "profile-a-f103",
+          "target": "stm32f103c8",
+          "fixture": "Profile A, 470 Ω series harness",
+          "date": "2026-12-04",
+          "report": "docs/characterization.md#debugger-bench-results",
+          "results": {
+            "attach": ["observed", "OpenOCD 0.12.0 and GDB attach"],
+            "transfer": ["observed", "OpenOCD SWD transfers through CMSIS-DAP v2"],
+            "runControl": ["observed", "Halt, resume and single-step"],
+            "registers": ["observed", "Core register access"],
+            "memory": ["observed", "Reversible SRAM write/readback"],
+            "breakpoints": ["observed", "Hardware breakpoints and watchpoints"],
+            "flash": ["limited", "OpenOCD verified the first 4 KiB sector"],
+            "reset": ["limited", "Software reset-and-halt"],
+            "release": ["observed", "Detach, resume and reconnect after client termination"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "master-jtag",
+      "transport": "JTAG",
+      "interface": "Master CDC raw TAP scans",
+      "offline": ["tests/test_jtag_sequence.c", "host/tests/jtag.test.js", "host/tests/jtag-discovery.test.js", "host/tests/jtag-boundary.test.js"],
+      "offlineScope": "Sequence codec, chain discovery and synthetic boundary maps",
+      "notExposed": ["runControl", "registers", "memory", "breakpoints", "flash", "reset"],
+      "fixtures": [
+        {
+          "id": "profile-a2-f103",
+          "target": "stm32f103c8",
+          "fixture": "Profile A2, STM32F103 dual TAP",
+          "build": "pio-native-20261209",
+          "date": "2026-12-09",
+          "report": "docs/profile-a-jtag-discovery-20261205.md#pio-jtag-follow-up",
+          "results": {
+            "attach": ["limited", "TAP reset and IDCODE discovery"],
+            "transfer": ["limited", "Two-TAP IDCODE and BYPASS scans through 5 MHz requested TCK. Package-matched SAMPLE remains open."],
+            "release": ["observed", "Released JTAG and recovered SWD, flash lock and passive inputs"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "dap-jtag",
+      "transport": "JTAG",
+      "interface": "Explicit CMSIS-DAP JTAG sequence commands",
+      "offline": ["tests/test_swd_gpio.c", "tests/test_jtag_sequence.c"],
+      "offlineScope": "Explicit JTAG command dispatch and scan sequences",
+      "notExposed": ["runControl", "registers", "memory", "breakpoints", "flash", "reset"],
+      "fixtures": [
+        {
+          "id": "profile-a2-f103",
+          "target": "stm32f103c8",
+          "fixture": "Profile A2, STM32F103 dual TAP",
+          "build": "pio-native-20261209",
+          "date": "2026-12-09",
+          "report": "docs/profile-a-jtag-discovery-20261205.md#pio-jtag-follow-up",
+          "results": {
+            "attach": ["limited", "Explicit JTAG connect. Advertised DAP capability is SWD only."],
+            "transfer": ["limited", "IDCODE and BYPASS at 1 and 5 MHz requested TCK"],
+            "release": ["observed", "Released JTAG and recovered SWD"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "master-swio",
+      "transport": "WCH SWIO (SDI)",
+      "interface": "Master CDC raw debug-module registers",
+      "offline": ["tests/test_core.c"],
+      "offlineScope": "Mocked begin/transfer, policy fencing and timeout cleanup. PIO waveform evidence is separate.",
+      "notExposed": ["breakpoints", "flash", "reset"],
+      "fixtures": [
+        {
+          "id": "gp16-ch32v003",
+          "target": "ch32v003",
+          "fixture": "CH32V003, GP16 to PD1 through 470 Ω",
+          "build": "runtime-gpio18",
+          "date": "2026-12-20",
+          "report": "evidence/ch32v003/probe-calibration.md",
+          "results": {
+            "attach": ["observed", "40 attaches with validated CPBR and DMSTATUS"],
+            "transfer": ["observed", "4,096 DATA0 read/write pairs with zero mismatches"],
+            "runControl": ["limited", "Raw halt and resume"],
+            "registers": ["limited", "Read MISA, DPC, SP and MHARTID"],
+            "release": ["observed", "Release, STOP, lease expiry and USB disconnect freed GP16"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "ardulink-swio",
+      "transport": "WCH SWIO (SDI)",
+      "interface": "Ardulink CDC with minichlink and GDB",
+      "offline": ["tests/test_core.c"],
+      "offlineScope": "Fixture selection and shared debug policy. End-to-end Ardulink evidence is on hardware.",
+      "fixtures": [
+        {
+          "id": "gp16-ch32v003",
+          "target": "ch32v003",
+          "fixture": "CH32V003, GP16 to PD1 through 470 Ω",
+          "build": "runtime-gpio18",
+          "date": "2026-12-20",
+          "report": "evidence/ch32v003/probe-calibration.md",
+          "results": {
+            "attach": ["observed", "minichlink attach and GDB connect"],
+            "transfer": ["observed", "Ardulink readback and debug operations"],
+            "runControl": ["limited", "Single-step passed"],
+            "registers": ["limited", "GDB read PC and SP"],
+            "memory": ["limited", "Verified flash and read the SRAM mailbox"],
+            "flash": ["limited", "1,788 bytes programmed and read back"],
+            "reset": ["limited", "minichlink target reboot"],
+            "release": ["failed", "Clean debugger detach did not resume the software loop. Reboot recovered execution."]
+          }
+        }
+      ]
+    }
+  ]
+}

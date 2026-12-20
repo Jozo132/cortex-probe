@@ -6,6 +6,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const {renderMm32, renderCh32} = require('./coverage-sources.cjs');
 const {renderDeviceCoverage} = require('../tools/cortex-emu/scripts/unified-matrix.cjs');
+const {renderProbeCoverage} = require('./probe-coverage.cjs');
 const root = path.resolve(__dirname, '..');
 const submodule = 'tools/cortex-emu';
 const inventory = 'coverage/mcu-matrix.json';
@@ -13,6 +14,8 @@ const unified = 'coverage/unified-support-matrix.json';
 const mm32 = 'host/tests/mm32-silicon.json';
 const ch32 = 'evidence/ch32v003/probe-coverage.json';
 const evidence = 'evidence/stm32f103/profile-a-gpio-af-summary-20261205.json';
+const probeEvidence = 'evidence/probe-qualification.json';
+const probeReport = 'docs/probe-coverage-report.md';
 const begin = '<!-- hardware-coverage:start -->';
 const end = '<!-- hardware-coverage:end -->';
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -35,7 +38,7 @@ function render(matrix, report, revision, unifiedMatrix) {
     assert.equal(report.schemaVersion, 1);
     assert(matrix.mcus.length && new Set(matrix.mcus.map(m => m.id)).size === matrix.mcus.length);
     const lines = [
-        '**' + unifiedMatrix.devices.length + ' device profiles across ' + unifiedMatrix.architectures.length + ' architectures** · [Coverage specification](docs/hardware-coverage.md) · [Unified inventory](' + inventoryUrl(revision) + '/' + unified + ')',
+        '**' + unifiedMatrix.devices.length + ' device profiles across ' + unifiedMatrix.architectures.length + ' architectures** · [Coverage specification](docs/hardware-coverage.md) · [Unified inventory](' + inventoryUrl(revision) + '/' + unified + ') · [Native debug protocol coverage](' + probeReport + '#native-debug-protocols)',
         '',
         renderDeviceCoverage(unifiedMatrix, inventoryUrl(revision) + '/')
     ];
@@ -90,10 +93,15 @@ function refresh(check) {
         renderCh32(JSON.parse(read(ch32)),unifiedMatrix),
         'Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.cjs --watch` while editing.'
     ].join('\n\n'));
-    if (old === next) return;
+    const report = renderProbeCoverage(JSON.parse(read(probeEvidence)),unifiedMatrix,
+        inventoryUrl(revision) + '/',file => fs.existsSync(path.join(root,file)));
+    const reportPath = path.join(root,probeReport);
+    const reportStale = !fs.existsSync(reportPath) || read(probeReport).replaceAll('\r\n','\n') !== report;
+    if (old === next && !reportStale) return;
     if (check) throw Error('Stale coverage. Run node scripts/coverage.cjs --write');
-    fs.writeFileSync(path.join(root,'README.md'),next);
-    console.log('Updated README hardware coverage');
+    if (old !== next) fs.writeFileSync(path.join(root,'README.md'),next);
+    if (reportStale) fs.writeFileSync(reportPath,report);
+    console.log('Updated hardware coverage');
 }
 if (require.main === module) {
     const mode = process.argv[2] || '--check';
@@ -101,7 +109,7 @@ if (require.main === module) {
     refresh(mode === '--check');
     if (mode === '--watch') {
         const index = execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim();
-        for (const file of [path.join(root,evidence),path.join(root,mm32),path.join(root,ch32),path.join(root,'README.md'),index]) {
+        for (const file of [evidence,mm32,ch32,probeEvidence,probeReport,'README.md'].map(file => path.join(root,file)).concat(index)) {
             fs.watchFile(file,{interval:500},() => {
                 try { refresh(false); } catch (e) { console.error(e.message); }
             });

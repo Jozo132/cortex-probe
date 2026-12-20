@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {patch,render,ratio} = require('./coverage.cjs');
+const {renderProbeCoverage} = require('./probe-coverage.cjs');
+const {existsSync} = require('node:fs');
 const source = require('../tools/cortex-emu/coverage/mcu-matrix.json');
 const unified = require('../tools/cortex-emu/coverage/unified-support-matrix.json');
 const evidence = require('../evidence/stm32f103/profile-a-gpio-af-summary-20261205.json');
@@ -63,4 +65,22 @@ test('one hardware device table spans the pinned unified inventory', () => {
     }
     assert.match(output, /STM32F103C8.*6\/7 \| 18\/30 \| 18\/24 \| 12/);
     assert.match(output, /ESP8266.*4\/10 \| — \| 6/);
+});
+
+test('probe report gives every architecture and target a row while preserving native debug outcomes', () => {
+    const archive = require('../evidence/probe-qualification.json');
+    const output = renderProbeCoverage(archive, unified, 'pinned/', file => existsSync(file));
+    for (const architecture of unified.architectures) assert.ok(output.includes(`### ${architecture.id}\n`));
+    for (const device of unified.devices) assert.ok(output.includes(`[${device.name}](pinned/${device.inventory})`));
+    assert.match(output, /STM32G431CB.*Profile selection and inventory checks.*Unrecorded/);
+    assert.match(output, /ESP8266.*Unrecorded/);
+    assert.match(output, /STM32F103C8 · JTAG via Master.*Limited.*N\/E/);
+    assert.match(output, /STM32F103C8 · JTAG via Explicit CMSIS-DAP.*Limited.*N\/E/);
+    assert.match(output, /ardulink-swio-gp16-ch32v003\).*Failed \| Open/);
+
+    const malformed = structuredClone(archive);
+    malformed.paths[0].fixtures[0].results.breakpoints = ['observed', 'contradictory status'];
+    assert.throws(() => renderProbeCoverage(malformed, unified, 'pinned/', () => true), /Unexpected operation/);
+    malformed.paths[0].fixtures[0].target = 'unknown-target';
+    assert.throws(() => renderProbeCoverage(malformed, unified, 'pinned/', () => true), /Unknown probe target/);
 });
