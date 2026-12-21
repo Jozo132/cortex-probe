@@ -1,6 +1,7 @@
 #include "pico/stdlib.h"
 #include "pico/bootrom.h"
 #include "pico/unique_id.h"
+#include "hardware/irq.h"
 #include "hardware/watchdog.h"
 #include "hardware/uart.h"
 #include "tusb.h"
@@ -580,7 +581,12 @@ int main(void) {
             tight_loop_contents();
         }
     }
+    // Keep USB below real-time safety cutoff alarms (0x00) and PIO/DMA IRQs (0x80).
+    irq_set_priority(USBCTRL_IRQ, 0xc0);
     for (;;) {
+        if (probe_macro_active()) {
+            probe_macro_service(&state.session.resources, time_us_64());
+        }
     #if PROBE_SYSTEM_WATCHDOG
         watchdog_mark(PROGRESS_USB);
     #endif

@@ -3,6 +3,12 @@
 #include "hil/rp2350.h"
 #include "scheduler/edge_capture.h"
 #include <string.h>
+#ifdef PROBE_BLACKPILL
+#include "pico.h"
+#define PROBE_TIME_CRITICAL(fn) __not_in_flash_func(fn)
+#else
+#define PROBE_TIME_CRITICAL(fn) fn
+#endif
 
 module_runtime instance;
 static module_runtime *const m = &instance;
@@ -131,7 +137,7 @@ void module_cleanup(void) {
     m->context.connected = 0;
 }
 
-bool module_update(const uint8_t *manifest, const probe_hil_route *route, uint32_t inputs, uint32_t *outputs,
+bool PROBE_TIME_CRITICAL(module_update)(const uint8_t *manifest, const probe_hil_route *route, uint32_t inputs, uint32_t *outputs,
                    uint64_t now, uint64_t scheduled, uint64_t wall_start, bool message, uint32_t value) {
     if (!route || route->port_count != manifest[52] || !outputs) return false;
     module_context *c = &m->context;

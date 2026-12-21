@@ -8,27 +8,29 @@
 #include "safety/progress_watchdog.h"
 #include "swd/master.h"
 #include "hardware/gpio.h"
+#include "hardware/irq.h"
 #include "hardware/sync.h"
 #include "hardware/timer.h"
+#include "pico.h"
 #include "pico/time.h"
 
 enum { HIL_TIMER_OWNER = 17 };
 static probe_hil_rp2350 *alarm_owner;
 
-static void revoke_locked(probe_hil_rp2350 *hil) {
+static void __not_in_flash_func(revoke_locked)(probe_hil_rp2350 *hil) {
     hil->revoked = true;
     for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin)
         if (hil->outputs & (UINT32_C(1) << pin)) gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
 }
 
-static void cutoff_irq(uint alarm) {
+static void __not_in_flash_func(cutoff_irq)(uint alarm) {
     probe_hil_rp2350 *hil = alarm_owner;
     if (hil && hil->alarm == (int)alarm && hil->cutoff && time_us_64() >= hil->cutoff) revoke_locked(hil);
 }
 
-uint64_t probe_hil_rp2350_now(void) { return time_us_64(); }
+uint64_t __not_in_flash_func(probe_hil_rp2350_now)(void) { return time_us_64(); }
 
-bool probe_hil_rp2350_arm(probe_hil_rp2350 *hil, uint64_t deadline) {
+bool __not_in_flash_func(probe_hil_rp2350_arm)(probe_hil_rp2350 *hil, uint64_t deadline) {
     if (hil->alarm < 0) {
         if (alarm_owner) return false;
         hil->alarm = hardware_alarm_claim_unused(false);
@@ -40,6 +42,7 @@ bool probe_hil_rp2350_arm(probe_hil_rp2350 *hil, uint64_t deadline) {
             return false;
         }
         alarm_owner = hil;
+        irq_set_priority(hardware_alarm_get_irq_num((uint)hil->alarm), 0x00);
         hardware_alarm_set_callback((uint)hil->alarm, cutoff_irq);
         if (!probe_watchdog_begin_drive()) return false;
         hil->watchdog = true;
@@ -57,7 +60,7 @@ bool probe_hil_rp2350_arm(probe_hil_rp2350 *hil, uint64_t deadline) {
     return valid;
 }
 
-static bool hardware_valid(probe_hil_rp2350 *hil) {
+static bool __not_in_flash_func(hardware_valid)(probe_hil_rp2350 *hil) {
     uint32_t interrupts = save_and_disable_interrupts();
     if (hil->cutoff && time_us_64() >= hil->cutoff) revoke_locked(hil);
     bool valid = !hil->revoked && hil->watchdog;
@@ -65,7 +68,7 @@ static bool hardware_valid(probe_hil_rp2350 *hil) {
     return valid && probe_watchdog_progress_drive();
 }
 
-bool probe_hil_rp2350_valid(probe_hil_rp2350 *hil) {
+bool __not_in_flash_func(probe_hil_rp2350_valid)(probe_hil_rp2350 *hil) {
     if (!hil->lease.session) {
         probe_session *s = hil->session;
         return s && !hil->outputs && !s->stopped && !s->dap_owned && s->mode != PROBE_REPLAY &&
@@ -74,7 +77,7 @@ bool probe_hil_rp2350_valid(probe_hil_rp2350 *hil) {
     return hardware_valid(hil) && probe_gpio_service(&hil->lease, time_us_64()) && hardware_valid(hil);
 }
 
-bool probe_hil_rp2350_sample(probe_hil_rp2350 *hil, uint32_t *levels) {
+bool __not_in_flash_func(probe_hil_rp2350_sample)(probe_hil_rp2350 *hil, uint32_t *levels) {
     if (!hil->lease.session && levels) {
         *levels = 0;
         return !hil->outputs && probe_hil_rp2350_valid(hil);
@@ -85,7 +88,7 @@ bool probe_hil_rp2350_sample(probe_hil_rp2350 *hil, uint32_t *levels) {
     return true;
 }
 
-bool probe_hil_rp2350_publish(probe_hil_rp2350 *hil, uint32_t outputs) {
+bool __not_in_flash_func(probe_hil_rp2350_publish)(probe_hil_rp2350 *hil, uint32_t outputs) {
     uint32_t mask = hil->outputs;
     if (!mask) return !outputs && probe_hil_rp2350_valid(hil);
 #if PROBE_BLACKPILL

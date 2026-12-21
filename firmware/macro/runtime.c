@@ -189,13 +189,18 @@ bool probe_macro_active(void) {
 static bool is_module(void) { return probe_get16(manifest + 4) == 4; }
 
 #ifndef PROBE_MACRO_NATIVE_TEST
-static uint32_t worker_entry(uint32_t phase) {
+#include "pico.h"
+static uint32_t __not_in_flash_func(worker_entry)(uint32_t phase) {
     uintptr_t entry = (uintptr_t)(memory.image + probe_get32(manifest + 36)) | 1u;
     return ((uint32_t (*)(module_context *, uint32_t))entry)(&instance.context, phase);
 }
 #endif
 
+#ifdef PROBE_BLACKPILL
+uint32_t __not_in_flash_func(module_invoke)(uint32_t phase) {
+#else
 uint32_t module_invoke(uint32_t phase) {
+#endif
 #ifdef PROBE_MACRO_NATIVE_TEST
     extern uint32_t probe_module_test_call(module_context *, uint32_t);
     return probe_module_test_call(&instance.context, phase);

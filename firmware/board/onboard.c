@@ -43,7 +43,7 @@ bool board_data_prepare(uint32_t mask) {
     return true;
 }
 
-bool board_data_drive(uint32_t mask, uint32_t values) {
+bool __not_in_flash_func(board_data_drive)(uint32_t mask, uint32_t values) {
     if (!mask || (mask & ~data_prepared) || (values & ~mask)) return false;
     gpio_put_masked(mask, values);
     for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
@@ -76,7 +76,7 @@ bool board_data_inputs_valid(uint32_t mask) {
     return true;
 }
 
-uint32_t board_data_read(void) {
+uint32_t __not_in_flash_func(board_data_read)(void) {
     return gpio_get_all() & PROBE_BOARD_DATA_GPIO_MASK;
 }
 

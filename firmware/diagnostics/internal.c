@@ -303,7 +303,7 @@ static unsigned core_result(unsigned token, unsigned core) {
 static atomic_bool pending;
 static uint32_t (*job)(uint32_t);
 static uint32_t argument, result;
-uint32_t probe_worker_call(uint32_t (*callback)(uint32_t), uint32_t phase) {
+uint32_t __not_in_flash_func(probe_worker_call)(uint32_t (*callback)(uint32_t), uint32_t phase) {
     job = callback;
     argument = phase;
     atomic_store_explicit(&pending, true, memory_order_release);
@@ -313,7 +313,7 @@ uint32_t probe_worker_call(uint32_t (*callback)(uint32_t), uint32_t phase) {
 }
 #endif
 
-static void core_worker(void) {
+static void __not_in_flash_func(core_worker)(void) {
 #if PROBE_MACRO_PERSISTENCE || PROBE_BENCH_PERSISTENCE || PROBE_RUNTIME_PINOUT
     flash_safe_execute_core_init();
 #endif
