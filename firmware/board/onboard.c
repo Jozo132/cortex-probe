@@ -3,8 +3,8 @@
 #include "pico/stdlib.h"
 #include "hardware/structs/padsbank0.h"
 
-static uint64_t test_until, changed_at, pressed_at, activity_start, activity_until;
-static bool sample, stable, long_sent;
+static uint64_t test_until, changed_at, pressed_at, activity_start, activity_until, led_next_us;
+static bool sample, stable, long_sent, led1_state, led2_state, led_synced;
 static uint32_t data_prepared;
 
 bool board_gpio_status(uint8_t pin, uint8_t *status) {
@@ -126,11 +126,22 @@ void board_activity_pulse(uint64_t now) {
 
 unsigned board_service(uint64_t now, bool connected, bool active, bool stopped) {
     (void)connected;
-    bool testing = now < test_until;
-    bool activity = activity_until && now < activity_until && ((now - activity_start) % 60000) < 30000;
-    set_led(PROBE_LED1_PIN, PROBE_LED1_ACTIVE, testing ? now % 200000 < 100000 : active);
-    set_led(PROBE_LED2_PIN, PROBE_LED2_ACTIVE,
-            testing ? now % 200000 >= 100000 : (stopped || activity));
+    if (!led_synced || now >= led_next_us) {
+        led_next_us = now + 1000u;
+        bool testing = now < test_until;
+        bool activity = activity_until && now < activity_until && (((uint32_t)(now - activity_start)) % 60000u) < 30000u;
+        bool next_led1 = testing ? (((uint32_t)now % 200000u) < 100000u) : active;
+        bool next_led2 = testing ? (((uint32_t)now % 200000u) >= 100000u) : (stopped || activity);
+        if (!led_synced || next_led1 != led1_state) {
+            set_led(PROBE_LED1_PIN, PROBE_LED1_ACTIVE, next_led1);
+            led1_state = next_led1;
+        }
+        if (!led_synced || next_led2 != led2_state) {
+            set_led(PROBE_LED2_PIN, PROBE_LED2_ACTIVE, next_led2);
+            led2_state = next_led2;
+        }
+        led_synced = true;
+    }
     if (PROBE_BUTTON_ACTIVE < 0) {
         return BOARD_NONE;
     }

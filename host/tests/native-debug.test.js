@@ -267,3 +267,48 @@ test("native flash constrains erasure, verifies readback and relocks on success 
     await assert.rejects(programFlash(invalid.memory, new Map([[FLASH_BASE - FLASH_PAGE, Buffer.alloc(FLASH_PAGE)]]), invalid.options), /Invalid flash page/);
     assert.deepEqual(invalid.writes, []);
 });
+
+test("Cortex-M BPU/FPB hardware breakpoints program comparators, enforce limits, and clear on detach", { timeout: 5000 }, async () => {
+    const writes = [];
+    const memory = {
+        async read32() { return 0x20000; },
+        async write32(address, value) { writes.push([address, value >>> 0]); },
+        async close() {}
+    };
+    const target = new Stm32f103Debug(memory, 32768, 0x10016443, { id: "stm32c011", ramSize: 6144, maxBreakpoints: 2 });
+    await target.setBreakpoint(0x08001000);
+    await target.setBreakpoint(0x08001002);
+    assert.deepEqual(writes, [
+        [0xe0002000, 3],
+        [0xe0002008, (1 << 30 | 0x08001000 | 1) >>> 0],
+        [0xe0002000, 3],
+        [0xe000200c, (2 << 30 | 0x08001000 | 1) >>> 0]
+    ]);
+    await assert.rejects(target.setBreakpoint(0x08001004), /2 hardware breakpoint slots/);
+    await assert.rejects(target.setBreakpoint(0x20000100), /code-region address/);
+    await target.removeBreakpoint(0x08001000);
+    await target.removeBreakpoint(0x08001002);
+    assert.deepEqual(writes.slice(-3), [[0xe0002008, 0], [0xe000200c, 0], [0xe0002000, 2]]);
+
+    // Verify RSP Z1/z1 + hwbreak+ advertisement + clearBreakpoints on detach
+    const events = [];
+    const server = await startGdbServer(async () => {
+        const fake = fakeTarget(events);
+        const active = new Set();
+        fake.setBreakpoint = async addr => { active.add(addr); events.push(`bp+0x${addr.toString(16)}`); };
+        fake.removeBreakpoint = async addr => { active.delete(addr); events.push(`bp-0x${addr.toString(16)}`); };
+        fake.clearBreakpoints = async () => { active.clear(); events.push("bp-clear"); };
+        return { target: fake, close: () => fake.close() };
+    }, { port: 0, log: () => {} });
+    try {
+        const connection = await client(server.port);
+        const supported = await connection.send("qSupported:swbreak+;hwbreak+");
+        assert.match(supported, /hwbreak\+/);
+        assert.equal(await connection.send("Z1,8001002,2"), "OK");
+        assert.equal(await connection.send("Z0,8001002,2"), "");
+        assert.equal(await connection.send("z1,8001002,2"), "OK");
+        assert.equal(await connection.send("D"), "OK");
+        connection.socket.end();
+    } finally { await server.close(); }
+    assert.deepEqual(events, ["halt", "bp+0x8001002", "bp-0x8001002", "bp-clear", "resume", "release"]);
+});

@@ -100,6 +100,7 @@ class DebugSession {
 
     async #detach() {
         try {
+            if (typeof this.target.clearBreakpoints === "function") await this.target.clearBreakpoints();
             if (!this.flashFailed && await this.target.isHalted()) await this.target.resume();
         } finally {
             this.detached = true;
@@ -117,7 +118,10 @@ class DebugSession {
         }
         if (this.detached) return "";
         if (packet === "?") return this.stopReply;
-        if (/^qSupported(?::|$)/.test(packet)) return "PacketSize=1000;qXfer:features:read+;qXfer:memory-map:read+;vContSupported+";
+        if (/^qSupported(?::|$)/.test(packet)) {
+            const hwbreak = typeof target.setBreakpoint === "function" ? ";hwbreak+" : "";
+            return `PacketSize=1000;qXfer:features:read+;qXfer:memory-map:read+;vContSupported+${hwbreak}`;
+        }
         if (packet === "qfThreadInfo") return "m1";
         if (packet === "qsThreadInfo") return "l";
         if (packet === "qC") return "QC1";
@@ -168,6 +172,19 @@ class DebugSession {
             if (data.length !== length) return "E01";
             await target.writeMemory(address, data);
             return "OK";
+        }
+        const bp = /^([Zz])([0-4]),([\da-f]+),([\da-f]+)$/i.exec(packet);
+        if (bp) {
+            if (bp[2] !== "1" || typeof target.setBreakpoint !== "function") return "";
+            const address = parseInt(bp[3], 16), kind = parseInt(bp[4], 16);
+            if (!inRange(address, 2, 0, 0x100000000) || (address & 1) || ![2, 4].includes(kind)) return "E01";
+            try {
+                if (bp[1] === "Z") await target.setBreakpoint(address, kind);
+                else await target.removeBreakpoint(address);
+                return "OK";
+            } catch {
+                return "E01";
+            }
         }
         if (packet === "vCont?") return "vCont;c;C;s;S";
         const move = /^([cs])([\da-fA-F]+)?$/.exec(packet);

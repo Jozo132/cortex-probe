@@ -1395,7 +1395,7 @@ uint16_t probe_macro_command(probe_session *session, const probe_gpio_io *gpio, 
                 if (started >= run.deadline) { hil_fail(resources, RUN_TIMEOUT, HIL_ERROR_TIMEOUT); return STATUS_DENIED; }
                 run.hil_next = started;
                 uint32_t setup = run.hil_period;
-                if (module && (manifest[55] & 4) && setup < 1000) setup = 1000;
+                if (module && setup < 1000) setup = 1000;
                 uint64_t cutoff = run.deadline - started < setup ? run.deadline : started + setup;
                 if (!probe_hil_rp2350_arm(&hil, cutoff) || !probe_hil_rp2350_valid(&hil) ||
                     !hil_time(&started) || started >= cutoff) {
