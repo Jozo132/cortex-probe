@@ -47,16 +47,17 @@ static const char info[] = "{\"product\":\"cortex-probe\",\"firmware\":\"0.1.0\"
 #define PINOUT_CONFIGURED "false"
 #define ROUTED_DRIVE_CONFIGURED "false"
 #endif
-static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"onboardSelfTest\":true,"
-    "\"buttonConfigured\":" BUTTON_CONFIGURED ",\"led1Configured\":" LED1_CONFIGURED
-    ",\"led2Configured\":" LED2_CONFIGURED ","
+static const char capabilities[] =
+    "{\"maxPayload\":1024,\"gpioInput\":true,\"onboardSelfTest\":true,"
+    "\"buttonConfigured\":" BUTTON_CONFIGURED ",\"led1Configured\":" LED1_CONFIGURED ",\"led2Configured\":" LED2_CONFIGURED ","
     "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":" DRIVE_CONFIGURED ","
     "\"gpioReceiveLease\":" SWD_CONFIGURED ",\"gpioDriveBatch\":" DRIVE_CONFIGURED ","
     "\"asyncStimulus\":" DRIVE_CONFIGURED ",\"stepDirQuadrature\":" DRIVE_CONFIGURED ","
     "\"dirPwm\":" DRIVE_CONFIGURED ",\"halfBridge\":" DRIVE_CONFIGURED ","
     "\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"capture\":true,\"internalTiming\":true,"
-    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true,"
+    "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":"
+    "true,\"continuousCapture\":true,"
     "\"runtimePinout\":" PINOUT_CONFIGURED ",\"routedStimulus\":" ROUTED_DRIVE_CONFIGURED ","
     "\"receiverPolicy\":" PINOUT_CONFIGURED;
 
@@ -91,25 +92,30 @@ static uint32_t write_capabilities(const probe_state *state, uint8_t *data) {
     memcpy(data, capabilities, sizeof capabilities - 1);
     size_t size = sizeof capabilities - 1;
     data[size] = 0;
-    const struct { const char *key; const char *value; } fields[] = {
-        {",\"swd\":", swd}, {",\"swdBatch\":", swd}, {",\"swdStats\":", swd},
-        {",\"swdPioClock\":", swd}, {",\"swdAdaptiveClock\":", swd},
-        {",\"jtag\":", jtag}, {",\"jtagPioClock\":", jtag},
+    const struct {
+        const char *key;
+        const char *value;
+    } fields[] = {{",\"swd\":", swd},
+                  {",\"swdBatch\":", swd},
+                  {",\"swdStats\":", swd},
+                  {",\"swdPioClock\":", swd},
+                  {",\"swdAdaptiveClock\":", swd},
+                  {",\"jtag\":", jtag},
+                  {",\"jtagPioClock\":", jtag},
 #if PROBE_HIL_EXPERIMENTAL
-        {",\"hil\":", "true"},
+                  {",\"hil\":", "true"},
 #else
-        {",\"hil\":", "false"},
+                  {",\"hil\":", "false"},
 #endif
-        {",\"wchSwio\":", json_bool(wch_master_enabled(state))},
-        {",\"wchSwioArdulink\":", json_bool(ardulink)},
-        {state->icp_command && state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP ? ",\"nuvotonIcp\":true" : "", ""},
-        {",\"fixturePolicy\":", json_bool(state->save_fixture != NULL)},
-        {",\"cmsisDapSwd\":", json_bool(dap)},
-        {",\"wideGpio\":", json_bool(state->runtime_pinout)},
-        {",\"uartTunnel\":", json_bool(state->uart_enabled)},
-        {motion_diagnostics ? ",\"stepDirQuadratureDiagnostics\":true,\"stepDirQuadratureMacroGrant\":true" : "", ""},
-        {"}", ""}
-    };
+                  {",\"wchSwio\":", json_bool(wch_master_enabled(state))},
+                  {",\"wchSwioArdulink\":", json_bool(ardulink)},
+                  {state->icp_command && state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP ? ",\"nuvotonIcp\":true" : "", ""},
+                  {",\"fixturePolicy\":", json_bool(state->save_fixture != NULL)},
+                  {",\"cmsisDapSwd\":", json_bool(dap)},
+                  {",\"wideGpio\":", json_bool(state->runtime_pinout)},
+                  {",\"uartTunnel\":", json_bool(state->uart_enabled)},
+                  {motion_diagnostics ? ",\"stepDirQuadratureDiagnostics\":true,\"stepDirQuadratureMacroGrant\":true" : "", ""},
+                  {"}", ""}};
     for (size_t index = 0; index < sizeof fields / sizeof fields[0]; ++index) {
         if (!append_capability_text(data, &size, fields[index].key) ||
             !append_capability_text(data, &size, fields[index].value)) return 0;
@@ -213,11 +219,11 @@ static uint16_t apply_fixture(probe_state *state, const uint8_t *data, size_t si
             dio > 17 || ((1u << dio) & mask) || clock != PROBE_NO_PIN || outputs || policy_size)
             return STATUS_INVALID;
     } else if (protocol == PROBE_DEBUG_NUVOTON_ICP) {
-        if (!state->icp_command || interfaces != PROBE_DEBUG_MASTER || dio > 17 || clock > 17 || reset > 17 ||
-            dio == clock || dio == reset || clock == reset || outputs || policy_size)
+        if (!state->icp_command || interfaces != PROBE_DEBUG_MASTER || dio > 17 || clock > 17 || reset > 17 || dio == clock ||
+            dio == reset || clock == reset || outputs || policy_size)
             return STATUS_INVALID;
-    } else if (protocol != PROBE_DEBUG_NONE || interfaces || dio != PROBE_NO_PIN ||
-               clock != PROBE_NO_PIN || outputs || policy_size) return STATUS_INVALID;
+    } else if (protocol != PROBE_DEBUG_NONE || interfaces || dio != PROBE_NO_PIN || clock != PROBE_NO_PIN || outputs || policy_size)
+        return STATUS_INVALID;
 
     uint32_t debug_pins = dio == PROBE_NO_PIN ? 0 : 1u << dio;
     if (clock != PROBE_NO_PIN) debug_pins |= 1u << clock;
@@ -272,8 +278,7 @@ static bool fixture_idle(const probe_state *state) {
 static uint32_t fixture_debug_pins(const probe_state *state) {
     uint32_t pins = state->pinout_swdio < 32 ? 1u << state->pinout_swdio : 0;
     if (state->pinout_swclk < 32) pins |= 1u << state->pinout_swclk;
-    if (state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP && state->pinout_reset < 32)
-        pins |= 1u << state->pinout_reset;
+    if (state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP && state->pinout_reset < 32) pins |= 1u << state->pinout_reset;
     return pins;
 }
 
@@ -727,8 +732,12 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     status = STATUS_DENIED;
                 }
                 break;
-            case CMD_ICP_BEGIN: case CMD_ICP_READ: case CMD_ICP_ERASE: case CMD_ICP_WRITE:
-            case CMD_ICP_CONFIG: case CMD_ICP_ERASE_ALL:
+            case CMD_ICP_BEGIN:
+            case CMD_ICP_READ:
+            case CMD_ICP_ERASE:
+            case CMD_ICP_WRITE:
+            case CMD_ICP_CONFIG:
+            case CMD_ICP_ERASE_ALL:
                 if (!state->icp_command || state->debug_protocol != PROBE_DEBUG_NUVOTON_ICP) {
                     status = STATUS_UNSUPPORTED;
                     break;
@@ -742,17 +751,18 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                         status = STATUS_DENIED;
                         break;
                     }
-                } else if (session->stopped || session->mode != PROBE_COOPERATIVE || session->tunnel_owned ||
-                           session->dap_owned || probe_deadline_reached(session, now)) {
+                } else if (session->stopped || session->mode != PROBE_COOPERATIVE || session->tunnel_owned || session->dap_owned ||
+                           probe_deadline_reached(session, now)) {
                     status = STATUS_DENIED;
                     break;
                 }
-                status = state->icp_command(session, state->pinout_swdio, state->pinout_swclk, state->pinout_reset,
-                                            request, reply->data, &reply->packet.size);
+                status = state->icp_command(session, state->pinout_swdio, state->pinout_swclk, state->pinout_reset, request, reply->data,
+                                            &reply->packet.size);
                 if ((request->command == CMD_ICP_BEGIN && status) || status == STATUS_ICP_VERIFY ||
                     (!status && (request->command == CMD_ICP_CONFIG || request->command == CMD_ICP_ERASE_ALL)))
                     probe_release_state(state);
-                else if (!status) probe_renew(session, now);
+                else if (!status)
+                    probe_renew(session, now);
                 break;
             case CMD_SWIO_BEGIN:
             case CMD_SWIO_TRANSFER:

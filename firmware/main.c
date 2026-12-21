@@ -78,26 +78,48 @@ static bool open_drain_reset(uint8_t pin, bool loader) {
 #endif
 
 static probe_state state = {.gpio_status = board_gpio_status,
-    .internal_test = probe_internal_test, .platform_report = probe_platform_report,
-    .cpu_activity = cpu_activity, .capture_command = probe_capture_command, .quiesce = quiesce,
-    .macro_command = probe_macro_command, .macro_active = probe_macro_active
-    , .swio_command = probe_wch_swio_command, .icp_command = probe_nuvoton_icp_command
+                            .internal_test = probe_internal_test,
+                            .platform_report = probe_platform_report,
+                            .cpu_activity = cpu_activity,
+                            .capture_command = probe_capture_command,
+                            .quiesce = quiesce,
+                            .macro_command = probe_macro_command,
+                            .macro_active = probe_macro_active,
+                            .swio_command = probe_wch_swio_command,
+                            .icp_command = probe_nuvoton_icp_command
 #if PROBE_RUNTIME_PINOUT
-        , .runtime_pinout = true, .open_drain_reset = open_drain_reset, .pinout_routes = probe_swd_master_routes, .set_receiver_policy = probe_swd_master_receiver_policy,
-            .pinout_swdio = 16, .pinout_swclk = 17, .save_fixture = probe_fixture_flash_save,
-            .debug_interfaces = PROBE_DEBUG_MASTER | PROBE_DEBUG_DAP | PROBE_DEBUG_JTAG
+                            ,
+                            .runtime_pinout = true,
+                            .open_drain_reset = open_drain_reset,
+                            .pinout_routes = probe_swd_master_routes,
+                            .set_receiver_policy = probe_swd_master_receiver_policy,
+                            .pinout_swdio = 16,
+                            .pinout_swclk = 17,
+                            .save_fixture = probe_fixture_flash_save,
+                            .debug_interfaces = PROBE_DEBUG_MASTER | PROBE_DEBUG_DAP | PROBE_DEBUG_JTAG
 #endif
 #if PROBE_PROFILE_CONNECTED
-    , .swd_command = probe_swd_master_command, .gpio_io = &gpio_receiver
+                            ,
+                            .swd_command = probe_swd_master_command,
+                            .gpio_io = &gpio_receiver
 #if PROBE_RUNTIME_PINOUT
-    , .gpio_drive_batch = probe_stimulus_batch
-    , .stimulus_command = probe_stimulus_command, .stimulus_active = probe_stimulus_active, .stimulus_cancel = probe_stimulus_cancel
+                            ,
+                            .gpio_drive_batch = probe_stimulus_batch,
+                            .stimulus_command = probe_stimulus_command,
+                            .stimulus_active = probe_stimulus_active,
+                            .stimulus_cancel = probe_stimulus_cancel
 #endif
 #if !PROBE_RUNTIME_PINOUT
-    , .gpio_drive_batch = probe_stimulus_batch
-    , .stimulus_command = probe_stimulus_command, .stimulus_active = probe_stimulus_active, .stimulus_cancel = probe_stimulus_cancel
-    , .cnc_command = probe_cnc_command, .cnc_active = probe_cnc_active, .cnc_cancel = probe_cnc_cancel
-    , .motion_command = probe_motion_command, .motion_active = probe_motion_running
+                            ,
+                            .gpio_drive_batch = probe_stimulus_batch,
+                            .stimulus_command = probe_stimulus_command,
+                            .stimulus_active = probe_stimulus_active,
+                            .stimulus_cancel = probe_stimulus_cancel,
+                            .cnc_command = probe_cnc_command,
+                            .cnc_active = probe_cnc_active,
+                            .cnc_cancel = probe_cnc_cancel,
+                            .motion_command = probe_motion_command,
+                            .motion_active = probe_motion_running
 #endif
 #endif
 };

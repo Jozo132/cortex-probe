@@ -7,12 +7,23 @@
    MIT-licensed NuMicro-8051-prog implementation (N. Lita, S. Markgraf).
    See docs/n76e003-icp.md for the source and qualified device. */
 enum {
-    ICP_OWNER = 24, BIT_US = 2, ENTRY_US = 60,
-    N76E003_ID = 0x3650, PAGE_SIZE = 128, FLASH_SIZE = 18 * 1024,
-    READ_FLASH = 0x00, READ_COMPANY_ID = 0x0b, READ_DEVICE_ID = 0x0c,
-    PROGRAM_FLASH = 0x21, ERASE_PAGE = 0x22, ERASE_ALL = 0x26,
-    CONFIG_ADDRESS = 0x30000, CONFIG_BYTES = 5, ERASE_ALL_OPERAND = 0x3a5a5,
-    NUVOTON_CID = 0xda, CONFIG_UNLOCKED = 1u << 1,
+    ICP_OWNER = 24,
+    BIT_US = 2,
+    ENTRY_US = 60,
+    N76E003_ID = 0x3650,
+    PAGE_SIZE = 128,
+    FLASH_SIZE = 18 * 1024,
+    READ_FLASH = 0x00,
+    READ_COMPANY_ID = 0x0b,
+    READ_DEVICE_ID = 0x0c,
+    PROGRAM_FLASH = 0x21,
+    ERASE_PAGE = 0x22,
+    ERASE_ALL = 0x26,
+    CONFIG_ADDRESS = 0x30000,
+    CONFIG_BYTES = 5,
+    ERASE_ALL_OPERAND = 0x3a5a5,
+    NUVOTON_CID = 0xda,
+    CONFIG_UNLOCKED = 1u << 1,
 };
 
 static struct {
@@ -40,9 +51,7 @@ static void send_bits(uint32_t value, unsigned count, unsigned delay) {
     }
 }
 
-static void send_command(uint8_t command, uint32_t address) {
-    send_bits(address << 6 | command, 24, BIT_US);
-}
+static void send_command(uint8_t command, uint32_t address) { send_bits(address << 6 | command, 24, BIT_US); }
 
 static uint8_t read_byte(bool end) {
     uint8_t value = 0;
@@ -131,7 +140,7 @@ static uint16_t begin(probe_resources *resources, uint8_t data, uint8_t clock, u
     }
     gpio_pull_up(reset);
     gpio_set_dir(clock, GPIO_OUT);
-    for (unsigned bit = 25; bit; ) {
+    for (unsigned bit = 25; bit;) {
         reset_level((0x9e1cb6u >> --bit) & 1u);
         busy_wait_us_32(10000);
     }
@@ -172,8 +181,8 @@ static uint16_t configure(const uint8_t *bytes) {
     return memcmp(bytes, current, sizeof current) ? STATUS_ICP_VERIFY : 0;
 }
 
-uint16_t probe_nuvoton_icp_command(probe_session *session, uint8_t data, uint8_t clock, uint8_t reset,
-                                   const probe_packet *request, uint8_t *reply, uint32_t *size) {
+uint16_t probe_nuvoton_icp_command(probe_session *session, uint8_t data, uint8_t clock, uint8_t reset, const probe_packet *request,
+                                   uint8_t *reply, uint32_t *size) {
     if (request->command == CMD_ICP_BEGIN) {
         uint16_t status = begin(&session->resources, data, clock, reset, reply);
         if (!status) *size = 2 + CONFIG_BYTES + 1;
@@ -207,8 +216,8 @@ uint16_t probe_nuvoton_icp_command(probe_session *session, uint8_t data, uint8_t
             return 0;
         case CMD_ICP_WRITE: {
             unsigned count = request->size - 2;
-            if (!count || count > PAGE_SIZE || (uint32_t)address + count > FLASH_SIZE ||
-                address % PAGE_SIZE + count > PAGE_SIZE) return STATUS_INVALID;
+            if (!count || count > PAGE_SIZE || (uint32_t)address + count > FLASH_SIZE || address % PAGE_SIZE + count > PAGE_SIZE)
+                return STATUS_INVALID;
             program_bytes(address, request->payload + 2, count);
             return 0;
         }
