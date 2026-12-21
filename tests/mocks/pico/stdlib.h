@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define __not_in_flash_func(name) name
+
 enum { GPIO_OVERRIDE_NORMAL = 0, GPIO_OVERRIDE_LOW = 2, GPIO_IN = 0, GPIO_OUT = 1, GPIO_FUNC_SIO = 5 };
 typedef struct { uint32_t status; } test_gpio_io;
 typedef struct { test_gpio_io io[30]; } test_io_bank;
