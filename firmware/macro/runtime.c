@@ -652,24 +652,21 @@ static void service_hil(probe_resources *resources) {
         }
         return;
     }
-    // A stream is still disconnected until first publication. Allow the
-    // START reply to drain without spending an active output interval.
-    bool starting_stream = is_module() && (manifest[55] & 4) && !instance.initialized;
-    if (starting_stream) run.hil_next = now;
-    if (now - run.hil_next >= run.hil_period || UINT64_MAX - run.hil_next < run.hil_period) {
-        if (run.hil_overruns != UINT32_MAX) ++run.hil_overruns;
-        hil_fail(resources, RUN_MISSED, HIL_ERROR_OVERRUN);
-        return;
-    }
     // Anchor the Module grid at first dispatch. The START reply and USB
     // service consume time before the worker can run. The acquisition
     // cutoff above still applies until the first successful rearm.
+    bool starting_stream = is_module() && (manifest[55] & 4) && !instance.initialized;
     if (is_module() && !instance.initialized) {
         if (UINT64_MAX - now < run.hil_period) {
             hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK);
             return;
         }
         run.hil_next = now;
+    }
+    if (now - run.hil_next >= run.hil_period || UINT64_MAX - run.hil_next < run.hil_period) {
+        if (run.hil_overruns != UINT32_MAX) ++run.hil_overruns;
+        hil_fail(resources, RUN_MISSED, HIL_ERROR_OVERRUN);
+        return;
     }
     uint64_t cutoff = starting_stream ? hil.cutoff : run.hil_next + run.hil_period;
     if (cutoff > run.deadline) cutoff = run.deadline;

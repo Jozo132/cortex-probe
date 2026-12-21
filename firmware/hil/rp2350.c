@@ -104,7 +104,13 @@ bool probe_hil_rp2350_publish(probe_hil_rp2350 *hil, uint32_t outputs) {
         return hil->streaming && probe_hil_rp2350_valid(hil);
     }
 #endif
-    if (!probe_swd_master_routed_inputs(hil->session, mask, time_us_64()) || !probe_hil_rp2350_valid(hil)) return false;
+    // When an explicit receiver policy was validated at acquisition, dispatch
+    // excludes SWD transfers and rerouting for this lease; verify the active
+    // cooperative lease without issuing blocking SWD reads on every tick.
+    bool granted = probe_swd_master_stream_grant(hil->session, mask)
+        ? probe_swd_master_encoder_lease(hil->session, time_us_64())
+        : probe_swd_master_routed_inputs(hil->session, mask, time_us_64());
+    if (!granted || !probe_hil_rp2350_valid(hil)) return false;
     uint32_t interrupts = save_and_disable_interrupts();
     if (hil->revoked || !hil->cutoff || time_us_64() >= hil->cutoff) {
         revoke_locked(hil);
