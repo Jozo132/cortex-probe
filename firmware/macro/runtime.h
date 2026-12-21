@@ -7,6 +7,7 @@ void probe_macro_init(void);
 bool probe_macro_active(void);
 #if PROBE_HIL_EXPERIMENTAL
 bool probe_macro_hil_active(void);
+bool probe_macro_hil_imminent(uint64_t now);
 #endif
 void probe_macro_cancel(probe_resources *resources);
 void probe_macro_service(probe_resources *resources, uint64_t now);

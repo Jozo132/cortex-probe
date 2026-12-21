@@ -19,6 +19,7 @@ static probe_hil_rp2350 *alarm_owner;
 
 static void __not_in_flash_func(revoke_locked)(probe_hil_rp2350 *hil) {
     hil->revoked = true;
+    board_data_mark_revoked(hil->outputs);
     for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin)
         if (hil->outputs & (UINT32_C(1) << pin)) gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
 }
@@ -69,12 +70,13 @@ static bool __not_in_flash_func(hardware_valid)(probe_hil_rp2350 *hil) {
 }
 
 bool __not_in_flash_func(probe_hil_rp2350_valid)(probe_hil_rp2350 *hil) {
+    uint64_t now = time_us_64();
     if (!hil->lease.session) {
         probe_session *s = hil->session;
         return s && !hil->outputs && !s->stopped && !s->dap_owned && s->mode != PROBE_REPLAY &&
-               !probe_deadline_reached(s, time_us_64()) && hardware_valid(hil);
+               !probe_deadline_reached(s, now) && hardware_valid(hil);
     }
-    return hardware_valid(hil) && probe_gpio_service(&hil->lease, time_us_64()) && hardware_valid(hil);
+    return probe_gpio_service(&hil->lease, now) && hardware_valid(hil);
 }
 
 bool __not_in_flash_func(probe_hil_rp2350_sample)(probe_hil_rp2350 *hil, uint32_t *levels) {

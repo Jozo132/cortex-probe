@@ -60,7 +60,7 @@ static void select_pio_pin(PIO pio, uint pin) {
 #endif
 }
 
-static bool run_bits(uint offset, uint32_t output, unsigned count, uint32_t *input) {
+static bool __not_in_flash_func(run_bits)(uint offset, uint32_t output, unsigned count, uint32_t *input) {
     if (!swd.engine.pio || !count || count > 32) return false;
     PIO pio = swd.engine.pio;
     uint sm = swd.engine.sms[0];

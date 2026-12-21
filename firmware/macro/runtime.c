@@ -211,6 +211,16 @@ uint32_t module_invoke(uint32_t phase) {
 
 bool probe_macro_hil_active(void) { return run.hil_owned; }
 
+#ifdef PROBE_BLACKPILL
+bool __not_in_flash_func(probe_macro_hil_imminent)(uint64_t now) {
+#else
+bool probe_macro_hil_imminent(uint64_t now) {
+#endif
+    if (!run.hil_owned || run.state != RUN_ACTIVE || !run.hil_period) return false;
+    uint32_t lead = run.hil_period > 60u ? 30u : (run.hil_period >> 1);
+    return now + lead >= run.hil_next;
+}
+
 static bool probe_macro_hil_route_build(const uint8_t *pins, uint32_t pin_count, probe_hil_route *route) {
     if (!pins || !route || pin_count != manifest[52]) return false;
     *route = (probe_hil_route){0};
@@ -611,7 +621,11 @@ static uint16_t route_transaction(probe_resources *resources, const probe_packet
     return 0;
 }
 
+#ifdef PROBE_BLACKPILL
+static void __not_in_flash_func(service_hil)(probe_resources *resources) {
+#else
 static void service_hil(probe_resources *resources) {
+#endif
     if (run.state != RUN_ACTIVE) {
         if (run.hil_owned) finish(resources, run.state);
         return;
@@ -673,11 +687,15 @@ static void service_hil(probe_resources *resources) {
         hil_fail(resources, RUN_MISSED, HIL_ERROR_OVERRUN);
         return;
     }
+    if (is_module() && instance.duration_end && now < hil.session->deadline_us &&
+        (now >= instance.duration_end || instance.duration_end - now < run.hil_period)) {
+        finish(resources, RUN_DONE);
+        return;
+    }
     uint64_t cutoff = starting_stream ? hil.cutoff : run.hil_next + run.hil_period;
     if (cutoff > run.deadline) cutoff = run.deadline;
     if (!probe_hil_rp2350_valid(&hil)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED); return; }
-    if (!probe_hil_rp2350_arm(&hil, cutoff)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CUTOFF); return; }
-    if (!probe_hil_rp2350_valid(&hil)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED); return; }
+    if (hil.cutoff != cutoff && !probe_hil_rp2350_arm(&hil, cutoff)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CUTOFF); return; }
     uint32_t inputs, outputs = 0;
     if (!probe_hil_rp2350_sample(&hil, &inputs)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_SAMPLE); return; }
     if (!hil_time(&now)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK); return; }
@@ -714,7 +732,6 @@ static void service_hil(probe_resources *resources) {
                  now >= run.deadline ? HIL_ERROR_TIMEOUT : HIL_ERROR_OVERRUN);
         return;
     }
-    if (!probe_hil_rp2350_valid(&hil)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED); return; }
     if (!probe_hil_rp2350_publish(&hil, outputs)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_DRIVE); return; }
     if (!hil_time(&now)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CLOCK); return; }
     if (now >= cutoff) {
@@ -730,9 +747,7 @@ static void service_hil(probe_resources *resources) {
     uint64_t next = run.hil_next + run.hil_period;
     uint64_t next_cutoff = next >= run.deadline || run.deadline - next < run.hil_period ?
         run.deadline : next + run.hil_period;
-    if (!probe_hil_rp2350_valid(&hil)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED); return; }
     if (!probe_hil_rp2350_arm(&hil, next_cutoff)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_CUTOFF); return; }
-    if (!probe_hil_rp2350_valid(&hil)) { hil_fail(resources, RUN_FAILED, HIL_ERROR_REVOKED); return; }
     if (latency > run.hil_max_latency) run.hil_max_latency = latency;
     if (run.offset != UINT32_MAX) ++run.offset;
     run.hil_next = next;
@@ -857,7 +872,11 @@ static void service_timed(probe_resources *resources) {
 }
 #endif
 
+#ifdef PROBE_BLACKPILL
+void __not_in_flash_func(probe_macro_service)(probe_resources *resources, uint64_t now) {
+#else
 void probe_macro_service(probe_resources *resources, uint64_t now) {
+#endif
 #if PROBE_HIL_EXPERIMENTAL
     if (run.hil) {
         service_hil(resources);

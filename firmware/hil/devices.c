@@ -149,7 +149,7 @@ void module_devices_stop(probe_resources *resources) {
 
 // Called inside the receiver-validated publication critical section.
 // No peripheral is routed to a pad during installation or admission.
-bool module_devices_publish(uint32_t mask, uint32_t levels) {
+bool __not_in_flash_func(module_devices_publish)(uint32_t mask, uint32_t levels) {
     if (levels & devices.mask) return false;
     uint32_t gpio = mask & ~devices.mask;
     if (gpio && !board_data_drive(gpio,levels)) return false;

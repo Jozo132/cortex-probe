@@ -212,7 +212,14 @@ static bool memory_read32(uint32_t address, uint32_t *value) {
            transfer((uint8_t[]){0, 1, 12}, value) == PROBE_SWD_OK;
 }
 
-bool probe_swd_master_encoder_lease(probe_session *session, uint64_t now) {
+#ifdef PROBE_BLACKPILL
+#include "pico.h"
+#define PROBE_TIME_CRITICAL(fn) __not_in_flash_func(fn)
+#else
+#define PROBE_TIME_CRITICAL(fn) fn
+#endif
+
+bool PROBE_TIME_CRITICAL(probe_swd_master_encoder_lease)(probe_session *session, uint64_t now) {
     return session && !jtag_active && lease.session == session && lease.owner == PROBE_SWD_OWNER_MASTER &&
            !session->stopped && !session->dap_owned && session->mode == PROBE_COOPERATIVE &&
            !probe_deadline_reached(session, now);
@@ -231,7 +238,7 @@ static bool receiver_read(void *context, uint32_t address, uint32_t *value) {
 }
 
 // Only explicit receiver policies can authorize autonomous output.
-bool probe_swd_master_stream_grant(probe_session *session, uint32_t mask) {
+bool PROBE_TIME_CRITICAL(probe_swd_master_stream_grant)(probe_session *session, uint32_t mask) {
     return routed_policy && lease.session == session && mask && !(mask & ~routed_outputs);
 }
 

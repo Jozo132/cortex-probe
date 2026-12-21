@@ -535,7 +535,7 @@ bool probe_watchdog_begin_drive(void) {
     return true;
 }
 
-bool probe_watchdog_progress_drive(void) {
+bool __not_in_flash_func(probe_watchdog_progress_drive)(void) {
 #if PROBE_SYSTEM_WATCHDOG
     uint64_t now = time_us_64();
     if (!watchdog_drive || now >= watchdog_deadline || watchdog_deadline - now < DRIVE_WATCHDOG_MS * 1000u) return false;
@@ -584,9 +584,12 @@ int main(void) {
     // Keep USB below real-time safety cutoff alarms (0x00) and PIO/DMA IRQs (0x80).
     irq_set_priority(USBCTRL_IRQ, 0xc0);
     for (;;) {
-        if (probe_macro_active()) {
+    #if PROBE_HIL_EXPERIMENTAL
+        if (probe_macro_hil_imminent(time_us_64())) {
             probe_macro_service(&state.session.resources, time_us_64());
+            continue;
         }
+    #endif
     #if PROBE_SYSTEM_WATCHDOG
         watchdog_mark(PROGRESS_USB);
     #endif
@@ -612,7 +615,7 @@ int main(void) {
                 signal_event(EVENT_EXPIRY, now);
             }
         }
-        unsigned action = board_service(now, connected, peripheral_active(), state.session.stopped);
+        unsigned action = board_service(now, connected, board_led_due(now) ? peripheral_active() : false, state.session.stopped);
         if (action == BOARD_LONG) {
             probe_emergency(&state);
             if (connected) {

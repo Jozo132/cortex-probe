@@ -5,7 +5,7 @@
 
 static uint64_t test_until, changed_at, pressed_at, activity_start, activity_until, led_next_us;
 static bool sample, stable, long_sent, led1_state, led2_state, led_synced;
-static uint32_t data_prepared;
+static uint32_t data_prepared, data_driven;
 
 bool board_gpio_status(uint8_t pin, uint8_t *status) {
     if (pin > 28) {
@@ -33,6 +33,7 @@ static void passive(unsigned pin) {
 bool board_data_prepare(uint32_t mask) {
     if (!mask || (mask & ~PROBE_BOARD_DATA_GPIO_MASK)) return false;
     data_prepared &= ~mask;
+    data_driven &= ~mask;
     for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
         if (mask & (UINT32_C(1) << pin)) {
             passive(pin);
@@ -43,19 +44,29 @@ bool board_data_prepare(uint32_t mask) {
     return true;
 }
 
+void __not_in_flash_func(board_data_mark_revoked)(uint32_t mask) {
+    data_driven &= ~mask;
+}
+
 bool __not_in_flash_func(board_data_drive)(uint32_t mask, uint32_t values) {
     if (!mask || (mask & ~data_prepared) || (values & ~mask)) return false;
+    if ((data_driven & mask) == mask) {
+        gpio_put_masked(mask, values);
+        return true;
+    }
     gpio_put_masked(mask, values);
     for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
         if (mask & (UINT32_C(1) << pin)) gpio_set_oeover(pin, GPIO_OVERRIDE_NORMAL);
     }
     gpio_set_dir_out_masked(mask);
+    data_driven |= mask;
     return true;
 }
 
 bool board_data_release(uint32_t mask) {
     if (!mask || (mask & ~PROBE_BOARD_DATA_GPIO_MASK)) return false;
     data_prepared &= ~mask;
+    data_driven &= ~mask;
     gpio_set_dir_in_masked(mask);
     for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
         if (mask & (UINT32_C(1) << pin)) passive(pin);
@@ -82,6 +93,7 @@ uint32_t __not_in_flash_func(board_data_read)(void) {
 
 void board_release_external(void) {
     data_prepared = 0;
+    data_driven = 0;
     for (unsigned pin = 0; pin <= 28; ++pin) {
         if (pin != PROBE_BUTTON_PIN && pin != PROBE_LED1_PIN && pin != PROBE_LED2_PIN) {
             passive(pin);
@@ -122,6 +134,10 @@ void board_activity_pulse(uint64_t now) {
         activity_start = now;
     }
     activity_until = now + 30000;
+}
+
+bool __not_in_flash_func(board_led_due)(uint64_t now) {
+    return !led_synced || now >= led_next_us;
 }
 
 unsigned board_service(uint64_t now, bool connected, bool active, bool stopped) {

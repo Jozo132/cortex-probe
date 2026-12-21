@@ -1,5 +1,11 @@
 #include "gpio_lease.h"
 #include "onboard.h"
+#ifdef PROBE_BLACKPILL
+#include "pico.h"
+#define PROBE_TIME_CRITICAL(fn) __not_in_flash_func(fn)
+#else
+#define PROBE_TIME_CRITICAL(fn) fn
+#endif
 
 enum { GPIO_OWNER = 5 };
 
@@ -14,7 +20,7 @@ bool probe_gpio_release(probe_gpio_lease *lease) {
     return true;
 }
 
-bool probe_gpio_service(probe_gpio_lease *lease, uint64_t now) {
+bool PROBE_TIME_CRITICAL(probe_gpio_service)(probe_gpio_lease *lease, uint64_t now) {
     if (!lease || !lease->session) return false;
     if (lease->release_pending || lease->session->stopped || lease->session->dap_owned ||
         (lease->session->mode != PROBE_COOPERATIVE && (lease->mask || lease->session->mode != PROBE_OBSERVE)) || probe_deadline_reached(lease->session, now)) {
@@ -71,7 +77,7 @@ bool probe_gpio_configure(probe_gpio_lease *lease, uint32_t outputs, uint32_t va
     return true;
 }
 
-bool probe_gpio_read(probe_gpio_lease *lease, uint32_t *value, uint64_t now) {
+bool PROBE_TIME_CRITICAL(probe_gpio_read)(probe_gpio_lease *lease, uint32_t *value, uint64_t now) {
     if (!value || !probe_gpio_service(lease, now)) return false;
     *value = lease->io->read(lease->io->context) & (lease->mask | lease->observe_mask);
     return true;
