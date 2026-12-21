@@ -64,13 +64,18 @@ uint32_t probe_macro_v3_test_call(const uint8_t *entry, macro_v3_context *contex
 
 uint64_t time_us_64(void) { return now; }
 int hardware_alarm_claim_unused(bool required) { (void)required; if (alarm_claimed) return -1; alarm_claimed = true; return 0; }
+unsigned hardware_alarm_get_irq_num(uint alarm) { assert(!alarm); return 0; }
+void irq_set_priority(unsigned irq, uint8_t priority) { assert(!irq && !priority); }
 void hardware_alarm_unclaim(uint alarm) { assert(!alarm); alarm_claimed = false; }
 void hardware_alarm_set_callback(uint alarm, void (*callback)(uint)) { assert(!alarm); alarm_callback = callback; }
 bool hardware_alarm_set_target(uint alarm, absolute_time_t deadline) { assert(!alarm); target = deadline; return now >= deadline; }
 void hardware_alarm_cancel(uint alarm) { assert(!alarm); target = 0; }
 void gpio_set_oeover(unsigned pin, unsigned value) { if (value == GPIO_OVERRIDE_LOW) enabled &= ~(UINT32_C(1) << pin); }
+void board_data_mark_revoked(uint32_t mask) { enabled &= ~mask; }
 bool board_data_inputs_valid(uint32_t mask) { return mask == 1 || mask == 0x21 || mask == 0x50; }
 bool board_data_drive(uint32_t mask, uint32_t output) { values = output; enabled |= mask; return true; }
+bool probe_swd_master_stream_grant(probe_session *session, uint32_t mask) { (void)session; (void)mask; return false; }
+bool probe_swd_master_encoder_lease(probe_session *session, uint64_t timestamp) { (void)session; (void)timestamp; return false; }
 bool probe_swd_master_routed_inputs(probe_session *session, uint32_t mask, uint64_t timestamp) {
     (void)session; (void)timestamp;
     return policy_ok && (mask == 2 || mask == 0x104 || mask == 0x600);
