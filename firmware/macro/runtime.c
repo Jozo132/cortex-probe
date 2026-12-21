@@ -4,6 +4,9 @@
 #include "board/onboard.h"
 #include "scheduler/timed_io.h"
 #include "scheduler/edge_capture.h"
+#ifdef PROBE_BLACKPILL
+#include "pico.h"
+#endif
 #if PROBE_HIL_EXPERIMENTAL
 #include "hil/rp2350.h"
 #include "hil/module_runtime.h"
