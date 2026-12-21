@@ -14,6 +14,10 @@ const verdicts = {
 function renderProbeCoverage(archive, matrix, emulatorBase, hasFile) {
     assert.equal(archive.schemaVersion, 1);
     const targets = new Map(matrix.devices.map(device => [device.id, device]));
+    for (const target of archive.probeTargets ?? []) {
+        assert(target.id && target.name && target.architecture && !targets.has(target.id), 'Invalid probe target');
+        targets.set(target.id, target);
+    }
     const paths = new Set();
     const fixtures = new Set();
     const operations = Object.entries(archive.operations);
@@ -92,6 +96,13 @@ function renderProbeCoverage(archive, matrix, emulatorBase, hasFile) {
             const native = offlineTestLink(device, 'native-c', emulatorBase, device.offlineTests?.['native-c']?.scope);
             const wasm = offlineTestLink(device, 'wasm', emulatorBase, device.offlineTests?.wasm?.scope);
             lines.push(`| [${device.name}](${emulatorBase}${device.inventory}) | ${native} | ${wasm} | ${byTarget.get(device.id)?.join(' · ') ?? 'Unrecorded'} |`);
+        }
+    }
+    for (const architecture of new Set((archive.probeTargets ?? []).map(target => target.architecture))) {
+        lines.push('', `### ${architecture}`, '', '| Target | Native C | WASM | Native probe bench evidence |',
+            '| --- | --- | --- | --- |');
+        for (const target of archive.probeTargets.filter(target => target.architecture === architecture)) {
+            lines.push(`| ${target.name} | — | — | ${byTarget.get(target.id)?.join(' · ') ?? 'Unrecorded'} |`);
         }
     }
     return lines.join('\n') + '\n';

@@ -1,0 +1,8 @@
+{
+  "protocol": "nuvoton-icp",
+  "interfaces": ["master"],
+  "resetPin": 15,
+  "dataPin": 16,
+  "clockPin": 17,
+  "outputs": 0
+}

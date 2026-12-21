@@ -18,7 +18,8 @@ import { characterize } from "./characterize.js";
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
 Commands: list, info, capabilities, swio-info, self-test, diagnostics, gpio D0..D17,
           fixture [POLICY.json], reboot, debug-info,
-          program IMAGE.bin [--native | --minichlink PATH],
+          icp-config CONFIG.bin --yes, icp-erase --yes,
+          program IMAGE.bin [--native [--region aprom|ldrom] | --minichlink PATH],
           debug [--native [--gdb-port PORT] [--allow-flash] | --minichlink PATH],
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
           stop, recover, bootsel --yes, capture [--mask GPIO_MASK] [--vcd PATH], capture self-test | packed-self-test,
@@ -59,21 +60,26 @@ async function main() {
         human: { type: "boolean" }, yes: { type: "boolean" }, vcd: { type: "string" },
         suite: { type: "string" }, seed: { type: "string" }, repeat: { type: "string" }, evidence: { type: "string" },
         native: { type: "boolean" }, "gdb-port": { type: "string" }, "allow-flash": { type: "boolean" },
-        direction: { type: "string" }, minichlink: { type: "string" }, mask: { type: "string" }
+        direction: { type: "string" }, minichlink: { type: "string" }, mask: { type: "string" }, region: { type: "string" }
     } });
     const [command, argument, ...extra] = positionals;
     if (values.help || !command) return console.log(usage);
     if (command === "modules") return (await import("./modules.js")).moduleCommand(argument, extra, values);
     if (command === "hil" && argument) return (await import("./modules.js")).hilCommand(argument, extra, values);
     if (command === "io") return (await import("./io.js")).ioCommand(argument, extra, values);
-    if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence", "pinout-walk", "program", "fixture"].includes(command))) throw new Error(usage);
+    if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence", "pinout-walk", "program", "fixture", "icp-config"].includes(command))) throw new Error(usage);
     if (values.port && values.serial) throw new Error("Choose either --serial or --port");
     if (values.minichlink !== undefined && !["program", "debug"].includes(command)) throw new Error(usage);
     if (values.native !== undefined && (!["program", "debug"].includes(command) || values.minichlink !== undefined)) throw new Error(usage);
+    if (values.region !== undefined && (command !== "program" || !values.native || !["aprom", "ldrom"].includes(values.region))) throw new Error(usage);
     if ((values["gdb-port"] !== undefined || values["allow-flash"] !== undefined) &&
         (command !== "debug" || !values.native)) throw new Error(usage);
     if (values["gdb-port"] !== undefined && !/^\d+$/.test(values["gdb-port"])) throw new Error(usage);
     if (command === "debug-info") return (await import("./native-debug.js")).nativeDebugCommand(values, command);
+    if (command === "icp-config" || command === "icp-erase") {
+        if (!values.yes || (command === "icp-config" && !argument)) throw new Error(usage);
+        return (await import("./native-debug.js")).nativeDebugCommand(values, command, argument);
+    }
     if (command === "program" || command === "debug") {
         if (command === "program" && !argument) throw new Error(usage);
         if (values.native) return (await import("./native-debug.js")).nativeDebugCommand(values, command, argument);

@@ -108,6 +108,7 @@ JS
 | STM32F103C8 Profile A | Confirm the original A mapping and observer image | F103 characterization and the forward carrier fixture |
 | STM32F103C8 Profile A2 | Confirm the A2 mapping, target UID and fixture image | Module input capture, feedback, and forward carrier tests |
 | CH32V003F4P6, TSSOP20 | [Identify the WCH SWIO fixture and read its debug status](#ch32v003f4p6-quick-start) | Native WCH serial debug transport |
+| N76E003AT20, TSSOP20 | [Apply the Nuvoton ICP fixture and verify DID and CID](n76e003-icp.md) | Native 8051 flash and CONFIG programming |
 | Unwired RP2350 | Confirm an unwired board and inspect its capabilities | Native module lifecycle and loopback fixtures designated for use without a target |
 
 Profile A2 moves GP11 from PB6 to PB1. Use the correct profile-specific

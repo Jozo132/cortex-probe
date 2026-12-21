@@ -104,26 +104,29 @@ function decodeReceiverPolicy(data) {
 }
 
 /** @typedef {{name: string, pads: number[]}} FixturePinout */
-/** @typedef {{protocol: "arm" | "wch-swio" | "disabled", interfaces: ("master" | "cmsis-dap" | "ardulink" | "jtag")[],
- * dataPin?: number | null, clockPin?: number | null, pinout?: FixturePinout | null,
+/** @typedef {{protocol: "arm" | "wch-swio" | "disabled" | "nuvoton-icp", interfaces: ("master" | "cmsis-dap" | "ardulink" | "jtag")[],
+ * dataPin?: number | null, clockPin?: number | null, resetPin?: number | null, pinout?: FixturePinout | null,
  * outputs?: number, receiverPolicy?: ReceiverPolicy | null, uart?: {tx: number, rx: number} | null}} FixturePolicy */
-const fixtureProtocols = /** @type {const} */ (["arm", "wch-swio", "disabled"]);
+const fixtureProtocols = /** @type {const} */ (["arm", "wch-swio", "disabled", "nuvoton-icp"]);
 const fixtureInterfaces = /** @type {const} */ (["master", "cmsis-dap", "ardulink", "jtag"]);
 
 /** @param {FixturePolicy} fixture */
 function encodeFixture(fixture) {
-    const { protocol, interfaces, dataPin = null, clockPin = null, pinout = null,
+    const { protocol, interfaces, dataPin = null, clockPin = null, resetPin = null, pinout = null,
         outputs = 0, receiverPolicy = null, uart = null } = fixture;
     const mode = fixtureProtocols.indexOf(protocol);
+    const icp = protocol === "nuvoton-icp";
     const validPin = pin => Number.isInteger(pin) && pin >= 0 && pin <= 17;
     if (mode < 0 || !Array.isArray(interfaces) || new Set(interfaces).size !== interfaces.length ||
         interfaces.some(name => !fixtureInterfaces.includes(name)) ||
         [dataPin, clockPin].some(pin => pin !== null && !validPin(pin)) ||
+        (icp ? !validPin(resetPin) || !validPin(dataPin) || !validPin(clockPin) ||
+            new Set([resetPin, dataPin, clockPin]).size !== 3 : resetPin !== null) ||
         (uart !== null && (!validPin(uart.tx) || !validPin(uart.rx))) ||
         !Number.isInteger(outputs) || outputs < 0 || outputs > 0x3ffff) throw new RangeError("Invalid fixture policy");
     const policy = encodeReceiverPolicy(receiverPolicy);
     const map = pinout ? encodePinout(pinout) : Buffer.alloc(64);
-    const wide = uart !== null || map.length === 68 || outputs > 0xffff || policy[0] === 2;
+    const wide = icp || uart !== null || map.length === 68 || outputs > 0xffff || policy[0] === 2;
     const header = wide ? 80 : 72;
     const data = Buffer.alloc(header + policy.length);
     data[0] = wide ? 2 : 1;
@@ -134,6 +137,7 @@ function encodeFixture(fixture) {
     if (wide) {
         data[5] = uart?.tx ?? 255;
         data[6] = uart?.rx ?? 255;
+        if (icp) data[7] = resetPin;
         data.writeUInt32LE(outputs, 8);
         map.copy(data, 12);
     } else {
@@ -148,8 +152,10 @@ function encodeFixture(fixture) {
 function decodeFixture(data) {
     const wide = data[0] === 2;
     const header = wide ? 80 : 72, map = wide ? 12 : 8;
+    const icp = fixtureProtocols[data[1]] === "nuvoton-icp";
     if (data.length < header || (!wide && data[0] !== 1) ||
-        data[1] >= fixtureProtocols.length || (data[2] & 0xf0) || data[wide ? 7 : 5]) {
+        data[1] >= fixtureProtocols.length || (data[2] & 0xf0) ||
+        (icp ? !wide || data[7] > 17 : data[wide ? 7 : 5])) {
         throw new Error("Invalid fixture policy reply");
     }
     const pinout = data[map] ? decodePinout(data.subarray(map, header)) : null;
@@ -157,6 +163,7 @@ function decodeFixture(data) {
     return { protocol: fixtureProtocols[data[1]],
         interfaces: fixtureInterfaces.filter((_, index) => data[2] & (1 << index)),
         dataPin: data[3] === 255 ? null : data[3], clockPin: data[4] === 255 ? null : data[4],
+        ...(icp ? { resetPin: data[7] } : {}),
         outputs: wide ? data.readUInt32LE(8) : data.readUInt16LE(6),
         pinout, receiverPolicy: decodeReceiverPolicy(data.subarray(header)),
         ...(wide && data[5] !== 255 ? { uart: { tx: data[5], rx: data[6] } } : {}) };
@@ -375,7 +382,8 @@ export class CortexProbe extends EventEmitter {
 
     system = {
         info: async () => JSON.parse((await this.request(1)).toString("utf8")),
-        capabilities: async () => JSON.parse((await this.request(2)).toString("utf8")),
+        capabilities: async () => ({ stepDirQuadratureDiagnostics: false, stepDirQuadratureMacroGrant: false, nuvotonIcp: false,
+            ...JSON.parse((await this.request(2)).toString("utf8")) }),
         /** @param {FixturePinout} pinout */
         setPinout: async pinout => {
             await this.request(0x0120, encodePinout(pinout), { timeoutMs: 3000 });

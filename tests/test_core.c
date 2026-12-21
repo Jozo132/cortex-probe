@@ -502,9 +502,20 @@ static bool save_fixture(const uint8_t *data, size_t size) {
     return true;
 }
 
+static uint16_t mock_icp(probe_session *session, uint8_t data, uint8_t clock, uint8_t reset,
+                         const probe_packet *request, uint8_t *reply, uint32_t *size) {
+    (void)reply;
+    (void)size;
+    assert(session->mode == PROBE_COOPERATIVE);
+    assert(data == 16 && clock == 17 && reset == 15);
+    assert(request->command == CMD_ICP_BEGIN);
+    return STATUS_ICP_NO_RESPONSE;
+}
+
 static void check_fixture_dispatch(void) {
     probe_state state = {.runtime_pinout = true, .pinout_routes = policy_routes, .set_receiver_policy = policy_set,
-        .save_fixture = save_fixture, .swio_command = mock_swio, .pinout_swdio = 16, .pinout_swclk = 17,
+        .save_fixture = save_fixture, .swio_command = mock_swio, .icp_command = mock_icp,
+        .pinout_swdio = 16, .pinout_swclk = 17,
         .debug_interfaces = PROBE_DEBUG_MASTER};
     uint8_t wch[PROBE_FIXTURE_V1_HEADER_BYTES] = {1, PROBE_DEBUG_WCH, PROBE_DEBUG_MASTER, 15, PROBE_NO_PIN};
     memcpy(wch + 8, "wch", 3);
@@ -545,6 +556,25 @@ static void check_fixture_dispatch(void) {
     wide[2] = PROBE_DEBUG_MASTER;
     wide[3] = 16;
     assert(dispatch(&state, CMD_FIXTURE_SET, wide, sizeof wide) == STATUS_INVALID);
+
+    uint8_t icp[PROBE_FIXTURE_HEADER_BYTES] = {2, PROBE_DEBUG_NUVOTON_ICP, PROBE_DEBUG_MASTER,
+        16, 17, PROBE_NO_PIN, PROBE_NO_PIN, 15};
+    const uint8_t icp_watchdog[] = {0xf4, 1, 0, 0};
+    assert(dispatch(&state, CMD_ICP_BEGIN, icp_watchdog, sizeof icp_watchdog) == STATUS_UNSUPPORTED);
+    icp[7] = 16;
+    assert(dispatch(&state, CMD_FIXTURE_SET, icp, sizeof icp) == STATUS_INVALID);
+    icp[7] = 15;
+    memcpy(icp + 12, "overlap", 7);
+    probe_put16(icp + 12 + PINOUT_NAME_BYTES + 2 * 15, 4);
+    assert(dispatch(&state, CMD_FIXTURE_SET, icp, sizeof icp) == STATUS_INVALID);
+    memset(icp + 12, 0, PINOUT_BYTES);
+    assert(!dispatch(&state, CMD_FIXTURE_SET, icp, sizeof icp));
+    assert(probe_fixture_restore(&state, saved_fixture, saved_fixture_size) && state.pinout_reset == 15);
+    assert(!dispatch(&state, CMD_CAPABILITIES, NULL, 0));
+    assert(dispatch(&state, CMD_ICP_BEGIN, watchdog, sizeof watchdog) == STATUS_INVALID);
+    assert(dispatch(&state, CMD_ICP_READ, NULL, 0) == STATUS_DENIED);
+    assert(dispatch(&state, CMD_ICP_BEGIN, icp_watchdog, sizeof icp_watchdog) == STATUS_ICP_NO_RESPONSE);
+    assert(state.session.mode == PROBE_REPLAY);
 }
 
 static void check_swio_dispatch(void) {

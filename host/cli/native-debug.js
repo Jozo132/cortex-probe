@@ -13,7 +13,8 @@ export async function nativeDebugCommand(options, command, imagePath) {
         finally { await probe.close(); }
     };
     if (command === "debug") {
-        await withProbe(inspectDebugPolicy);
+        const policy = await withProbe(inspectDebugPolicy);
+        if (policy.programmingOnly) throw new Error("N76E003 OCD halt, step, and register access are unavailable through the native ICP transport");
         const port = options["gdb-port"] === undefined ? 3333 : Number(options["gdb-port"]);
         const server = await startGdbServer(async () => {
             const probe = await connect();
@@ -54,18 +55,35 @@ export async function nativeDebugCommand(options, command, imagePath) {
             if (command === "debug-info") {
                 console.log(JSON.stringify({
                     target: target.id, part: `0x${target.part.toString(16)}`,
-                    architecture: target.architecture, halted: await target.isHalted(),
+                    architecture: target.architecture,
+                    ...(target.canDebug === false ? { programmingMode: "ICP", company: `0x${target.company.toString(16)}`,
+                        configuration: target.configuration.toString("hex"), locked: target.locked, ocdEnabled: target.ocdEnabled } :
+                        { halted: await target.isHalted() }),
                     memory: target.memoryMap
                 }, null, 2));
                 return;
             }
-            const pages = imagePages(image, target.flash);
+            if (command === "icp-config") {
+                if (!target.configure) throw new Error("Select a Nuvoton ICP fixture");
+                await target.configure(image);
+                console.log(`Verified ${target.id} CONFIG ${image.toString("hex")} and released the target.`);
+                return;
+            }
+            if (command === "icp-erase") {
+                if (!target.eraseAll) throw new Error("Select a Nuvoton ICP fixture");
+                await target.eraseAll();
+                console.log(`Verified blank ${target.id} flash and CONFIG.`);
+                return;
+            }
+            const region = options.region ?? "aprom";
+            if (options.region !== undefined && !target.regions?.[region]) throw new Error("Unavailable flash region: " + region);
+            const pages = imagePages(image, target.regions?.[region] ?? target.flash);
             const stop = new AbortController();
             const cancel = () => stop.abort();
             process.once("SIGINT", cancel);
             process.once("SIGTERM", cancel);
             try {
-                await target.halt();
+                if (target.canDebug !== false) await target.halt();
                 await target.program(pages, { signal: stop.signal });
                 stop.signal.throwIfAborted();
                 await target.reset();

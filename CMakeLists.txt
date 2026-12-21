@@ -84,6 +84,7 @@ add_executable(cortex_probe firmware/main.c firmware/board/onboard.c firmware/bo
                firmware/resource/pio_dma.c firmware/macro/module.c firmware/macro/runtime.c
                firmware/scheduler/io_pulse.c firmware/scheduler/edge_capture.c)
 target_sources(cortex_probe PRIVATE firmware/swio/wch.c firmware/swio/ardulink.c)
+target_sources(cortex_probe PRIVATE firmware/icp/nuvoton.c)
 pico_generate_pio_header(cortex_probe ${CMAKE_CURRENT_LIST_DIR}/firmware/swio/swio.pio)
 if(PROBE_RUNTIME_PINOUT)
     target_sources(cortex_probe PRIVATE firmware/board/fixture_flash.c)

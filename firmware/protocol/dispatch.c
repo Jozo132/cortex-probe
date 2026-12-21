@@ -53,8 +53,7 @@ static const char capabilities[] = "{\"maxPayload\":1024,\"gpioInput\":true,\"on
     "\"tunnelSoftwareLoopback\":true,\"dapIdentification\":true,\"externalDrive\":" DRIVE_CONFIGURED ","
     "\"gpioReceiveLease\":" SWD_CONFIGURED ",\"gpioDriveBatch\":" DRIVE_CONFIGURED ","
     "\"asyncStimulus\":" DRIVE_CONFIGURED ",\"stepDirQuadrature\":" DRIVE_CONFIGURED ","
-    "\"stepDirQuadratureDiagnostics\":" DRIVE_CONFIGURED ","
-    "\"stepDirQuadratureMacroGrant\":" DRIVE_CONFIGURED ",\"dirPwm\":" DRIVE_CONFIGURED ",\"halfBridge\":" DRIVE_CONFIGURED ","
+    "\"dirPwm\":" DRIVE_CONFIGURED ",\"halfBridge\":" DRIVE_CONFIGURED ","
     "\"analogIn\":false,\"analogOut\":false,\"voltageSense\":false,"
     "\"targetPower\":false,\"hardwareIsolation\":false,\"capture\":true,\"internalTiming\":true,"
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":true,\"continuousCapture\":true,"
@@ -86,6 +85,7 @@ static uint32_t write_capabilities(const probe_state *state, uint8_t *data) {
     const char *jtag = json_bool(arm_master_enabled(state) && (!state->runtime_pinout ||
                      (state->debug_interfaces & PROBE_DEBUG_JTAG)));
     bool ardulink = state->debug_protocol == PROBE_DEBUG_WCH && (state->debug_interfaces & PROBE_DEBUG_ARDULINK);
+    bool motion_diagnostics = state->motion_command != NULL;
     bool dap = PROBE_PROFILE_CONNECTED && (!state->runtime_pinout ||
         (state->debug_protocol == PROBE_DEBUG_ARM && (state->debug_interfaces & PROBE_DEBUG_DAP)));
     memcpy(data, capabilities, sizeof capabilities - 1);
@@ -102,10 +102,12 @@ static uint32_t write_capabilities(const probe_state *state, uint8_t *data) {
 #endif
         {",\"wchSwio\":", json_bool(wch_master_enabled(state))},
         {",\"wchSwioArdulink\":", json_bool(ardulink)},
+        {state->icp_command && state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP ? ",\"nuvotonIcp\":true" : "", ""},
         {",\"fixturePolicy\":", json_bool(state->save_fixture != NULL)},
         {",\"cmsisDapSwd\":", json_bool(dap)},
         {",\"wideGpio\":", json_bool(state->runtime_pinout)},
         {",\"uartTunnel\":", json_bool(state->uart_enabled)},
+        {motion_diagnostics ? ",\"stepDirQuadratureDiagnostics\":true,\"stepDirQuadratureMacroGrant\":true" : "", ""},
         {"}", ""}
     };
     for (size_t index = 0; index < sizeof fields / sizeof fields[0]; ++index) {
@@ -147,7 +149,7 @@ static size_t fixture_snapshot(const probe_state *state, uint8_t *data) {
     data[4] = state->pinout_swclk;
     data[5] = state->uart_enabled ? state->uart_tx : PROBE_NO_PIN;
     data[6] = state->uart_enabled ? state->uart_rx : PROBE_NO_PIN;
-    data[7] = 0;
+    data[7] = state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP ? state->pinout_reset : 0;
     probe_put32(data + 8, state->pinout_outputs);
     memcpy(data + 12, state->pinout, PINOUT_BYTES);
     memcpy(data + PROBE_FIXTURE_HEADER_BYTES, state->receiver_policy, state->receiver_policy_size);
@@ -173,7 +175,7 @@ static uint16_t apply_fixture(probe_state *state, const uint8_t *data, size_t si
     static uint8_t upgraded[PROBE_FIXTURE_MAX_BYTES];
     if (data[0] == 1) {
         size_t policy_size = size - PROBE_FIXTURE_V1_HEADER_BYTES;
-        if (data[5] || policy_size > PROBE_RECEIVER_POLICY_BYTES) return STATUS_INVALID;
+        if (data[1] == PROBE_DEBUG_NUVOTON_ICP || data[5] || policy_size > PROBE_RECEIVER_POLICY_BYTES) return STATUS_INVALID;
         memcpy(upgraded, data, 5);
         upgraded[0] = 2;
         upgraded[5] = upgraded[6] = PROBE_NO_PIN;
@@ -185,13 +187,15 @@ static uint16_t apply_fixture(probe_state *state, const uint8_t *data, size_t si
         data = upgraded;
         size = PROBE_FIXTURE_HEADER_BYTES + policy_size;
     }
-    if (size < PROBE_FIXTURE_HEADER_BYTES || size > PROBE_FIXTURE_MAX_BYTES || data[0] != 2 || data[7])
+    if (size < PROBE_FIXTURE_HEADER_BYTES || size > PROBE_FIXTURE_MAX_BYTES || data[0] != 2 ||
+        (data[1] != PROBE_DEBUG_NUVOTON_ICP && data[7]))
         return STATUS_INVALID;
 
     static const uint8_t empty_pinout[PINOUT_BYTES];
     uint32_t mask = pinout_mask(data + 12);
     uint32_t outputs = probe_get32(data + 8);
     uint8_t protocol = data[1], interfaces = data[2], dio = data[3], clock = data[4];
+    uint8_t reset = data[7];
     uint8_t uart_tx = data[5], uart_rx = data[6];
     bool uart_enabled = uart_tx != PROBE_NO_PIN || uart_rx != PROBE_NO_PIN;
     size_t policy_size = size - PROBE_FIXTURE_HEADER_BYTES;
@@ -208,11 +212,16 @@ static uint16_t apply_fixture(probe_state *state, const uint8_t *data, size_t si
             (interfaces & ~(PROBE_DEBUG_MASTER | PROBE_DEBUG_ARDULINK)) || !state->swio_command ||
             dio > 17 || ((1u << dio) & mask) || clock != PROBE_NO_PIN || outputs || policy_size)
             return STATUS_INVALID;
+    } else if (protocol == PROBE_DEBUG_NUVOTON_ICP) {
+        if (!state->icp_command || interfaces != PROBE_DEBUG_MASTER || dio > 17 || clock > 17 || reset > 17 ||
+            dio == clock || dio == reset || clock == reset || outputs || policy_size)
+            return STATUS_INVALID;
     } else if (protocol != PROBE_DEBUG_NONE || interfaces || dio != PROBE_NO_PIN ||
                clock != PROBE_NO_PIN || outputs || policy_size) return STATUS_INVALID;
 
     uint32_t debug_pins = dio == PROBE_NO_PIN ? 0 : 1u << dio;
     if (clock != PROBE_NO_PIN) debug_pins |= 1u << clock;
+    if (protocol == PROBE_DEBUG_NUVOTON_ICP) debug_pins |= 1u << reset;
     if (interfaces & PROBE_DEBUG_JTAG) debug_pins |= UINT32_C(0xf0000);
     if ((debug_pins & mask) || (uart_enabled &&
         (!board_uart_pair(uart_tx, uart_rx) || (interfaces & PROBE_DEBUG_ARDULINK) ||
@@ -235,6 +244,7 @@ static uint16_t apply_fixture(probe_state *state, const uint8_t *data, size_t si
     state->debug_interfaces = interfaces;
     state->pinout_swdio = dio;
     state->pinout_swclk = clock;
+    state->pinout_reset = reset;
     state->pinout_mask = mask;
     state->pinout_outputs = outputs;
     state->uart_enabled = uart_enabled;
@@ -262,6 +272,8 @@ static bool fixture_idle(const probe_state *state) {
 static uint32_t fixture_debug_pins(const probe_state *state) {
     uint32_t pins = state->pinout_swdio < 32 ? 1u << state->pinout_swdio : 0;
     if (state->pinout_swclk < 32) pins |= 1u << state->pinout_swclk;
+    if (state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP && state->pinout_reset < 32)
+        pins |= 1u << state->pinout_reset;
     return pins;
 }
 
@@ -714,6 +726,33 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                                             probe_get32(request->payload + 1), now)) {
                     status = STATUS_DENIED;
                 }
+                break;
+            case CMD_ICP_BEGIN: case CMD_ICP_READ: case CMD_ICP_ERASE: case CMD_ICP_WRITE:
+            case CMD_ICP_CONFIG: case CMD_ICP_ERASE_ALL:
+                if (!state->icp_command || state->debug_protocol != PROBE_DEBUG_NUVOTON_ICP) {
+                    status = STATUS_UNSUPPORTED;
+                    break;
+                }
+                if (request->command == CMD_ICP_BEGIN) {
+                    if (request->size != 4 || probe_get32(request->payload) < 500) {
+                        status = STATUS_INVALID;
+                        break;
+                    }
+                    if (!fixture_idle(state) || !probe_authorize_swd(session, probe_get32(request->payload), now)) {
+                        status = STATUS_DENIED;
+                        break;
+                    }
+                } else if (session->stopped || session->mode != PROBE_COOPERATIVE || session->tunnel_owned ||
+                           session->dap_owned || probe_deadline_reached(session, now)) {
+                    status = STATUS_DENIED;
+                    break;
+                }
+                status = state->icp_command(session, state->pinout_swdio, state->pinout_swclk, state->pinout_reset,
+                                            request, reply->data, &reply->packet.size);
+                if ((request->command == CMD_ICP_BEGIN && status) || status == STATUS_ICP_VERIFY ||
+                    (!status && (request->command == CMD_ICP_CONFIG || request->command == CMD_ICP_ERASE_ALL)))
+                    probe_release_state(state);
+                else if (!status) probe_renew(session, now);
                 break;
             case CMD_SWIO_BEGIN:
             case CMD_SWIO_TRANSFER:

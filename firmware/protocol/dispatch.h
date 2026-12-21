@@ -16,6 +16,7 @@ enum {
     CMD_SWD_BEGIN = 0x0400, CMD_SWD_SELECT, CMD_SWD_TRANSFER, CMD_SWD_STATS, CMD_SWD_BATCH, CMD_SWD_CLOCK,
     CMD_JTAG_BEGIN = 0x0410, CMD_JTAG_SEQUENCE,
     CMD_SWIO_BEGIN = 0x0420, CMD_SWIO_TRANSFER,
+    CMD_ICP_BEGIN = 0x0430, CMD_ICP_READ, CMD_ICP_ERASE, CMD_ICP_WRITE, CMD_ICP_CONFIG, CMD_ICP_ERASE_ALL,
     CMD_TIMING_START = 0x0500, CMD_TIMING_READ, CMD_TIMING_CANCEL,
     CMD_CAPTURE_START = 0x0600, CMD_CAPTURE_STATUS, CMD_CAPTURE_READ, CMD_CAPTURE_CANCEL,
     CMD_CAPTURE_PACKED_READ, CMD_CAPTURE_LIMITS, CMD_CAPTURE_RLE_READ,
@@ -39,11 +40,12 @@ enum {
     CMD_KEEPALIVE, CMD_RELEASE, CMD_STOP, CMD_RECOVER, CMD_BOOTSEL = 0x0a00, CMD_REBOOT, CMD_EVENT = 0x00f0
 };
 enum { STATUS_INVALID = 1, STATUS_VERSION, STATUS_UNSUPPORTED, STATUS_DENIED, STATUS_CONFLICT,
-       STATUS_SWIO_NO_RESPONSE, STATUS_SWIO_TIMEOUT, STATUS_FIXTURE_STORAGE };
+       STATUS_SWIO_NO_RESPONSE, STATUS_SWIO_TIMEOUT, STATUS_FIXTURE_STORAGE, STATUS_ICP_NO_RESPONSE,
+       STATUS_ICP_VERIFY };
 enum { PINOUT_NAME_BYTES = 32, PINOUT_LEGACY_CHANNELS = 16, PINOUT_CHANNELS = 18,
        PINOUT_LEGACY_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_LEGACY_CHANNELS,
        PINOUT_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_CHANNELS };
-enum { PROBE_DEBUG_ARM, PROBE_DEBUG_WCH, PROBE_DEBUG_NONE };
+enum { PROBE_DEBUG_ARM, PROBE_DEBUG_WCH, PROBE_DEBUG_NONE, PROBE_DEBUG_NUVOTON_ICP };
 enum { PROBE_DEBUG_MASTER = 1, PROBE_DEBUG_DAP = 2, PROBE_DEBUG_ARDULINK = 4, PROBE_DEBUG_JTAG = 8 };
 enum { PROBE_NO_PIN = 255, PROBE_RECEIVER_POLICY_BYTES = 6 + 16 * 48,
        PROBE_FIXTURE_V1_HEADER_BYTES = 8 + PINOUT_LEGACY_BYTES,
@@ -60,7 +62,7 @@ typedef struct {
     uint32_t pinout_revision, receiver_revision;
     uint32_t pinout_mask;
     uint32_t pinout_outputs;
-    uint8_t pinout_swdio, pinout_swclk;
+    uint8_t pinout_swdio, pinout_swclk, pinout_reset;
     uint8_t debug_protocol, debug_interfaces;
     uint8_t uart_tx, uart_rx;
     bool uart_enabled;
@@ -91,6 +93,7 @@ typedef struct {
     uint16_t (*capture_command)(probe_resources *, const probe_packet *, uint8_t *, size_t, uint32_t *);
     uint16_t (*swd_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     uint16_t (*swio_command)(probe_session *, uint8_t, const probe_packet *, uint8_t *, uint32_t *);
+    uint16_t (*icp_command)(probe_session *, uint8_t, uint8_t, uint8_t, const probe_packet *, uint8_t *, uint32_t *);
     void (*quiesce)(probe_resources *);
 } probe_state;
 

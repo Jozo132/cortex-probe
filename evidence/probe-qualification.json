@@ -1,5 +1,8 @@
 {
   "schemaVersion": 1,
+  "probeTargets": [
+    { "id": "n76e003", "name": "N76E003AT20", "architecture": "8051 (1T)" }
+  ],
   "operations": {
     "attach": "Attach and identify",
     "transfer": "Protocol transfers or TAP scans",
@@ -13,6 +16,32 @@
     "wireTiming": "Electrical timing"
   },
   "paths": [
+    {
+      "id": "master-nuvoton-icp",
+      "transport": "Nuvoton ICP",
+      "interface": "Master CDC",
+      "offline": ["tests/test_core.c", "host/tests/native-debug.test.js"],
+      "offlineScope": "Fixture validation, attach failure release, adapter selection, flash region and page handling",
+      "notExposed": ["runControl", "registers", "breakpoints"],
+      "fixtures": [
+        {
+          "id": "n76e003at20",
+          "target": "n76e003",
+          "fixture": "3.3 V TSSOP20 fixture with 200 Ω series resistors on GP15–17",
+          "build": "n76e003-icp-bench",
+          "date": "2026-12-21",
+          "report": "evidence/n76e003/native-icp.md",
+          "results": {
+            "attach": ["observed", "DID 0x3650 and CID 0xda"],
+            "transfer": ["observed", "ICP commands, CONFIG read and flash transfers"],
+            "memory": ["limited", "Independent readback across the 18 KiB flash array and five CONFIG bytes"],
+            "flash": ["observed", "Whole-chip erase, CONFIG write and full APROM and LDROM readback"],
+            "reset": ["inconclusive", "RST released and ICP reattached. The application execution signature was not observed"],
+            "release": ["observed", "All three pins returned passive after release, STOP, lease expiry and Master disconnect"]
+          }
+        }
+      ]
+    },
     {
       "id": "master-swd",
       "transport": "Arm SWD",

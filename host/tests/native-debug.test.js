@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { startGdbServer } from "../src/debug/rsp.js";
 import { inspectDebugPolicy } from "../src/debug/target.js";
 import { Stm32f103Debug } from "../src/debug/stm32f103.js";
+import { N76e003Icp } from "../src/debug/n76e003.js";
 import { ProbeError } from "../src/probe.js";
 import { FLASH_BASE, FLASH_PAGE, imagePages, programFlash } from "../src/debug/flash.js";
 
@@ -76,10 +77,41 @@ test("native adapter selection follows Master fixture and runtime capabilities",
     assert.equal((await inspectDebugPolicy(probe)).adapter.name, "Ch32v003Debug");
     fixture.protocol = "arm";
     assert.equal((await inspectDebugPolicy(probe)).adapter.name, "Stm32f103Debug");
+    fixture.protocol = "nuvoton-icp";
+    capabilities.nuvotonIcp = true;
+    const icp = await inspectDebugPolicy(probe);
+    assert.equal(icp.adapter, N76e003Icp);
+    assert.equal(icp.programmingOnly, true);
+    fixture.protocol = "arm";
     capabilities.swd = false;
     await assert.rejects(inspectDebugPolicy(probe), /No native debugger/);
     fixture.interfaces = ["cmsis-dap"];
     await assert.rejects(inspectDebugPolicy(probe), /must enable the Master/);
+});
+
+test("N76E003 writes only verified bounded pages and releases its ICP lease", async () => {
+    const calls = [];
+    let contents = Buffer.alloc(128, 0x11);
+    const target = await N76e003Icp.open({
+        async request(command, payload) {
+            calls.push(command);
+            if (command === 0x0430) return Buffer.from("5036fffeffffffda", "hex");
+            assert.equal(payload.readUInt16LE(), 17408);
+            if (command === 0x0431) return contents;
+            if (command === 0x0432) contents = Buffer.alloc(128, 0xff);
+            if (command === 0x0433) contents = Buffer.from(payload.subarray(2));
+            return Buffer.alloc(0);
+        },
+        safety: { async release() { calls.push("release"); } }
+    });
+    assert.deepEqual(target.regions.ldrom, { start: 17408, length: 1024, blockSize: 128 });
+    const pages = imagePages(Buffer.of(0x80, 0xfe), target.regions.ldrom);
+    await target.program(pages);
+    await target.program(pages);
+    await target.close();
+    await target.close();
+    assert.deepEqual(calls, [0x0430, 0x0431, 0x0432, 0x0433, 0x0431, 0x0431, "release"]);
+    await assert.rejects(target.readMemory(0, 1), /released/);
 });
 
 test("Cortex-M register and run control use the SWD memory adapter", async () => {
