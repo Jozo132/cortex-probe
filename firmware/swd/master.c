@@ -16,6 +16,7 @@ static probe_dap_config dap_config = {.wait_retries = 2};
 static uint32_t dap_clock_hz = 250000;
 static bool jtag_active;
 static uint8_t swdio_pin = 16, swclk_pin = 17;
+static uint32_t active_half_period_us = 2, active_pio_hz;
 static uint32_t routed_outputs;
 static uint8_t receiver_gpio[PINOUT_CHANNELS];
 static probe_receiver_policy receiver_policy;
@@ -89,8 +90,26 @@ static bool begin(probe_session *session, probe_swd_owner owner, uint64_t now, u
             return false;
         }
     }
+    active_half_period_us = half_period_us;
+    active_pio_hz = pio_hz;
     jtag_active = jtag;
     return true;
+}
+
+bool probe_swd_master_swap_active(probe_session *session, uint64_t now) {
+    if (jtag_active || lease.session != session || lease.owner != PROBE_SWD_OWNER_MASTER ||
+        swdio_pin == swclk_pin) return false;
+    uint8_t old_dio = swdio_pin, old_clk = swclk_pin;
+    probe_swd_lease_reset(&lease);
+    swdio_pin = old_clk;
+    swclk_pin = old_dio;
+    if (!begin(session, PROBE_SWD_OWNER_MASTER, now, active_half_period_us, false, active_pio_hz)) {
+        swdio_pin = old_dio;
+        swclk_pin = old_clk;
+        begin(session, PROBE_SWD_OWNER_MASTER, now, active_half_period_us, false, active_pio_hz);
+        return false;
+    }
+    return probe_swd_controller_select(&controller, PROBE_SWD_OWNER_MASTER) == PROBE_SWD_OK;
 }
 
 typedef struct {

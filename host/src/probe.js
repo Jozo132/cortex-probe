@@ -420,6 +420,18 @@ export class CortexProbe extends EventEmitter {
             await this.request(0x0127, encodeFixture(fixture), { timeoutMs: 3000 });
         },
         getFixture: async () => decodeFixture(await this.request(0x0128)),
+        /** @param {boolean} enabled @param {{ swapUart?: boolean }} [options] */
+        setAutoSwap: async (enabled, { swapUart = false } = {}) => {
+            const payload = swapUart ? Buffer.from([enabled ? 1 : 0, 1]) : Buffer.from([enabled ? 1 : 0]);
+            const reply = await this.request(0x0129, payload);
+            if (reply.length !== 2) throw new Error("Invalid auto-swap reply");
+            return { enabled: reply[0] !== 0, swapped: reply[1] !== 0 };
+        },
+        getAutoSwap: async () => {
+            const reply = await this.request(0x0129);
+            if (reply.length !== 2) throw new Error("Invalid auto-swap reply");
+            return { enabled: reply[0] !== 0, swapped: reply[1] !== 0 };
+        },
         reboot: async () => {
             await this.request(0x0a01, Buffer.alloc(0), { timeoutMs: 3000 });
         },

@@ -101,6 +101,7 @@ static probe_state state = {.gpio_status = board_gpio_status,
 #if PROBE_PROFILE_CONNECTED
                             ,
                             .swd_command = probe_swd_master_command,
+                            .swd_swap_active = probe_swd_master_swap_active,
                             .gpio_io = &gpio_receiver
 #if PROBE_RUNTIME_PINOUT
                             ,

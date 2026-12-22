@@ -12,6 +12,7 @@ export async function nativeDebugCommand(options, command, imagePath) {
         try { return await operation(probe); }
         finally { await probe.close(); }
     };
+    const autoSwap = options["auto-swap"] === true;
     if (command === "debug") {
         const policy = await withProbe(inspectDebugPolicy);
         if (policy.programmingOnly) throw new Error("N76E003 OCD halt, step, and register access are unavailable through the native ICP transport");
@@ -19,7 +20,7 @@ export async function nativeDebugCommand(options, command, imagePath) {
         const server = await startGdbServer(async () => {
             const probe = await connect();
             try {
-                const target = await openDebugTarget(probe);
+                const target = await openDebugTarget(probe, { autoSwap });
                 return {
                     target,
                     close: async () => {
@@ -50,12 +51,13 @@ export async function nativeDebugCommand(options, command, imagePath) {
 
     const image = imagePath && await readFile(imagePath);
     await withProbe(async probe => {
-        const target = await openDebugTarget(probe);
+        const target = await openDebugTarget(probe, { autoSwap });
         try {
             if (command === "debug-info") {
                 console.log(JSON.stringify({
                     target: target.id, part: `0x${target.part.toString(16)}`,
                     architecture: target.architecture,
+                    ...(target.pinsSwapped ? { pinsSwapped: true } : {}),
                     ...(target.canDebug === false ? { programmingMode: "ICP", company: `0x${target.company.toString(16)}`,
                         configuration: target.configuration.toString("hex"), locked: target.locked, ocdEnabled: target.ocdEnabled } :
                         { halted: await target.isHalted() }),

@@ -29,7 +29,19 @@ export async function inspectDebugPolicy(probe) {
     throw new Error(`No native debugger for the configured ${fixture.protocol} Master interface`);
 }
 
-export async function openDebugTarget(probe) {
-    const { adapter } = await inspectDebugPolicy(probe);
-    return adapter.open(probe);
+export async function openDebugTarget(probe, { autoSwap = false } = {}) {
+    const policy = await inspectDebugPolicy(probe);
+    if (autoSwap) {
+        const capabilities = await probe.system.capabilities();
+        if (capabilities.autoSwap !== true) {
+            throw new Error("Probe firmware does not support native RP2350 kernel auto-swap");
+        }
+        await probe.system.setAutoSwap(true);
+    }
+    const target = await policy.adapter.open(probe);
+    if (autoSwap) {
+        const status = await probe.system.getAutoSwap();
+        target.pinsSwapped = status.swapped;
+    }
+    return target;
 }

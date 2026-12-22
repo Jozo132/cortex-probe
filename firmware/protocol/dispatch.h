@@ -32,6 +32,7 @@ enum {
     CMD_OPEN_DRAIN_RESET,
     CMD_FIXTURE_SET,
     CMD_FIXTURE_GET,
+    CMD_AUTO_SWAP,
     CMD_SWD_BEGIN = 0x0400,
     CMD_SWD_SELECT,
     CMD_SWD_TRANSFER,
@@ -165,6 +166,7 @@ typedef struct {
     uint8_t debug_protocol, debug_interfaces;
     uint8_t uart_tx, uart_rx;
     bool uart_enabled;
+    bool auto_swap_pins, auto_swap_active;
     uint8_t pinout[PINOUT_BYTES];
     uint8_t receiver_policy[PROBE_RECEIVER_POLICY_BYTES];
     uint16_t receiver_policy_size;
@@ -190,6 +192,7 @@ typedef struct {
     size_t (*platform_report)(uint8_t *data);
     size_t (*cpu_activity)(uint8_t *data);
     uint16_t (*capture_command)(probe_resources *, const probe_packet *, uint8_t *, size_t, uint32_t *);
+    bool (*swd_swap_active)(probe_session *, uint64_t);
     uint16_t (*swd_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     uint16_t (*swio_command)(probe_session *, uint8_t, const probe_packet *, uint8_t *, uint32_t *);
     uint16_t (*icp_command)(probe_session *, uint8_t, uint8_t, uint8_t, const probe_packet *, uint8_t *, uint32_t *);
