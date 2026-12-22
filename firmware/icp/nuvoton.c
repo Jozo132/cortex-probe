@@ -138,7 +138,7 @@ static void ocd_send(uint32_t value, unsigned count) {
     }
 }
 
-static void ocd_prepare(uint8_t selector, uint16_t payload, unsigned read_bits, bool wake) {
+static void ocd_prefix(uint8_t selector, bool wake) {
     ocd_command_count = 0;
     ocd_emit(pio_encode_set(pio_pins, 1));
     ocd_emit(pio_encode_set(pio_pindirs, 1));
@@ -150,6 +150,16 @@ static void ocd_prepare(uint8_t selector, uint16_t payload, unsigned read_bits, 
     ocd_hold(true, 37);
     ocd_send(selector, 8);
     ocd_hold(true, 23);
+}
+
+static void ocd_finish(void) {
+    ocd_emit(pio_encode_set(pio_pindirs, 0));
+    ocd_emit(pio_encode_push(false, true));
+    if (ocd_command_count & 1u) ocd_emit(pio_encode_nop());
+}
+
+static void ocd_prepare(uint8_t selector, uint16_t payload, unsigned read_bits, bool wake) {
+    ocd_prefix(selector, wake);
     ocd_send(1, 1);
     if (read_bits) {
         ocd_emit(pio_encode_set(pio_pindirs, 0));
@@ -163,9 +173,7 @@ static void ocd_prepare(uint8_t selector, uint16_t payload, unsigned read_bits, 
         ocd_emit(pio_encode_set(pio_pindirs, 1));
         ocd_send(3, 2);
     } else ocd_send(payload, 9);
-    ocd_emit(pio_encode_set(pio_pindirs, 0));
-    ocd_emit(pio_encode_push(false, true));
-    if (ocd_command_count & 1u) ocd_emit(pio_encode_nop());
+    ocd_finish();
 }
 
 static uint32_t ocd_run(unsigned read_bits, bool initial_clock, bool end_clock) {
@@ -218,6 +226,42 @@ static uint32_t ocd_read(uint8_t selector, unsigned count) {
 static bool ocd_control(uint16_t payload) {
     ocd_prepare(0x4a, payload, 0, false);
     return ocd_run(0, true, true) == 0;
+}
+
+static void ocd_send_lsb_byte(uint8_t value) {
+    unsigned reversed = 0;
+    for (unsigned i = 0; i < 8; ++i) {
+        reversed = (reversed << 1) | (value & 1u);
+        value >>= 1;
+    }
+    ocd_send(reversed, 8);
+}
+
+// Load one 8051 instruction in reverse byte order, then execute it under OCD.
+static bool ocd_execute(uint8_t opcode, uint8_t first, uint8_t second) {
+    ocd_prefix(0x6a, false);
+    ocd_send(1, 1);
+    ocd_send_lsb_byte(second);
+    ocd_send_lsb_byte(first);
+    ocd_send_lsb_byte(opcode);
+    ocd_send(3, 2);
+    ocd_hold(true, 37);
+    ocd_send(0x4a, 8);
+    ocd_hold(true, 23);
+    ocd_send(0x3b3, 10);
+    ocd_finish();
+    return ocd_run(0, true, true) == 0;
+}
+
+static bool ocd_get_acc(uint8_t *value) {
+    uint32_t result = ocd_read(0x60, 8);
+    if (result > UINT8_MAX) return false;
+    *value = (uint8_t)result;
+    return true;
+}
+
+static bool ocd_get_direct(uint8_t address, uint8_t *value) {
+    return ocd_execute(0xe5, address, 0) && ocd_get_acc(value); // MOV A,direct
 }
 
 static bool claim_ocd_wire(probe_resources *resources) {
@@ -376,6 +420,87 @@ static uint16_t ocd_wait_for(bool halted, uint8_t *reply, uint32_t *size) {
     return STATUS_ICP_NO_RESPONSE;
 }
 
+static const uint8_t ocd_register_sfrs[] = {0xd0, 0x81, 0xf0, 0xe0, 0x82, 0x83};
+
+static uint16_t ocd_registers(uint8_t *reply, uint32_t *size, uint16_t pc) {
+    uint8_t acc;
+    if (!ocd_get_acc(&acc)) return STATUS_ICP_NO_RESPONSE;
+    probe_put16(reply, pc);
+    bool ok = true;
+    for (unsigned i = 0; ok && i < sizeof ocd_register_sfrs; ++i) {
+        if (ocd_register_sfrs[i] == 0xe0) reply[2 + i] = acc;
+        else ok = ocd_get_direct(ocd_register_sfrs[i], &reply[2 + i]);
+    }
+    for (unsigned i = 0; ok && i < 8; ++i)
+        ok = ocd_execute((uint8_t)(0xe8 + i), 0, 0) && ocd_get_acc(&reply[8 + i]);
+    if (!ocd_execute(0x74, acc, 0) || !ok) return STATUS_ICP_NO_RESPONSE;
+    *size = 16;
+    return 0;
+}
+
+enum { OCD_DATA, OCD_IDATA, OCD_XDATA, OCD_RAM_MAX = 16 };
+
+static uint16_t ocd_ram(const probe_packet *request, uint8_t *reply, uint32_t *size) {
+    const uint8_t *p = request->payload;
+    const bool write = request->command == CMD_OCD_WRITE_RAM;
+    unsigned space = p[0];
+    unsigned address = probe_get16(p + 1);
+    unsigned count = p[3];
+    if (space > OCD_XDATA || !count || count > OCD_RAM_MAX || request->size != 4 + (write ? count : 0))
+        return STATUS_INVALID;
+    const unsigned limits[] = {128, 256, 768};
+    if (address + count > limits[space]) return STATUS_INVALID;
+
+    uint8_t acc, saved_r0 = 0, dpl = 0, dph = 0;
+    if (!ocd_get_acc(&acc)) return STATUS_ICP_NO_RESPONSE;
+    bool indirect = space == OCD_IDATA && address + count > 128;
+    bool external = space == OCD_XDATA;
+    bool save_indirect = !indirect || (ocd_execute(0xe8, 0, 0) && ocd_get_acc(&saved_r0));
+    bool save_external = !external || (ocd_get_direct(0x82, &dpl) && ocd_get_direct(0x83, &dph));
+    bool ok = save_indirect && save_external;
+    for (unsigned i = 0; ok && i < count; ++i) {
+        unsigned location = address + i;
+        if (external) {
+            ok = ocd_execute(0x90, (uint8_t)(location >> 8), (uint8_t)location);
+            if (ok) ok = write ? ocd_execute(0x74, p[4 + i], 0) && ocd_execute(0xf0, 0, 0)
+                               : ocd_execute(0xe0, 0, 0) && ocd_get_acc(&reply[i]);
+        } else if (location >= 128) {
+            ok = ocd_execute(0x78, (uint8_t)location, 0);
+            if (ok) ok = write ? ocd_execute(0x76, p[4 + i], 0)
+                               : ocd_execute(0xe6, 0, 0) && ocd_get_acc(&reply[i]);
+        } else {
+            ok = write ? ocd_execute(0x75, (uint8_t)location, p[4 + i])
+                       : ocd_get_direct((uint8_t)location, &reply[i]);
+        }
+    }
+    if (indirect && save_indirect) ok = ocd_execute(0x78, saved_r0, 0) && ok;
+    if (external && save_external) ok = ocd_execute(0x90, dph, dpl) && ok;
+    if (!ocd_execute(0x74, acc, 0) || !ok) return STATUS_ICP_NO_RESPONSE;
+    *size = write ? 0 : count;
+    return 0;
+}
+
+static uint16_t ocd_data_command(const probe_packet *request, uint8_t *reply, uint32_t *size) {
+    unsigned min_size = request->command == CMD_OCD_READ_REGS ? 0 :
+                        request->command == CMD_OCD_WRITE_REG ? 2 : 4;
+    if (request->size < min_size || (request->command != CMD_OCD_WRITE_RAM && request->size != min_size))
+        return STATUS_INVALID;
+    uint8_t current[3];
+    uint32_t current_size;
+    uint16_t status = ocd_state(current, &current_size);
+    if (status || !current[0]) return status ? status : STATUS_DENIED;
+    if (request->command == CMD_OCD_READ_REGS) return ocd_registers(reply, size, probe_get16(current + 1));
+    if (request->command == CMD_OCD_WRITE_REG) {
+        unsigned reg = request->payload[0];
+        uint8_t value = request->payload[1];
+        if (reg >= 14) return STATUS_INVALID;
+        bool ok = reg < sizeof ocd_register_sfrs ? ocd_execute(0x75, ocd_register_sfrs[reg], value)
+                                               : ocd_execute((uint8_t)(0x78 + reg - 6), value, 0);
+        return ok ? 0 : STATUS_ICP_NO_RESPONSE;
+    }
+    return ocd_ram(request, reply, size);
+}
+
 static uint16_t begin_ocd(probe_resources *resources, uint8_t config, uint8_t *reply, uint32_t *size) {
     if (!icp.unlocked || (config & 0x10)) return STATUS_DENIED;
     if (!claim_ocd_wire(resources)) return STATUS_CONFLICT;
@@ -411,8 +536,9 @@ uint16_t probe_nuvoton_icp_command(probe_session *session, uint8_t data, uint8_t
         return status;
     }
     if (!icp.active || !icp.entered) return STATUS_DENIED;
-    if (request->command >= CMD_OCD_STATE && request->command <= CMD_OCD_RESUME) {
+    if (request->command >= CMD_OCD_STATE && request->command <= CMD_OCD_WRITE_REG) {
         if (!icp.ocd) return STATUS_DENIED;
+        if (request->command >= CMD_OCD_READ_REGS) return ocd_data_command(request, reply, size);
         if (request->size) return STATUS_INVALID;
         switch (request->command) {
             case CMD_OCD_STATE:

@@ -118,6 +118,11 @@ function decodeOcdState(data) {
     return data[0] ? { state: "halted", pc: data.readUInt16LE(1) } : { state: "running" };
 }
 
+const OCD_BYTE_REGISTERS = ["psw", "sp", "b", "acc", "dpl", "dph",
+    "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"];
+const OCD_RAM_SPACES = ["DATA", "IDATA", "XDATA"];
+const OCD_RAM_LIMITS = [128, 256, 768];
+
 export async function openN76e003Ocd(probe, { watchdogMs = 5000 } = {}) {
     if (!Number.isInteger(watchdogMs) || watchdogMs < 500 || watchdogMs > 30000) {
         throw new RangeError("N76E003 OCD watchdog must be 500–30000 ms");
@@ -136,16 +141,60 @@ export async function openN76e003Ocd(probe, { watchdogMs = 5000 } = {}) {
     }
 
     let active = true;
-    async function command(opcode) {
+    async function request(opcode, payload) {
         if (!active) throw new Error("N76E003 OCD session released");
-        return decodeOcdState(await probe.request(opcode));
+        return probe.request(opcode, payload);
     }
+
+    async function command(opcode) {
+        return decodeOcdState(await request(opcode));
+    }
+
+    async function ram(space, address, count, input) {
+        const index = OCD_RAM_SPACES.indexOf(space);
+        if (index < 0 || !Number.isInteger(address) || !Number.isInteger(count) ||
+            address < 0 || count < 1 || address + count > OCD_RAM_LIMITS[index]) {
+            throw new RangeError("Invalid N76E003 OCD RAM range");
+        }
+        const data = input ? undefined : Buffer.alloc(count);
+        for (let offset = 0; offset < count; offset += 16) {
+            const chunk = Math.min(16, count - offset);
+            const header = Buffer.of(index, 0, 0, chunk);
+            header.writeUInt16LE(address + offset, 1);
+            const payload = input ? Buffer.concat([header, input.subarray(offset, offset + chunk)]) : header;
+            const reply = await request(input ? 0x043d : 0x043c, payload);
+            if (reply.length !== (input ? 0 : chunk)) throw new Error("Invalid N76E003 OCD RAM reply");
+            if (data) reply.copy(data, offset);
+        }
+        return data;
+    }
+
     return {
         architecture: "8051",
         state: () => command(0x0437),
         halt: () => command(0x0438),
         step: () => command(0x0439),
         resume: () => command(0x043a),
+        async readRegisters() {
+            const reply = await request(0x043b);
+            if (reply.length !== 16) throw new Error("Invalid N76E003 OCD register reply");
+            return { pc: reply.readUInt16LE(0),
+                ...Object.fromEntries(OCD_BYTE_REGISTERS.map((name, i) => [name, reply[i + 2]])) };
+        },
+        async writeRegister(name, value) {
+            const index = OCD_BYTE_REGISTERS.indexOf(name);
+            if (index < 0 || !Number.isInteger(value) || value < 0 || value > 255) {
+                throw new RangeError("Invalid writable N76E003 byte register or value");
+            }
+            if ((await request(0x043e, Buffer.of(index, value))).length) {
+                throw new Error("Invalid N76E003 register write reply");
+            }
+        },
+        readMemory: (space, address, count) => ram(space, address, count),
+        async writeMemory(space, address, bytes) {
+            if (!Buffer.isBuffer(bytes)) throw new TypeError("Expected N76E003 RAM bytes");
+            await ram(space, address, bytes.length, bytes);
+        },
         async close() {
             if (!active) return;
             active = false;

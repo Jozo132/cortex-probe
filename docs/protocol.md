@@ -48,6 +48,10 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `0438` | OCD_HALT | empty | OCD state after halt |
 | `0439` | OCD_STEP | empty | OCD state after stepping one instruction from halt |
 | `043A` | OCD_RESUME | empty | OCD state after resume |
+| `043B` | OCD_READ_REGS | empty | `PC:u16 PSW:u8 SP:u8 B:u8 ACC:u8 DPL:u8 DPH:u8 R0–R7:8 bytes` |
+| `043C` | OCD_READ_RAM | `space:u8 address:u16 count:u8` | `count` bytes |
+| `043D` | OCD_WRITE_RAM | `space:u8 address:u16 count:u8` then `count` bytes | empty |
+| `043E` | OCD_WRITE_REG | `register:u8 value:u8` | empty |
 | `0500` | TIMING_START | 1-16 increasing `offset_us:u32` values in 0-1000000 | empty; schedules internal ticks with a 1000 us lead |
 | `0501` | TIMING_READ | empty | `total:u8 completed:u8` followed by `completed` pairs of `scheduled_us:u64 serviced_us:u64` |
 | `0502` | TIMING_CANCEL | empty | empty; discards the internal schedule and results |
@@ -76,6 +80,8 @@ The `nuvotonIcp` capability advertises N76E003 programming over Master. ICP_BEGI
 For a separate reset after leaving ICP, enter Observe and use `probe.gpio.resetNuvoton()`. The probe claims only the fixture's RST pin, checks that the input is passive and high, drives it low for 1 ms, then releases it. DAT and CLK stay passive during this operation.
 
 The `nuvotonOcd` capability enables run control on the same saved Nuvoton fixture. OCD_BEGIN reads the target identity and CONFIG through ICP and requires OCDEN to be enabled and the target to be unlocked. Successful entry uses a PIO state machine and DMA for the fast clock and data turnaround. The OCD state reply is `halted:u8 pc:u16`. A running reply has both fields zero. Release sends the native OCD exit clocks and the slow ICP exit key, then returns the pins to passive input. The Node SDK exposes the session through `openN76e003Ocd(probe)`.
+
+Register and RAM operations require a halted core. Byte register indices run from PSW at 0 through R7 at 13, in the order of the byte fields of OCD_READ_REGS. PC is read through the state and register commands. RAM space indices 0, 1, and 2 select DATA (128 bytes), IDATA (256 bytes), and XDATA (768 bytes). RAM commands accept 1–16 bytes and the SDK chunks longer transfers. The native driver preserves ACC and any indirect address register used by a transfer.
 
 The `wchSwioArdulink` capability exposes the same SDI backend to minichlink through CDC port B (Tunnel). Ardulink uses `?` for synchronization, `p` to attach, `P` to release, `r <address>` for a 4-byte little-endian read, and `w <address> <u32 LE>` for a write. Successful synchronization, attach, release and write commands return `+`. The fixture has fixed target power. Only one transport may own SWIO at a time. Tunnel transfers renew a 30-second inactivity lease. Closing Tunnel, Master RELEASE or STOP, USB unmount, or lease expiry releases the bus. Master can query status while Tunnel owns SWIO. Its disconnect leaves Tunnel ownership in place. Tunnel software loopback remains available under a Master Observe lease.
 
