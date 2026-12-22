@@ -4,9 +4,12 @@ import { CortexProbe } from "../src/index.js";
 import { withNuLinkN76e003 } from "../src/debug/nulink.js";
 import { decodeNuLinkCapture } from "../src/debug/nulink-capture.js";
 
-const [output, serial] = process.argv.slice(2);
-if (!output || process.argv.length > 4) {
-    throw new Error("Usage: node host/cli/nulink-capture.js <report.json> [probe-serial]");
+const args = process.argv.slice(2);
+const extendedEntry = args[0] === "--extended-entry";
+if (extendedEntry) args.shift();
+const [output, serial] = args;
+if (!output || args.length > 2) {
+    throw new Error("Usage: node host/cli/nulink-capture.js [--extended-entry] <report.json> [probe-serial]");
 }
 
 const probe = await CortexProbe.connect({ serial });
@@ -20,6 +23,9 @@ try {
         new Set(Object.values(pins)).size !== 3) throw new Error("Invalid Nuvoton fixture pins");
     const mask = Object.values(pins).reduce((bits, pin) => bits | 1 << pin, 0);
     await probe.safety.observe(15000);
+    if (extendedEntry && (await probe.capture.limits()).capacityWords < 32768) {
+        throw new Error("Extended entry capture requires a probe built with PROBE_CAPTURE_WORDS=32768");
+    }
 
     async function readCapture() {
         if (!current) return;
@@ -32,6 +38,7 @@ try {
             const samples = [];
             if (status.state === "done") {
                 for (let offset = 0; offset < status.count; offset += 64) {
+                    if (offset > 0 && offset % 8192 === 0) await probe.safety.keepalive();
                     const block = await probe.capture.readPacked(offset, Math.min(64, status.count - offset));
                     for (let index = 0; index < block.length; index += 4) samples.push(block.readUInt32LE(index));
                 }
@@ -62,11 +69,13 @@ try {
                 if (![0xe2, 0xd1, 0xd2, 0xd3, 0xd8, 0xb0, 0xb7].includes(opcode)) return;
                 await probe.safety.keepalive();
                 const trigger = { pin: pins.clk, edge: "rising" };
-                const slowControl = opcode === 0xe2 &&
-                    (payload.readUInt32LE(4) !== 3 || payload.readUInt32LE(8) !== 0) &&
-                    (payload.readUInt32LE(4) !== 6 || payload.readUInt32LE(8) !== 0);
-                const hz = slowControl ? 250000 : 10000000;
-                await probe.capture.start({ hz, count: 4096, mask, width: 32, mode: 1, pin: trigger.pin });
+                const reset = opcode === 0xe2 ? payload.readUInt32LE(4) : null;
+                const mode = opcode === 0xe2 ? payload.readUInt32LE(8) : null;
+                const slowControl = opcode === 0xe2 && (mode !== 0 || (reset !== 3 && reset !== 6));
+                const longWindow = extendedEntry && reset === 5 && mode === 0;
+                const hz = longWindow ? 4000000 : slowControl ? 250000 : 10000000;
+                const count = longWindow ? 32768 : 4096;
+                await probe.capture.start({ hz, count, mask, width: 32, mode: 1, pin: trigger.pin });
                 current = { requestIndex: usb.length, payload: payload.toString("hex"), trigger,
                     gapUs: slowControl ? 250 : 5.5 };
             },
