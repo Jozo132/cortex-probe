@@ -22,3 +22,36 @@ Offline checks exercise saved fixture validation, the ICP gate and failed-attach
 ## Expanded GPIO fixture, 2026-12-22
 
 Applied `host/targets/n76e003-at20-gpio.json` to the same probe and confirmed DID `3650`, CID `da`, and CONFIG `ff fe ff ff ff`. GP2 shares the P0.2/ICPCK net with GP17 and remained passive. The fixture denied a capture request for GP2. GP15–17 were passive after release. The GPIO bench images only replaced the first APROM page. The 22-byte toggle image matched after reopening ICP. GP4 sampled high in 140 of 140 observations of the toggle image and 32 of 32 observations each for the static-low and static-high images. The packed capture path returned 16,000 high samples and zero transitions on GP4 at a nominal 10 kHz, with no overflow. RST sampled high and the probe's GP4 was passive. The observed level could not distinguish the three images, so application execution after ICP exit and the GPIO path remain inconclusive. The target was left with the toggle image.
+
+## Full GPIO output walk, 2026-12-22
+
+Programmed a 249-byte 8051 image over two APROM pages. The image sets the 16 wired GPIOs as push-pull outputs, with P0.2 and P1.6 in quasi-bidirectional mode to limit contention at ICP entry. It repeats an all-high marker, an all-low control, and one high output at a time in the order below. Probe drive remained off during capture. Separate passive policies observed the shared P0.2 wire at GP2 and at GP17. Each capture used `probe.capture.start` with 4,096 32-bit samples, nominal 10 kHz and a mask for the connected pins. The original ICP fixture was restored after capture.
+
+The initial image SHA-256 was `e8cf53da35de50bf36f4b14eb28af3a65cda27c4d4569a40ac7697eb76f3260f`. Both capture windows directly after the original ICP exit and both windows after a separate reset attempt were static. After an operator-confirmed 3.3 V power cycle, both capture windows matched all 18 expected frames in order across four full cycles per window, with zero frame mismatches and no reported overflow. The full interior frame dwells measured 51–52 nominal sample intervals. The 100 µs sample spacing defines the edge quantization. Absolute clock error was not measured independently.
+
+| Probe | AT20 pad | Target signal | Observed capability |
+| --- | ---: | --- | --- |
+| GP0 | 20 | P0.4 | High and low GPIO output |
+| GP1 | 19 | P0.3 | High and low GPIO output |
+| GP2 | 18 | P0.2 / ICPCK | High and low on shared net |
+| GP3 | 17 | P0.1 | High and low GPIO output |
+| GP4 | 16 | P0.0 | High and low GPIO output |
+| GP5 | 15 | P1.0 | High and low GPIO output |
+| GP6 | 14 | P1.1 | High and low GPIO output |
+| GP7 | 13 | P1.2 | High and low GPIO output |
+| GP8 | 12 | P1.3 | High and low GPIO output |
+| GP9 | 11 | P1.4 | High and low GPIO output |
+| GP10 | 10 | P1.5 | High and low GPIO output |
+| GP11 | 6 | P1.7 | High and low GPIO output |
+| GP12 | 5 | P3.0 | High and low GPIO output |
+| GP13 | 3 | P0.7 / UART0 RX | High and low GPIO output |
+| GP14 | 2 | P0.6 / UART0 TX | High and low GPIO output |
+| GP15 | 4 | nRST | Reset pulse and observed sequence restart |
+| GP16 | 8 | P1.6 / ICPDA | High and low GPIO output and ICP transfers |
+| GP17 | 18 | P0.2 / ICPCK | High and low on shared net and ICP transfers |
+
+On probe build `n76e003-gpio-bench`, `OPEN_DRAIN_RESET` during Observe rejected GP17 and pulsed the configured GP15 line. During a live output capture, GP15 read high before the pulse, low immediately after the command, and high after settling with the pin passive. The all-high start marker arrived out of phase and the expected sequence resumed. A separate host-side poll saw RST high about 11 ms after command completion. This is a USB-polled observation of reset settling. GPIO input modes, UART transfers, debugger run control and emulator agreement remain open.
+
+Probe build `n76e003-gpio-exit` waits for the sampled RST rise before timing the ICP exit sequence. Verified its UF2 with USB BOOTSEL readback. The UF2 SHA-256 was `d8108f554deda1b27ee4234c71561f331b6da7ca5b4d12531160cb3712c1092d`. The 250-byte target image appends a nonexecuted `a5` to the 249-byte image to force a flash rewrite. Its SHA-256 was `f85a63fb1d850e40777c761caebdca515a6ce0c293aa00bb9decb045b62b8506`. Program and verify completed with `cortex-probe --serial CF6088FCDF03D1A3 program build/n76e003/gpio-walk/walk-rewrite.bin --native --region aprom`. APROM started directly after release without another power cycle. Each of the two alias captures contained 81 ordered stable frames and four complete 18-frame rounds with zero mismatches.
+
+Repeated the full walk after explicit release, STOP with RECOVER, a 500 ms lease expiry, and Master disconnect. All eight captures passed at nominal 10 kHz with 81 ordered stable frames per capture and zero frame mismatches. Pin status confirmed GP0–17 were input-enabled, with output and both pulls disabled and zero owners before each pair of captures. The saved ICP fixture is active and the 250-byte walking image is installed on the target.

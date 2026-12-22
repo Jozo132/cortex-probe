@@ -36,6 +36,15 @@ static void reset_level(bool high) {
     gpio_set_dir(icp.reset, high ? GPIO_IN : GPIO_OUT);
 }
 
+static bool wait_reset_high(void) {
+    uint64_t deadline = time_us_64() + 50000;
+    while (!gpio_get(icp.reset)) {
+        if (time_us_64() >= deadline) return false;
+        tight_loop_contents();
+    }
+    return true;
+}
+
 static void pulse(unsigned low_us, unsigned high_us) {
     busy_wait_us_32(low_us);
     gpio_put(icp.clock, true);
@@ -98,6 +107,7 @@ static void program_bytes(uint32_t address, const uint8_t *bytes, unsigned count
 
 static void leave_icp(void) {
     reset_level(true);
+    if (!wait_reset_high()) return;
     busy_wait_us_32(5000);
     reset_level(false);
     busy_wait_us_32(10000);
@@ -106,7 +116,7 @@ static void leave_icp(void) {
     gpio_set_dir(icp.data, GPIO_IN);
     gpio_set_dir(icp.clock, GPIO_IN);
     reset_level(true);
-    busy_wait_us_32(1000);
+    if (wait_reset_high()) busy_wait_us_32(1000);
 }
 
 void probe_nuvoton_icp_release(probe_resources *resources) {

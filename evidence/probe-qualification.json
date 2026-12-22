@@ -39,6 +39,21 @@
             "reset": ["inconclusive", "RST released and ICP reattached. The application execution signature was not observed"],
             "release": ["observed", "All three pins returned passive after release, STOP, lease expiry and Master disconnect"]
           }
+        },
+        {
+          "id": "n76e003at20-expanded",
+          "target": "n76e003",
+          "fixture": "Expanded AT20 GPIO fixture with GP2 and GP17 sharing P0.2",
+          "build": "n76e003-gpio-exit",
+          "date": "2026-12-22",
+          "report": "evidence/n76e003/native-icp.md#full-gpio-output-walk-2026-12-22",
+          "results": {
+            "attach": ["observed", "DID 0x3650 and CID 0xda with the expanded harness"],
+            "transfer": ["observed", "Programming, CONFIG inspection and verified readback of walking-one application"],
+            "flash": ["limited", "Two APROM pages verified in this fixture"],
+            "reset": ["observed", "Separate RST pulse restarted a live sequence. The revised ICP exit also started all 16 GPIO output signatures without a cold boot"],
+            "release": ["observed", "All probe pins passive and the full GPIO sequence running after release, STOP, 500 ms expiry and Master disconnect"]
+          }
         }
       ]
     },

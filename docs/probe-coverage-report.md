@@ -11,6 +11,7 @@ Requested clock rates and host latency belong in functional results. Electrical 
 | Path and target | Attach and identify | Protocol transfers or TAP scans | Halt, resume and step | Core registers | Target memory | Breakpoints and watchpoints | Program and verify | Target reset | Release and reconnect | Electrical timing |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [N76E003AT20 · Nuvoton ICP via Master CDC](#master-nuvoton-icp-n76e003at20) | Observed | Observed | N/E | N/E | Limited | N/E | Observed | Inconclusive | Observed | Open |
+| [N76E003AT20 · Nuvoton ICP via Master CDC](#master-nuvoton-icp-n76e003at20-expanded) | Observed | Observed | N/E | N/E | Open | N/E | Limited | Observed | Observed | Open |
 | [STM32F103C8 · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-profile-a-f103) | Observed | Observed | Limited | Limited | Observed | N/E | Limited | Limited | Observed | Open |
 | [MM32F0010 · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-isolated-mm32) | Observed | Limited | Limited | Open | Observed | N/E | Limited | Limited | Open | Open |
 | [STM32F103C8 · Arm SWD via CMSIS-DAP v2 with OpenOCD and GDB](#dap-swd-profile-a-f103) | Observed | Observed | Observed | Observed | Observed | Observed | Limited | Limited | Observed | Open |
@@ -36,6 +37,17 @@ Fixture validation, attach failure release, adapter selection, flash region and 
 - **Program and verify** · Observed. Whole-chip erase, CONFIG write and full APROM and LDROM readback
 - **Target reset** · Inconclusive. RST released and ICP reattached. The application execution signature was not observed
 - **Release and reconnect** · Observed. All three pins returned passive after release, STOP, lease expiry and Master disconnect
+
+<a id="master-nuvoton-icp-n76e003at20-expanded"></a>
+#### N76E003AT20 · Expanded AT20 GPIO fixture with GP2 and GP17 sharing P0.2
+
+2026-12-22 · Build `n76e003-gpio-exit` · [Bench record](../evidence/n76e003/native-icp.md#full-gpio-output-walk-2026-12-22)
+
+- **Attach and identify** · Observed. DID 0x3650 and CID 0xda with the expanded harness
+- **Protocol transfers or TAP scans** · Observed. Programming, CONFIG inspection and verified readback of walking-one application
+- **Program and verify** · Limited. Two APROM pages verified in this fixture
+- **Target reset** · Observed. Separate RST pulse restarted a live sequence. The revised ICP exit also started all 16 GPIO output signatures without a cold boot
+- **Release and reconnect** · Observed. All probe pins passive and the full GPIO sequence running after release, STOP, 500 ms expiry and Master disconnect
 
 ### Arm SWD via Master CDC and host SWD memory/programmer
 
@@ -232,4 +244,4 @@ Offline suite links may cover only profile selection or selected behavior. A ben
 
 | Target | Native C | WASM | Native probe bench evidence |
 | --- | --- | --- | --- |
-| N76E003AT20 | — | — | [Master CDC](#master-nuvoton-icp-n76e003at20) |
+| N76E003AT20 | — | — | [Master CDC](#master-nuvoton-icp-n76e003at20) · [Master CDC](#master-nuvoton-icp-n76e003at20-expanded) |
