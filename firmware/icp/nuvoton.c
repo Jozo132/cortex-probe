@@ -111,7 +111,7 @@ static void program_bytes(uint32_t address, const uint8_t *bytes, unsigned count
     for (unsigned i = 0; i < count; ++i) write_byte(bytes[i], i + 1 == count, 25, 5);
 }
 
-static uint32_t ocd_commands[256];
+static uint32_t ocd_commands[512];
 static unsigned ocd_command_count;
 
 /* OUT EXEC takes one cycle and executes the embedded instruction on the next. */
@@ -168,7 +168,7 @@ static void ocd_prepare(uint8_t selector, uint16_t payload, unsigned read_bits, 
     if (ocd_command_count & 1u) ocd_emit(pio_encode_nop());
 }
 
-static uint32_t ocd_run(unsigned read_bits, bool initial_clock) {
+static uint32_t ocd_run(unsigned read_bits, bool initial_clock, bool end_clock) {
     PIO pio = icp.wire.pio;
     if (!pio) return UINT32_MAX;
     unsigned sm = icp.wire.sms[0], channel = icp.wire.channels[0];
@@ -204,7 +204,7 @@ static uint32_t ocd_run(unsigned read_bits, bool initial_clock) {
     pio_sm_set_enabled(pio, sm, false);
     if (dma_channel_is_busy(channel)) dma_channel_abort(channel);
     gpio_set_dir(icp.data, GPIO_IN);
-    gpio_put(icp.clock, true);
+    gpio_put(icp.clock, end_clock);
     gpio_set_function(icp.data, GPIO_FUNC_SIO);
     gpio_set_function(icp.clock, GPIO_FUNC_SIO);
     return result;
@@ -212,12 +212,12 @@ static uint32_t ocd_run(unsigned read_bits, bool initial_clock) {
 
 static uint32_t ocd_read(uint8_t selector, unsigned count) {
     ocd_prepare(selector, 0, count, false);
-    return ocd_run(count, true);
+    return ocd_run(count, true, true);
 }
 
 static bool ocd_control(uint16_t payload) {
     ocd_prepare(0x4a, payload, 0, false);
-    return ocd_run(0, true) == 0;
+    return ocd_run(0, true, true) == 0;
 }
 
 static bool claim_ocd_wire(probe_resources *resources) {
@@ -226,12 +226,7 @@ static bool claim_ocd_wire(probe_resources *resources) {
     return probe_pio_dma_claim(resources, &icp.wire, OCD_PIO_OWNER, &program, 1, 1, NULL, 0);
 }
 
-static void leave_icp(void) {
-    reset_level(true);
-    if (!wait_reset_high()) return;
-    busy_wait_us_32(5000);
-    reset_level(false);
-    busy_wait_us_32(10000);
+static void send_icp_exit(void) {
     send_bits(0xf78f0u, 24, ENTRY_US);
     busy_wait_us_32(500);
     gpio_set_dir(icp.data, GPIO_IN);
@@ -240,16 +235,50 @@ static void leave_icp(void) {
     if (wait_reset_high()) busy_wait_us_32(1000);
 }
 
+static void leave_icp(void) {
+    reset_level(true);
+    if (!wait_reset_high()) return;
+    busy_wait_us_32(5000);
+    reset_level(false);
+    busy_wait_us_32(10000);
+    send_icp_exit();
+}
+
+static void leave_ocd(void) {
+    ocd_control(0x003);
+    gpio_put(icp.clock, false);
+    gpio_put(icp.data, false);
+    gpio_set_dir(icp.data, GPIO_OUT);
+    uint64_t guard_end = time_us_64() + 2000;
+
+    // The adapter clocks four 24-bit groups before asserting reset for the slow key.
+    ocd_command_count = 0;
+    ocd_emit(pio_encode_set(pio_pins, 0));
+    ocd_emit(pio_encode_set(pio_pindirs, 1));
+    for (unsigned bit = 0; bit < 96; ++bit) {
+        ocd_emit(pio_encode_set(pio_pins, bit >= 48));
+        ocd_hold(false, bit && bit % 24 == 0 ? 54 : 34);
+        ocd_hold(true, 21);
+    }
+    ocd_emit(pio_encode_set(pio_pins, 0) | pio_encode_sideset_opt(1, 0));
+    ocd_emit(pio_encode_push(false, true));
+    if (ocd_command_count & 1u) ocd_emit(pio_encode_nop());
+    while (time_us_64() < guard_end) tight_loop_contents();
+    ocd_run(0, false, false);
+
+    gpio_put(icp.data, false);
+    gpio_set_dir(icp.data, GPIO_OUT);
+    busy_wait_us_32(8);
+    reset_level(false);
+    busy_wait_us_32(10000);
+    send_icp_exit();
+}
+
 void probe_nuvoton_icp_release(probe_resources *resources) {
     if (!icp.active) return;
-    if (icp.ocd) {
-        ocd_control(0x003);
-        busy_wait_us_32(3000);
-        // PIO leaves the debug clock high. The slow exit key needs its first rising edge.
-        gpio_put(icp.clock, false);
-    }
+    if (icp.ocd) leave_ocd();
+    else if (icp.entered) leave_icp();
     probe_pio_dma_release(resources, &icp.wire);
-    if (icp.entered) leave_icp();
     const uint8_t pins[] = {icp.data, icp.clock, icp.reset};
     for (unsigned i = 0; i < sizeof pins; ++i) {
         gpio_set_dir(pins[i], GPIO_IN);
@@ -363,7 +392,7 @@ static uint16_t begin_ocd(probe_resources *resources, uint8_t config, uint8_t *r
     icp.ocd = true;
     gpio_pull_down(icp.data);
     // Qualify entry with a halted state and valid PC after the setup transaction.
-    if (ocd_run(8, false) == UINT32_MAX) return STATUS_ICP_NO_RESPONSE;
+    if (ocd_run(8, false, true) == UINT32_MAX) return STATUS_ICP_NO_RESPONSE;
     busy_wait_us_32(900);
     if (!ocd_control(0x033)) return STATUS_ICP_NO_RESPONSE;
     busy_wait_us_32(10);
