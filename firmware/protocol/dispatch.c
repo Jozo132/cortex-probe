@@ -657,19 +657,21 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 enum { RESET_OWNER = 21, RESET_PIN = 15, ENABLE_PIN = 14, BOOT_PIN = 13 };
                 bool loader = request->size == 2 && request->payload[1] == 1;
                 uint8_t pin = request->size ? request->payload[0] : 0;
-                if ((request->size != 1 && !loader) || (pin != RESET_PIN && pin != ENABLE_PIN) ||
-                    (loader && pin != RESET_PIN)) {
+                bool icp_reset = state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP;
+                if ((request->size != 1 && !loader) || (icp_reset ? loader || pin > 17 :
+                    (pin != RESET_PIN && pin != ENABLE_PIN) || (loader && pin != RESET_PIN))) {
                     status = STATUS_INVALID;
                     break;
                 }
                 const probe_claim claims[] = {{RES_GPIO, pin, true}, {RES_GPIO, BOOT_PIN, true}};
                 uint32_t mask = (1u << pin) | (loader ? 1u << BOOT_PIN : 0u);
+                bool allowed = icp_reset ? pin == state->pinout_reset :
+                    !(mask & fixture_debug_pins(state)) &&
+                    !memcmp(state->pinout, "esp01-uart", sizeof "esp01-uart") &&
+                    probe_get16(state->pinout + PINOUT_NAME_BYTES + 2 * pin) == (pin == RESET_PIN ? 7 : 6) &&
+                    (!loader || probe_get16(state->pinout + PINOUT_NAME_BYTES + 2 * BOOT_PIN) == 5);
                 if (!state->open_drain_reset) status = STATUS_UNSUPPORTED;
-                else if (session->mode != PROBE_OBSERVE || session->dap_owned || state->pinout_outputs ||
-                         (mask & fixture_debug_pins(state)) ||
-                         memcmp(state->pinout, "esp01-uart", sizeof "esp01-uart") ||
-                         probe_get16(state->pinout + PINOUT_NAME_BYTES + 2 * pin) != (pin == RESET_PIN ? 7 : 6) ||
-                         (loader && probe_get16(state->pinout + PINOUT_NAME_BYTES + 2 * BOOT_PIN) != 5))
+                else if (session->mode != PROBE_OBSERVE || session->dap_owned || state->pinout_outputs || !allowed)
                     status = STATUS_DENIED;
                 else if (!probe_claim_resources(&session->resources, RESET_OWNER, claims, loader ? 2 : 1))
                     status = STATUS_CONFLICT;

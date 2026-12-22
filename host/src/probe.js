@@ -569,6 +569,14 @@ export class CortexProbe extends EventEmitter {
     };
 
     gpio = {
+        /** Pulse the configured Nuvoton ICP RST line low under an Observe lease. */
+        resetNuvoton: async () => {
+            const fixture = await this.system.getFixture();
+            if (fixture.protocol !== "nuvoton-icp" || fixture.resetPin == null) {
+                throw new Error("A Nuvoton ICP fixture with a reset pin is required");
+            }
+            await this.request(0x0126, Buffer.of(fixture.resetPin));
+        },
         /** Pulse ESP-01 RST or EN low under its runtime fixture policy. */
         resetEsp01: async ({ loader = false, enable = false } = {}) => {
             if (loader && enable) throw new RangeError("ROM entry requires the RST route");

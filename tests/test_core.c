@@ -512,6 +512,11 @@ static uint16_t mock_icp(probe_session *session, uint8_t data, uint8_t clock, ui
     return STATUS_ICP_NO_RESPONSE;
 }
 
+static bool mock_fixture_reset(uint8_t pin, bool loader) {
+    assert(pin == 15 && !loader);
+    return true;
+}
+
 static void check_fixture_dispatch(void) {
     probe_state state = {.runtime_pinout = true,
                          .pinout_routes = policy_routes,
@@ -579,6 +584,15 @@ static void check_fixture_dispatch(void) {
     assert(dispatch(&state, CMD_ICP_READ, NULL, 0) == STATUS_DENIED);
     assert(dispatch(&state, CMD_ICP_BEGIN, icp_watchdog, sizeof icp_watchdog) == STATUS_ICP_NO_RESPONSE);
     assert(state.session.mode == PROBE_REPLAY);
+
+    state.open_drain_reset = mock_fixture_reset;
+    const uint8_t reset_pin[] = {15}, clock_pin[] = {17}, loader[] = {15, 1};
+    assert(dispatch(&state, CMD_OPEN_DRAIN_RESET, reset_pin, sizeof reset_pin) == STATUS_DENIED);
+    assert(probe_authorize(&state.session, PROBE_OBSERVE, 1000, 0));
+    assert(dispatch(&state, CMD_OPEN_DRAIN_RESET, clock_pin, sizeof clock_pin) == STATUS_DENIED);
+    assert(dispatch(&state, CMD_OPEN_DRAIN_RESET, loader, sizeof loader) == STATUS_INVALID);
+    assert(!dispatch(&state, CMD_OPEN_DRAIN_RESET, reset_pin, sizeof reset_pin));
+    assert(!state.session.resources.driver[15]);
 }
 
 static void check_swio_dispatch(void) {
