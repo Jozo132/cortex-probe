@@ -18,6 +18,8 @@ static bool jtag_active;
 static uint8_t swdio_pin = 16, swclk_pin = 17;
 static uint32_t active_half_period_us = 2, active_pio_hz;
 static uint32_t routed_outputs;
+static probe_session *open_harness_session;
+static uint32_t open_harness_mask;
 static uint8_t receiver_gpio[PINOUT_CHANNELS];
 static probe_receiver_policy receiver_policy;
 static uint8_t receiver_policy_pads[2 * PINOUT_CHANNELS];
@@ -69,6 +71,8 @@ bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint32_t outputs, const
     swclk_pin = clock;
     routed_outputs = outputs;
     routed_policy = use_policy;
+    open_harness_session = NULL;
+    open_harness_mask = 0;
     return true;
 }
 
@@ -223,6 +227,20 @@ void probe_swd_master_reset(void) {
     probe_swd_lease_reset(&lease);
     probe_swd_pio_end();
     probe_jtag_pio_end();
+    open_harness_session = NULL;
+    open_harness_mask = 0;
+}
+
+bool probe_swd_master_open_harness(probe_session *session, uint32_t mask) {
+    if (!mask) {
+        open_harness_session = NULL;
+        open_harness_mask = 0;
+        return true;
+    }
+    if (!session || lease.controller || (mask & ~routed_outputs)) return false;
+    open_harness_session = session;
+    open_harness_mask = mask;
+    return true;
 }
 
 static bool memory_read32(uint32_t address, uint32_t *value) {
@@ -239,9 +257,10 @@ static bool memory_read32(uint32_t address, uint32_t *value) {
 #endif
 
 bool PROBE_TIME_CRITICAL(probe_swd_master_encoder_lease)(probe_session *session, uint64_t now) {
-    return session && !jtag_active && lease.session == session && lease.owner == PROBE_SWD_OWNER_MASTER &&
-           !session->stopped && !session->dap_owned && session->mode == PROBE_COOPERATIVE &&
-           !probe_deadline_reached(session, now);
+    bool owned = (lease.session == session && lease.owner == PROBE_SWD_OWNER_MASTER && !jtag_active) ||
+                 (open_harness_session == session && open_harness_mask != 0);
+    return session && owned && !session->stopped && !session->dap_owned &&
+           session->mode == PROBE_COOPERATIVE && !probe_deadline_reached(session, now);
 }
 
 static bool memory_prepare(void) {
@@ -256,14 +275,17 @@ static bool receiver_read(void *context, uint32_t address, uint32_t *value) {
     return memory_read32(address, value);
 }
 
-// Only explicit receiver policies can authorize autonomous output.
+// Only explicit receiver policies or an active open-harness grant can authorize autonomous output.
 bool PROBE_TIME_CRITICAL(probe_swd_master_stream_grant)(probe_session *session, uint32_t mask) {
+    if (open_harness_session == session && mask && !(mask & ~open_harness_mask)) return true;
     return routed_policy && lease.session == session && mask && !(mask & ~routed_outputs);
 }
 
 bool probe_swd_master_routed_inputs(probe_session *session, uint32_t mask, uint64_t now) {
     uint32_t chip, flash, locks[2], modes[4];
-    if (!mask || (mask & ~routed_outputs) || !probe_swd_master_encoder_lease(session, now) || !memory_prepare()) return false;
+    if (!mask || (mask & ~routed_outputs) || !probe_swd_master_encoder_lease(session, now)) return false;
+    if (open_harness_session == session && !(mask & ~open_harness_mask)) return true;
+    if (!memory_prepare()) return false;
     if (routed_policy) return probe_receiver_policy_check(&receiver_policy, mask, receiver_read, NULL);
     if (
         !memory_read32(0xe0042000u, &chip) || (chip & 0xfffu) != 0x410u ||

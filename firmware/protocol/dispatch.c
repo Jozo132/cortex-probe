@@ -500,6 +500,26 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     reply->packet.size = 2;
                 }
                 break;
+            case CMD_OPEN_HARNESS_GRANT:
+                if (!state->runtime_pinout || !state->open_harness_grant) {
+                    status = STATUS_UNSUPPORTED;
+                } else if (request->size == 0) {
+                    state->open_harness_grant(session, 0);
+                } else if (request->size != 8) {
+                    status = STATUS_INVALID;
+                } else {
+                    uint32_t mask = probe_get32(request->payload);
+                    uint32_t watchdog_ms = probe_get32(request->payload + 4);
+                    if (!mask || (mask & ~state->pinout_outputs)) {
+                        status = STATUS_INVALID;
+                    } else if (!probe_authorize_swd(session, watchdog_ms, now)) {
+                        status = STATUS_DENIED;
+                    } else if (!state->open_harness_grant(session, mask)) {
+                        probe_release_state(state);
+                        status = STATUS_CONFLICT;
+                    }
+                }
+                break;
             case CMD_PINOUT_SET:
             case CMD_PINOUT_GET:
             case CMD_PINOUT_ROUTES_SET:

@@ -7,6 +7,7 @@
 uint16_t probe_swd_master_command(probe_session *session, const probe_packet *request,
                                   uint8_t *data, uint32_t *size, uint64_t now);
 bool probe_swd_master_swap_active(probe_session *session, uint64_t now);
+bool probe_swd_master_open_harness(probe_session *session, uint32_t mask);
 void probe_swd_master_reset(void);
 bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint32_t outputs, const uint8_t *pads);
 bool probe_swd_master_receiver_policy(const uint8_t *data, size_t size, const uint8_t *pads);

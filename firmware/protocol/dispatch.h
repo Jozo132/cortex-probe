@@ -33,6 +33,7 @@ enum {
     CMD_FIXTURE_SET,
     CMD_FIXTURE_GET,
     CMD_AUTO_SWAP,
+    CMD_OPEN_HARNESS_GRANT,
     CMD_SWD_BEGIN = 0x0400,
     CMD_SWD_SELECT,
     CMD_SWD_TRANSFER,
@@ -193,6 +194,7 @@ typedef struct {
     size_t (*cpu_activity)(uint8_t *data);
     uint16_t (*capture_command)(probe_resources *, const probe_packet *, uint8_t *, size_t, uint32_t *);
     bool (*swd_swap_active)(probe_session *, uint64_t);
+    bool (*open_harness_grant)(probe_session *, uint32_t mask);
     uint16_t (*swd_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     uint16_t (*swio_command)(probe_session *, uint8_t, const probe_packet *, uint8_t *, uint32_t *);
     uint16_t (*icp_command)(probe_session *, uint8_t, uint8_t, uint8_t, const probe_packet *, uint8_t *, uint32_t *);
