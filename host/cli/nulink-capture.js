@@ -1,0 +1,81 @@
+import { writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import { CortexProbe } from "../src/index.js";
+import { withNuLinkN76e003 } from "../src/debug/nulink.js";
+import { decodeNuLinkCapture } from "../src/debug/nulink-capture.js";
+
+const [output, serial] = process.argv.slice(2);
+if (!output || process.argv.length > 4) {
+    throw new Error("Usage: node host/cli/nulink-capture.js <report.json> [probe-serial]");
+}
+
+const probe = await CortexProbe.connect({ serial });
+const usb = [], logic = [];
+let current;
+try {
+    const fixture = await probe.system.getFixture();
+    if (fixture.protocol !== "nuvoton-icp") throw new Error("Expected an active Nuvoton fixture");
+    const pins = { rst: fixture.resetPin, dat: fixture.dataPin, clk: fixture.clockPin };
+    if (!Object.values(pins).every(pin => Number.isInteger(pin) && pin >= 0 && pin < 18) ||
+        new Set(Object.values(pins)).size !== 3) throw new Error("Invalid Nuvoton fixture pins");
+    const mask = Object.values(pins).reduce((bits, pin) => bits | 1 << pin, 0);
+    await probe.safety.observe(15000);
+
+    async function readCapture() {
+        if (!current) return;
+        try {
+            let status = await probe.capture.status();
+            for (let attempt = 0; attempt < 160 && status.state === "running"; attempt++) {
+                await delay(10);
+                status = await probe.capture.status();
+            }
+            const samples = [];
+            if (status.state === "done") {
+                for (let offset = 0; offset < status.count; offset += 64) {
+                    const block = await probe.capture.readPacked(offset, Math.min(64, status.count - offset));
+                    for (let index = 0; index < block.length; index += 4) samples.push(block.readUInt32LE(index));
+                }
+            }
+            const decoded = decodeNuLinkCapture(samples, { pins, sampleHz: status.sampleHz,
+                trigger: current.trigger, gapUs: current.gapUs });
+            logic.push({ ...current, status: { ...status, armedUs: status.armedUs.toString() }, samples, ...decoded });
+        } finally {
+            current = undefined;
+            await probe.capture.cancel();
+        }
+    }
+
+    try {
+        await withNuLinkN76e003(async target => {
+            await target.halt();
+            await target.readRegisters();
+            await target.readMemory("CODE", 0, 8);
+            for (let count = 0; count < 4; count++) await target.step();
+            await target.resume();
+            await target.state();
+            await target.resetAndHalt();
+            await target.resume();
+        }, {
+            trace(event) { usb.push(event); },
+            async beforeReport({ opcode, payload }) {
+                await readCapture();
+                if (![0xe2, 0xd1, 0xd2, 0xd3, 0xd8, 0xb0, 0xb7].includes(opcode)) return;
+                await probe.safety.keepalive();
+                const trigger = { pin: pins.clk, edge: "rising" };
+                const slowControl = opcode === 0xe2 &&
+                    (payload.readUInt32LE(4) !== 3 || payload.readUInt32LE(8) !== 0) &&
+                    (payload.readUInt32LE(4) !== 6 || payload.readUInt32LE(8) !== 0);
+                const hz = slowControl ? 250000 : 10000000;
+                await probe.capture.start({ hz, count: 4096, mask, width: 32, mode: 1, pin: trigger.pin });
+                current = { requestIndex: usb.length, payload: payload.toString("hex"), trigger,
+                    gapUs: slowControl ? 250 : 5.5 };
+            },
+        });
+    } finally {
+        await readCapture();
+        await writeFile(output, JSON.stringify({ fixture, usb, logic }));
+    }
+} finally {
+    try { await probe.safety.release(); }
+    finally { await probe.close(); }
+}

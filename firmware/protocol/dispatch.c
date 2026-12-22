@@ -1015,17 +1015,22 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_STREAM_STATUS:
             case CMD_STREAM_READ:
             case CMD_STREAM_CANCEL:
+            {
+                uint32_t capture_mask = state->pinout_mask;
+                if (session->mode == PROBE_OBSERVE && state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP)
+                    capture_mask |= fixture_debug_pins(state);
                 if (!state->capture_command) {
                     status = STATUS_UNSUPPORTED;
                 } else if (session->mode != PROBE_OBSERVE && !probe_gpio_service(&state->gpio_lease, now)) {
                     status = STATUS_DENIED;
-                                } else if (state->runtime_pinout && capture_outside_pinout(request, state->pinout_mask)) {
-                                        status = STATUS_DENIED;
-                                } else {
+                } else if (state->runtime_pinout && capture_outside_pinout(request, capture_mask)) {
+                    status = STATUS_DENIED;
+                } else {
                     status = state->capture_command(&session->resources, request, reply->data,
                                                     sizeof reply->data, &reply->packet.size);
                 }
                 break;
+            }
             case CMD_TIMING_READ:
             case CMD_TIMING_CANCEL:
                 if (request->size) {

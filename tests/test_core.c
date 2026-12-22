@@ -924,6 +924,40 @@ static uint16_t mock_icp_swap_cmd(probe_session *session, uint8_t data_pin, uint
     return 0;
 }
 
+static uint16_t mock_passive_capture(probe_resources *resources, const probe_packet *request,
+                                     uint8_t *reply, size_t capacity, uint32_t *size) {
+    (void)reply;
+    (void)capacity;
+    assert(request->command == CMD_CAPTURE_START);
+    const probe_claim claim = {RES_GPIO, 17, false};
+    assert(probe_claim_resources(resources, 3, &claim, 1));
+    *size = 0;
+    return 0;
+}
+
+static void check_passive_icp_capture(void) {
+    probe_state state = {.runtime_pinout = true, .pinout_mask = 1u,
+                         .pinout_swdio = 16, .pinout_swclk = 17, .pinout_reset = 15,
+                         .debug_protocol = PROBE_DEBUG_NUVOTON_ICP,
+                         .capture_command = mock_passive_capture, .icp_command = mock_icp_swap_cmd};
+    uint8_t request[13] = {0};
+    probe_put32(request + 6, 0x38000);
+    request[10] = 1;
+    request[11] = 17;
+    request[12] = 32;
+    assert(dispatch(&state, CMD_CAPTURE_START, request, sizeof request) == STATUS_DENIED);
+    assert(probe_authorize(&state.session, PROBE_OBSERVE, 5000, 0));
+    assert(!dispatch(&state, CMD_CAPTURE_START, request, sizeof request));
+    uint8_t lease[4];
+    probe_put32(lease, 5000);
+    assert(dispatch(&state, CMD_ICP_BEGIN, lease, sizeof lease) == STATUS_DENIED);
+    probe_put32(request + 6, 0x38002);
+    assert(dispatch(&state, CMD_CAPTURE_START, request, sizeof request) == STATUS_DENIED);
+    probe_put32(request + 6, 0x38000);
+    state.debug_protocol = PROBE_DEBUG_ARM;
+    assert(dispatch(&state, CMD_CAPTURE_START, request, sizeof request) == STATUS_DENIED);
+}
+
 static void check_auto_swap(void) {
     probe_state state = {.runtime_pinout = true,
                          .pinout_swdio = 16,
@@ -1010,6 +1044,7 @@ static void check_auto_swap(void) {
 
 int main(void) {
     check_auto_swap();
+    check_passive_icp_capture();
     check_hil_dispatch();
     check_receiver_policy_dispatch();
     check_swd(false);

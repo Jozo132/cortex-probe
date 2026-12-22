@@ -15,7 +15,8 @@
     "./browser": "./dist/cortex-probe.js",
     "./replay": "./src/replay.js",
     "./targets": "./src/targets.js",
-    "./pinout": "./src/pinout.js"
+    "./pinout": "./src/pinout.js",
+    "./debug/nulink": "./src/debug/nulink.js"
   },
   "bin": {
     "cortex-probe": "./cli/cortex-probe.js"
