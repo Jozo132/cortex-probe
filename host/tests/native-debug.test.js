@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { startGdbServer } from "../src/debug/rsp.js";
 import { inspectDebugPolicy, openDebugTarget } from "../src/debug/target.js";
 import { Stm32f103Debug } from "../src/debug/stm32f103.js";
-import { N76e003Icp } from "../src/debug/n76e003.js";
+import { N76e003Icp, openN76e003Ocd } from "../src/debug/n76e003.js";
 import { ProbeError } from "../src/probe.js";
 import { FLASH_BASE, FLASH_PAGE, imagePages, programFlash } from "../src/debug/flash.js";
 
@@ -112,6 +112,30 @@ test("N76E003 writes only verified bounded pages and releases its ICP lease", as
     await target.close();
     assert.deepEqual(calls, [0x0430, 0x0431, 0x0432, 0x0433, 0x0431, 0x0431, "release"]);
     await assert.rejects(target.readMemory(0, 1), /released/);
+});
+
+test("native N76E003 run control uses OCD commands and releases its session", async () => {
+    const calls = [];
+    const probe = {
+        system: { capabilities: async () => ({ nuvotonOcd: true }) },
+        async request(command, payload) {
+            calls.push(command);
+            if (command === 0x0436) assert.equal(payload.readUInt32LE(0), 5000);
+            if (command === 0x0439) return Buffer.of(1, 0x23, 1);
+            if (command === 0x043a) return Buffer.of(0, 0, 0);
+            return Buffer.of(1, 0, 0);
+        },
+        safety: { async release() { calls.push("release"); } },
+    };
+    const target = await openN76e003Ocd(probe);
+    assert.deepEqual(await target.state(), { state: "halted", pc: 0 });
+    assert.deepEqual(await target.step(), { state: "halted", pc: 0x123 });
+    assert.deepEqual(await target.resume(), { state: "running" });
+    assert.deepEqual(await target.halt(), { state: "halted", pc: 0 });
+    await target.close();
+    await target.close();
+    await assert.rejects(target.step(), /session released/);
+    assert.deepEqual(calls, [0x0436, 0x0437, 0x0439, 0x043a, 0x0438, "release"]);
 });
 
 test("Cortex-M register and run control use the SWD memory adapter", async () => {

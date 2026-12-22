@@ -43,6 +43,11 @@ The negotiation envelope currently uses version 1. Send `NEGOTIATE` before other
 | `0433` | ICP_WRITE | `address:u16` followed by 1–128 bytes within one page | empty |
 | `0434` | ICP_CONFIG | five CONFIG bytes | empty after readback and release |
 | `0435` | ICP_ERASE_ALL | empty | empty after whole-chip erase sequence and release |
+| `0436` | OCD_BEGIN | `watchdog_ms:u32` (500–30000) | OCD state after identifying and halting the N76E003 |
+| `0437` | OCD_STATE | empty | OCD state |
+| `0438` | OCD_HALT | empty | OCD state after halt |
+| `0439` | OCD_STEP | empty | OCD state after stepping one instruction from halt |
+| `043A` | OCD_RESUME | empty | OCD state after resume |
 | `0500` | TIMING_START | 1-16 increasing `offset_us:u32` values in 0-1000000 | empty; schedules internal ticks with a 1000 us lead |
 | `0501` | TIMING_READ | empty | `total:u8 completed:u8` followed by `completed` pairs of `scheduled_us:u64 serviced_us:u64` |
 | `0502` | TIMING_CANCEL | empty | empty; discards the internal schedule and results |
@@ -69,6 +74,8 @@ The `wchSwio` capability advertises WCH SDI over Master when enabled in the acti
 The `nuvotonIcp` capability advertises N76E003 programming over Master. ICP_BEGIN claims DAT, CLK and open-drain RST, enters ICP mode and checks DID and CID. Successful ICP transfers renew the watchdog. The 18 KiB flash array starts at address zero and includes both APROM and any configured LDROM. A locked target permits identification and whole-chip erase. Erase and write have no wire acknowledgment. The host verifies touched pages and reconnects to verify the whole array after chip erase. ICP_CONFIG preserves reserved bits and validates the boot selection before writing. Status `9` means identification failed and status `10` means CONFIG readback disagreed. Both release the lease. RELEASE, STOP, watchdog expiry, Master disconnect and ROM entry also return the pins to passive input. The ICP exit sequence starts its high interval at the sampled rise of RST. It waits up to 50 ms for each release of RST and frees the pins even if an external circuit holds the line low.
 
 For a separate reset after leaving ICP, enter Observe and use `probe.gpio.resetNuvoton()`. The probe claims only the fixture's RST pin, checks that the input is passive and high, drives it low for 1 ms, then releases it. DAT and CLK stay passive during this operation.
+
+The `nuvotonOcd` capability enables run control on the same saved Nuvoton fixture. OCD_BEGIN reads the target identity and CONFIG through ICP and requires OCDEN to be enabled and the target to be unlocked. Successful entry uses a PIO state machine and DMA for the fast clock and data turnaround. The OCD state reply is `halted:u8 pc:u16`. A running reply has both fields zero. The session owns the fixture debug pins, so ICP operations require release first. The Node SDK exposes the session through `openN76e003Ocd(probe)`.
 
 The `wchSwioArdulink` capability exposes the same SDI backend to minichlink through CDC port B (Tunnel). Ardulink uses `?` for synchronization, `p` to attach, `P` to release, `r <address>` for a 4-byte little-endian read, and `w <address> <u32 LE>` for a write. Successful synchronization, attach, release and write commands return `+`. The fixture has fixed target power. Only one transport may own SWIO at a time. Tunnel transfers renew a 30-second inactivity lease. Closing Tunnel, Master RELEASE or STOP, USB unmount, or lease expiry releases the bus. Master can query status while Tunnel owns SWIO. Its disconnect leaves Tunnel ownership in place. Tunnel software loopback remains available under a Master Observe lease.
 

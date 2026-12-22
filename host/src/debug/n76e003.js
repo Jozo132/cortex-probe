@@ -110,3 +110,46 @@ export class N76e003Icp {
         await this.probe.safety.release();
     }
 }
+
+function decodeOcdState(data) {
+    if (data.length !== 3 || data[0] > 1 || (!data[0] && data.readUInt16LE(1) !== 0)) {
+        throw new Error("Invalid N76E003 OCD state");
+    }
+    return data[0] ? { state: "halted", pc: data.readUInt16LE(1) } : { state: "running" };
+}
+
+export async function openN76e003Ocd(probe, { watchdogMs = 5000 } = {}) {
+    if (!Number.isInteger(watchdogMs) || watchdogMs < 500 || watchdogMs > 30000) {
+        throw new RangeError("N76E003 OCD watchdog must be 500–30000 ms");
+    }
+    if (!(await probe.system.capabilities()).nuvotonOcd) {
+        throw new Error("The current firmware and fixture do not support native N76E003 OCD");
+    }
+    const lease = Buffer.alloc(4);
+    lease.writeUInt32LE(watchdogMs);
+    const reply = await probe.request(0x0436, lease);
+    try {
+        if (decodeOcdState(reply).state !== "halted") throw new Error("N76E003 OCD attach did not halt the target");
+    } catch (error) {
+        await probe.safety.release();
+        throw error;
+    }
+
+    let active = true;
+    async function command(opcode) {
+        if (!active) throw new Error("N76E003 OCD session released");
+        return decodeOcdState(await probe.request(opcode));
+    }
+    return {
+        architecture: "8051",
+        state: () => command(0x0437),
+        halt: () => command(0x0438),
+        step: () => command(0x0439),
+        resume: () => command(0x043a),
+        async close() {
+            if (!active) return;
+            active = false;
+            await probe.safety.release();
+        },
+    };
+}

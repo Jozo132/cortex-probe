@@ -951,6 +951,7 @@ static void check_passive_icp_capture(void) {
     uint8_t lease[4];
     probe_put32(lease, 5000);
     assert(dispatch(&state, CMD_ICP_BEGIN, lease, sizeof lease) == STATUS_DENIED);
+    assert(dispatch(&state, CMD_OCD_BEGIN, lease, sizeof lease) == STATUS_DENIED);
     probe_put32(request + 6, 0x38002);
     assert(dispatch(&state, CMD_CAPTURE_START, request, sizeof request) == STATUS_DENIED);
     probe_put32(request + 6, 0x38000);

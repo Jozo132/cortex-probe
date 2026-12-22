@@ -5,6 +5,7 @@ export { closedLoop } from "./module-loop.js";
 export { createReplayModel, replayModule } from "./module-emu.js";
 export { JtagTransport } from "./jtag.js";
 export { openDebugTarget } from "./debug/target.js";
+export { openN76e003Ocd } from "./debug/n76e003.js";
 export { startGdbServer } from "./debug/rsp.js";
 // @ts-check
 

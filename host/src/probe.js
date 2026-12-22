@@ -382,7 +382,7 @@ export class CortexProbe extends EventEmitter {
 
     system = {
         info: async () => JSON.parse((await this.request(1)).toString("utf8")),
-        capabilities: async () => ({ stepDirQuadratureDiagnostics: false, stepDirQuadratureMacroGrant: false, nuvotonIcp: false,
+        capabilities: async () => ({ stepDirQuadratureDiagnostics: false, stepDirQuadratureMacroGrant: false, nuvotonIcp: false, nuvotonOcd: false,
             ...JSON.parse((await this.request(2)).toString("utf8")) }),
         /** @param {FixturePinout} pinout */
         setPinout: async pinout => {

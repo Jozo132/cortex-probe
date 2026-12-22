@@ -115,7 +115,7 @@ static uint32_t write_capabilities(const probe_state *state, uint8_t *data) {
 #endif
                   {",\"wchSwio\":", json_bool(wch_master_enabled(state))},
                   {",\"wchSwioArdulink\":", json_bool(ardulink)},
-                  {state->icp_command && state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP ? ",\"nuvotonIcp\":true" : "", ""},
+                  {state->icp_command && state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP ? ",\"nuvotonIcp\":true,\"nuvotonOcd\":true" : "", ""},
                   {",\"fixturePolicy\":", json_bool(state->save_fixture != NULL)},
                   {",\"cmsisDapSwd\":", json_bool(dap)},
                   {",\"wideGpio\":", json_bool(state->runtime_pinout)},
@@ -789,11 +789,17 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_ICP_WRITE:
             case CMD_ICP_CONFIG:
             case CMD_ICP_ERASE_ALL:
+            case CMD_OCD_BEGIN:
+            case CMD_OCD_STATE:
+            case CMD_OCD_HALT:
+            case CMD_OCD_STEP:
+            case CMD_OCD_RESUME: {
+                bool ocd_begin = request->command == CMD_OCD_BEGIN;
                 if (!state->icp_command || state->debug_protocol != PROBE_DEBUG_NUVOTON_ICP) {
                     status = STATUS_UNSUPPORTED;
                     break;
                 }
-                if (request->command == CMD_ICP_BEGIN) {
+                if (request->command == CMD_ICP_BEGIN || ocd_begin) {
                     if (request->size != 4 || probe_get32(request->payload) < 500) {
                         status = STATUS_INVALID;
                         break;
@@ -825,12 +831,14 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                         state->pinout_swclk = old_clk;
                     }
                 }
-                if ((request->command == CMD_ICP_BEGIN && status) || status == STATUS_ICP_VERIFY ||
+                if (((request->command == CMD_ICP_BEGIN || ocd_begin) && status) || status == STATUS_ICP_VERIFY ||
+                    (request->command >= CMD_OCD_BEGIN && status == STATUS_ICP_NO_RESPONSE) ||
                     (!status && (request->command == CMD_ICP_CONFIG || request->command == CMD_ICP_ERASE_ALL)))
                     probe_release_state(state);
                 else if (!status)
                     probe_renew(session, now);
                 break;
+            }
             case CMD_SWIO_BEGIN:
             case CMD_SWIO_TRANSFER:
                 if (!state->swio_command || !wch_master_enabled(state)) status = STATUS_UNSUPPORTED;
