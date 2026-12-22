@@ -59,7 +59,7 @@ static const char capabilities[] =
     "\"gpioStatus\":true,\"internalHardwareTests\":true,\"romBootsel\":true,\"cpuActivity\":true,\"packedCapture\":true,\"captureRle\":"
     "true,\"continuousCapture\":true,"
     "\"runtimePinout\":" PINOUT_CONFIGURED ",\"routedStimulus\":" ROUTED_DRIVE_CONFIGURED ","
-    "\"receiverPolicy\":" PINOUT_CONFIGURED;
+    "\"receiverPolicy\":" PINOUT_CONFIGURED ",\"autoSwap\":true";
 
 static const char *json_bool(bool value) { return value ? "true" : "false"; }
 
@@ -75,6 +75,12 @@ static bool append_capability_text(uint8_t *data, size_t *size, const char *text
 static bool arm_master_enabled(const probe_state *state) {
     return PROBE_PROFILE_CONNECTED && (!state->runtime_pinout ||
         (state->debug_protocol == PROBE_DEBUG_ARM && (state->debug_interfaces & PROBE_DEBUG_MASTER)));
+}
+
+static bool swd_valid_dpidr(const uint8_t *data, uint32_t size) {
+    if (size != 5 || data[0] != 0) return false;
+    uint32_t id = probe_get32(data + 1);
+    return id != 0 && id != UINT32_C(0xffffffff) && (id & 1u) != 0;
 }
 
 static bool wch_master_enabled(const probe_state *state) {
@@ -471,6 +477,49 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 else if (request->size) status = STATUS_INVALID;
                 else reply->packet.size = fixture_snapshot(state, reply->data);
                 break;
+            case CMD_AUTO_SWAP:
+                if (request->size > 2 ||
+                    (request->size >= 1 && request->payload[0] > 1) ||
+                    (request->size == 2 && request->payload[1] > 1)) {
+                    status = STATUS_INVALID;
+                } else {
+                    if (request->size >= 1) state->auto_swap_pins = request->payload[0] != 0;
+                    if (request->size == 2 && request->payload[1] == 1) {
+                        if (!state->uart_enabled || !board_uart_pair(state->uart_rx, state->uart_tx)) {
+                            status = STATUS_INVALID;
+                            break;
+                        }
+                        uint8_t tmp = state->uart_tx;
+                        state->uart_tx = state->uart_rx;
+                        state->uart_rx = tmp;
+                        state->auto_swap_active = !state->auto_swap_active;
+                        ++state->pinout_revision;
+                    }
+                    reply->data[0] = state->auto_swap_pins ? 1u : 0u;
+                    reply->data[1] = state->auto_swap_active ? 1u : 0u;
+                    reply->packet.size = 2;
+                }
+                break;
+            case CMD_OPEN_HARNESS_GRANT:
+                if (!state->runtime_pinout || !state->open_harness_grant) {
+                    status = STATUS_UNSUPPORTED;
+                } else if (request->size == 0) {
+                    state->open_harness_grant(session, 0);
+                } else if (request->size != 8) {
+                    status = STATUS_INVALID;
+                } else {
+                    uint32_t mask = probe_get32(request->payload);
+                    uint32_t watchdog_ms = probe_get32(request->payload + 4);
+                    if (!mask || (mask & ~state->pinout_outputs)) {
+                        status = STATUS_INVALID;
+                    } else if (!probe_authorize_swd(session, watchdog_ms, now)) {
+                        status = STATUS_DENIED;
+                    } else if (!state->open_harness_grant(session, mask)) {
+                        probe_release_state(state);
+                        status = STATUS_CONFLICT;
+                    }
+                }
+                break;
             case CMD_PINOUT_SET:
             case CMD_PINOUT_GET:
             case CMD_PINOUT_ROUTES_SET:
@@ -760,6 +809,22 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                 }
                 status = state->icp_command(session, state->pinout_swdio, state->pinout_swclk, state->pinout_reset, request, reply->data,
                                             &reply->packet.size);
+                if (request->command == CMD_ICP_BEGIN && status == STATUS_ICP_NO_RESPONSE &&
+                    state->auto_swap_pins && state->pinout_swdio != state->pinout_swclk) {
+                    uint8_t old_dio = state->pinout_swdio, old_clk = state->pinout_swclk;
+                    state->pinout_swdio = old_clk;
+                    state->pinout_swclk = old_dio;
+                    reply->packet.size = 0;
+                    status = state->icp_command(session, state->pinout_swdio, state->pinout_swclk, state->pinout_reset, request, reply->data,
+                                                &reply->packet.size);
+                    if (!status) {
+                        state->auto_swap_active = !state->auto_swap_active;
+                        ++state->pinout_revision;
+                    } else {
+                        state->pinout_swdio = old_dio;
+                        state->pinout_swclk = old_clk;
+                    }
+                }
                 if ((request->command == CMD_ICP_BEGIN && status) || status == STATUS_ICP_VERIFY ||
                     (!status && (request->command == CMD_ICP_CONFIG || request->command == CMD_ICP_ERASE_ALL)))
                     probe_release_state(state);
@@ -839,6 +904,27 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
                     status = STATUS_DENIED;
                 } else {
                     status = state->swd_command(session, request, reply->data, &reply->packet.size, now);
+                    if (!status && request->command == CMD_SWD_TRANSFER &&
+                        request->payload[0] == 0 && request->payload[1] == 1 && request->payload[2] == 0 &&
+                        state->auto_swap_pins && state->swd_swap_active &&
+                        !swd_valid_dpidr(reply->data, reply->packet.size)) {
+                        uint8_t retry_data[8];
+                        uint32_t retry_size = 0;
+                        if (state->swd_swap_active(session, now)) {
+                            uint16_t retry_status = state->swd_command(session, request, retry_data, &retry_size, now);
+                            if (!retry_status && swd_valid_dpidr(retry_data, retry_size)) {
+                                uint8_t tmp = state->pinout_swdio;
+                                state->pinout_swdio = state->pinout_swclk;
+                                state->pinout_swclk = tmp;
+                                state->auto_swap_active = !state->auto_swap_active;
+                                ++state->pinout_revision;
+                                memcpy(reply->data, retry_data, retry_size);
+                                reply->packet.size = retry_size;
+                            } else {
+                                state->swd_swap_active(session, now);
+                            }
+                        }
+                    }
                 }
                 break;
             case CMD_GPIO_INPUT:

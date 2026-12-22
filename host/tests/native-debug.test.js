@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createConnection } from "node:net";
 import { once } from "node:events";
 import { startGdbServer } from "../src/debug/rsp.js";
-import { inspectDebugPolicy } from "../src/debug/target.js";
+import { inspectDebugPolicy, openDebugTarget } from "../src/debug/target.js";
 import { Stm32f103Debug } from "../src/debug/stm32f103.js";
 import { N76e003Icp } from "../src/debug/n76e003.js";
 import { ProbeError } from "../src/probe.js";
@@ -343,4 +343,57 @@ test("Cortex-M BPU/FPB hardware breakpoints program comparators, enforce limits,
         connection.socket.end();
     } finally { await server.close(); }
     assert.deepEqual(events, ["halt", "bp+0x8001002", "bp-0x8001002", "bp-clear", "resume", "release"]);
+});
+
+test("openDebugTarget autoSwap delegates natively to the RP2350 kernel flag", async () => {
+    let kernelAutoSwap = false;
+    let kernelSwapped = false;
+    let hasCapability = true;
+    const probe = {
+        system: {
+            capabilities: async () => ({ nuvotonIcp: true, autoSwap: hasCapability }),
+            getFixture: async () => ({
+                protocol: "nuvoton-icp",
+                interfaces: ["master"],
+                dataPin: kernelSwapped ? 17 : 16,
+                clockPin: kernelSwapped ? 16 : 17,
+                resetPin: 15,
+            }),
+            setAutoSwap: async enabled => {
+                kernelAutoSwap = !!enabled;
+                return { enabled: kernelAutoSwap, swapped: kernelSwapped };
+            },
+            getAutoSwap: async () => ({ enabled: kernelAutoSwap, swapped: kernelSwapped }),
+        },
+        safety: { release: async () => {} },
+        request: async cmd => {
+            if (cmd === 0x0430) {
+                if (kernelAutoSwap && !kernelSwapped) {
+                    kernelSwapped = true;
+                }
+                if (kernelSwapped) return Buffer.from("5036fffeffffffda", "hex");
+                return Buffer.alloc(8, 0xff);
+            }
+            return Buffer.alloc(0);
+        },
+    };
+
+    // 1. Without autoSwap, kernel does not swap
+    await assert.rejects(openDebugTarget(probe, { autoSwap: false }), /Invalid N76E003 ICP/);
+    assert.equal(kernelSwapped, false);
+
+    // 2. With autoSwap, host sets native RP2350 kernel flag; kernel swaps and retains in session
+    const target = await openDebugTarget(probe, { autoSwap: true });
+    assert.equal(kernelAutoSwap, true);
+    assert.equal(target.pinsSwapped, true);
+    await target.close();
+
+    // 3. Subsequent open succeeds immediately using kernel's session-retained orientation
+    const nextTarget = await openDebugTarget(probe, { autoSwap: false });
+    assert.equal(kernelSwapped, true);
+    await nextTarget.close();
+
+    // 4. Rejects clearly when connected to older firmware lacking native kernel autoSwap
+    hasCapability = false;
+    await assert.rejects(openDebugTarget(probe, { autoSwap: true }), /native RP2350 kernel auto-swap/);
 });

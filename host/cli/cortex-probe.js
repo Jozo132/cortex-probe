@@ -17,10 +17,10 @@ import { characterize } from "./characterize.js";
 
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
 Commands: list, info, capabilities, swio-info, self-test, diagnostics, gpio D0..D17,
-          fixture [POLICY.json], reboot, debug-info,
-          icp-config CONFIG.bin --yes, icp-erase --yes,
-          program IMAGE.bin [--native [--region aprom|ldrom] | --minichlink PATH],
-          debug [--native [--gdb-port PORT] [--allow-flash] | --minichlink PATH],
+          fixture [POLICY.json], reboot, debug-info [--auto-swap],
+          icp-config CONFIG.bin --yes [--auto-swap], icp-erase --yes [--auto-swap],
+          program IMAGE.bin [--native [--region aprom|ldrom] [--auto-swap] | --minichlink PATH],
+          debug [--native [--gdb-port PORT] [--allow-flash] [--auto-swap] | --minichlink PATH],
           tunnel loopback [--tunnel-port PATH], timing, hardware-self-test, report [--human],
           stop, recover, bootsel --yes, capture [--mask GPIO_MASK] [--vcd PATH], capture self-test | packed-self-test,
           pinout-evidence PATH, pinout-walk PATH, characterize --suite all|gpio|exti|timers|uart|spi|i2c|adc|dma|cpu|system|safety|async,
@@ -60,6 +60,7 @@ async function main() {
         human: { type: "boolean" }, yes: { type: "boolean" }, vcd: { type: "string" },
         suite: { type: "string" }, seed: { type: "string" }, repeat: { type: "string" }, evidence: { type: "string" },
         native: { type: "boolean" }, "gdb-port": { type: "string" }, "allow-flash": { type: "boolean" },
+        "auto-swap": { type: "boolean" },
         direction: { type: "string" }, minichlink: { type: "string" }, mask: { type: "string" }, region: { type: "string" }
     } });
     const [command, argument, ...extra] = positionals;

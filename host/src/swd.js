@@ -24,16 +24,24 @@ export class SwdMemory {
         this.opened = false;
         this.debugPortId = undefined;
         this.accessPortId = undefined;
+        this.swapped = false;
     }
 
-    /** @param {{halfPeriodUs?: number, clockHz?: number}} [options] */
-    async open({ halfPeriodUs, clockHz } = {}) {
+    /** @param {{halfPeriodUs?: number, clockHz?: number, autoSwap?: boolean}} [options] */
+    async open({ halfPeriodUs, clockHz, autoSwap = false } = {}) {
         this.debugPortId = undefined;
         this.accessPortId = undefined;
+        this.swapped = false;
         const info = await this.probe.system.info();
         const capabilities = await this.probe.system.capabilities();
         if (!["blackpill-bluepill-profile-a", "blackpill-connected"].includes(info.profile) || capabilities.swd !== true) {
             throw new Error("A connected SWD probe is required");
+        }
+        if (autoSwap) {
+            if (capabilities.autoSwap !== true) {
+                throw new Error("Probe firmware does not support native RP2350 kernel auto-swap");
+            }
+            await this.probe.system.setAutoSwap(true);
         }
         this.batchEnabled = capabilities.swdBatch === true;
         if (halfPeriodUs !== undefined && (!Number.isInteger(halfPeriodUs) || halfPeriodUs < 1 || halfPeriodUs > 50)) {
@@ -67,6 +75,10 @@ export class SwdMemory {
                 if (!id || id === 0xffffffff || !(id & 1) || (this.debugPortId !== undefined && id !== this.debugPortId))
                     throw new Error("Invalid or unstable SWD debug port ID");
                 this.debugPortId = id;
+            }
+            if (autoSwap) {
+                const status = await this.probe.system.getAutoSwap();
+                this.swapped = status.swapped;
             }
             await this.transfer(false, false, 0, 0x1e);
             await this.transfer(false, false, 4, 0x50000000);

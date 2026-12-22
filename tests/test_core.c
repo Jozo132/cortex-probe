@@ -866,7 +866,150 @@ static void check_cnc_dispatch(void) {
     assert(!stimulus_running && releases == 1 && !state.gpio_lease.session);
 }
 
+#if PROBE_PROFILE_CONNECTED
+static bool mock_swd_swapped;
+static unsigned mock_swd_swap_calls;
+static bool mock_swd_respond_when_swapped;
+static uint16_t mock_swd_swap_cmd(probe_session *session, const probe_packet *request,
+                                  uint8_t *data, uint32_t *size, uint64_t now) {
+    (void)session;
+    (void)now;
+    if (request->command == CMD_SWD_BEGIN || request->command == CMD_SWD_SELECT) {
+        *size = 0;
+        return 0;
+    }
+    if (request->command == CMD_SWD_TRANSFER) {
+        *size = 5;
+        if (mock_swd_respond_when_swapped && mock_swd_swapped) {
+            data[0] = PROBE_SWD_OK;
+            probe_put32(data + 1, UINT32_C(0x0bb11477));
+        } else {
+            data[0] = PROBE_SWD_BAD_ACK;
+            probe_put32(data + 1, 0);
+        }
+        return 0;
+    }
+    return STATUS_UNSUPPORTED;
+}
+
+static bool mock_swd_swap_active(probe_session *session, uint64_t now) {
+    (void)session;
+    (void)now;
+    mock_swd_swapped = !mock_swd_swapped;
+    ++mock_swd_swap_calls;
+    return true;
+}
+#endif
+
+static bool mock_icp_respond_on_17_16;
+static uint8_t mock_icp_last_dio, mock_icp_last_clk;
+static uint16_t mock_icp_swap_cmd(probe_session *session, uint8_t data_pin, uint8_t clock_pin,
+                                  uint8_t reset_pin, const probe_packet *request,
+                                  uint8_t *data, uint32_t *size) {
+    (void)session;
+    (void)reset_pin;
+    mock_icp_last_dio = data_pin;
+    mock_icp_last_clk = clock_pin;
+    if (request->command == CMD_ICP_BEGIN) {
+        if (mock_icp_respond_on_17_16 && data_pin == 17 && clock_pin == 16) {
+            data[0] = 0x50;
+            data[1] = 0x36;
+            data[2] = 0xda;
+            *size = 3;
+            return 0;
+        }
+        return STATUS_ICP_NO_RESPONSE;
+    }
+    *size = 0;
+    return 0;
+}
+
+static void check_auto_swap(void) {
+    probe_state state = {.runtime_pinout = true,
+                         .pinout_swdio = 16,
+                         .pinout_swclk = 17,
+                         .pinout_reset = 15,
+                         .debug_protocol = PROBE_DEBUG_NUVOTON_ICP,
+                         .debug_interfaces = PROBE_DEBUG_MASTER,
+                         .icp_command = mock_icp_swap_cmd};
+    probe_reply reply;
+    const probe_packet caps_req = {PROBE_VERSION, 0, CMD_CAPABILITIES, 1, 0, NULL};
+    probe_dispatch(&state, &caps_req, &reply, 0);
+    assert(!(reply.packet.flags & PROBE_ERROR));
+    reply.data[reply.packet.size] = 0;
+    assert(strstr((const char *)reply.data, "\"autoSwap\":true") != NULL);
+
+    uint8_t bad_flag[1] = {2};
+    assert(dispatch(&state, CMD_AUTO_SWAP, bad_flag, 1) == STATUS_INVALID);
+    uint8_t enable[1] = {1};
+    const probe_packet enable_req = {PROBE_VERSION, 0, CMD_AUTO_SWAP, 2, 1, enable};
+    probe_dispatch(&state, &enable_req, &reply, 0);
+    assert(!(reply.packet.flags & PROBE_ERROR) && reply.packet.size == 2 &&
+           reply.data[0] == 1 && reply.data[1] == 0 && state.auto_swap_pins);
+
+    /* Nuvoton ICP native kernel auto-swap + session retention */
+    uint8_t lease[4];
+    probe_put32(lease, 5000);
+    mock_icp_respond_on_17_16 = true;
+    const probe_packet icp_begin = {PROBE_VERSION, 0, CMD_ICP_BEGIN, 3, 4, lease};
+    probe_dispatch(&state, &icp_begin, &reply, 100);
+    assert(!(reply.packet.flags & PROBE_ERROR) && reply.packet.size == 3);
+    assert(state.pinout_swdio == 17 && state.pinout_swclk == 16 && state.auto_swap_active);
+    /* Subsequent session keeps swapped pins without needing another swap */
+    assert(!dispatch(&state, CMD_RELEASE, NULL, 0));
+    probe_dispatch(&state, &icp_begin, &reply, 200);
+    assert(!(reply.packet.flags & PROBE_ERROR) && mock_icp_last_dio == 17 && mock_icp_last_clk == 16);
+    assert(!dispatch(&state, CMD_RELEASE, NULL, 0));
+
+    /* Double failure restores original pins */
+    state.pinout_swdio = 16;
+    state.pinout_swclk = 17;
+    state.auto_swap_active = false;
+    mock_icp_respond_on_17_16 = false;
+    assert(dispatch(&state, CMD_ICP_BEGIN, lease, 4) == STATUS_ICP_NO_RESPONSE);
+    assert(state.pinout_swdio == 16 && state.pinout_swclk == 17 && !state.auto_swap_active);
+
+#if PROBE_PROFILE_CONNECTED
+    /* Arm SWD native kernel auto-swap on DPIDR read + session retention */
+    probe_state swd_state = {.runtime_pinout = true,
+                             .pinout_swdio = 16,
+                             .pinout_swclk = 17,
+                             .debug_protocol = PROBE_DEBUG_ARM,
+                             .debug_interfaces = PROBE_DEBUG_MASTER,
+                             .swd_command = mock_swd_swap_cmd,
+                             .swd_swap_active = mock_swd_swap_active};
+    assert(!dispatch(&swd_state, CMD_AUTO_SWAP, enable, 1));
+    mock_swd_swapped = false;
+    mock_swd_swap_calls = 0;
+    mock_swd_respond_when_swapped = true;
+    assert(!dispatch(&swd_state, CMD_SWD_BEGIN, lease, 4));
+    uint8_t dpidr_req[7] = {0, 1, 0, 0, 0, 0, 0};
+    const probe_packet dpidr_pkt = {PROBE_VERSION, 0, CMD_SWD_TRANSFER, 10, 7, dpidr_req};
+    probe_dispatch(&swd_state, &dpidr_pkt, &reply, 1010);
+    assert(!(reply.packet.flags & PROBE_ERROR) && reply.packet.size == 5 &&
+           reply.data[0] == PROBE_SWD_OK && probe_get32(reply.data + 1) == UINT32_C(0x0bb11477));
+    assert(mock_swd_swapped && mock_swd_swap_calls == 1);
+    assert(swd_state.pinout_swdio == 17 && swd_state.pinout_swclk == 16 && swd_state.auto_swap_active);
+    /* Next DPIDR read succeeds immediately without swapping again */
+    probe_dispatch(&swd_state, &dpidr_pkt, &reply, 1020);
+    assert(!(reply.packet.flags & PROBE_ERROR) && reply.data[0] == PROBE_SWD_OK && mock_swd_swap_calls == 1);
+
+    /* Double failure restores SWD pins */
+    swd_state.pinout_swdio = 16;
+    swd_state.pinout_swclk = 17;
+    swd_state.auto_swap_active = false;
+    mock_swd_swapped = false;
+    mock_swd_swap_calls = 0;
+    mock_swd_respond_when_swapped = false;
+    probe_dispatch(&swd_state, &dpidr_pkt, &reply, 1030);
+    assert(!(reply.packet.flags & PROBE_ERROR) && reply.data[0] == PROBE_SWD_BAD_ACK);
+    assert(!mock_swd_swapped && mock_swd_swap_calls == 2);
+    assert(swd_state.pinout_swdio == 16 && swd_state.pinout_swclk == 17 && !swd_state.auto_swap_active);
+#endif
+}
+
 int main(void) {
+    check_auto_swap();
     check_hil_dispatch();
     check_receiver_policy_dispatch();
     check_swd(false);
