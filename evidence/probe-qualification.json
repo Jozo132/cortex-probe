@@ -79,6 +79,20 @@
             "reset": ["observed", "Every seeded workload produced its completion marker after ICP exit"],
             "release": ["observed", "The saved fixture compared equal after every programming, capture and OCD session"]
           }
+        },
+        {
+          "id": "n76e003at20-p05",
+          "target": "n76e003",
+          "fixture": "Expanded AT20 GPIO fixture with GP2 on P0.5 and GP17 on ICPCK",
+          "build": "n76e003-gpio-exit",
+          "date": "2026-12-23",
+          "report": "evidence/n76e003/port05-seeded.md",
+          "results": {
+            "attach": ["observed", "Verified DID 0x3650 and CONFIG after saving the P0.5 pinout"],
+            "flash": ["observed", "Read back the counter, capture and PWM2 workloads before running both seeds"],
+            "reset": ["observed", "Observed GP2 transitions and read the seeded completion records after ICP exit"],
+            "release": ["observed", "GP2 returned passive after capture and OCD release. The fixture retained zero authorized outputs"]
+          }
         }
       ]
     },

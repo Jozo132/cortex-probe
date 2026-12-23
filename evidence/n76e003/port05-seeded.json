@@ -1,0 +1,85 @@
+{
+  "target": "N76E003AT20",
+  "fixture": "n76e003-at20-gpio",
+  "probe": "CF6088FCDF03D1A3",
+  "probeBuild": "n76e003-gpio-exit",
+  "config": "effeffffff",
+  "gp2TargetPad": 1,
+  "gp2TargetSignal": "P0.5",
+  "seriesOhms": 200,
+  "campaigns": {
+    "training": {
+      "input": {
+        "seed": 7733328,
+        "sha256": "484501dbcf69f805c57f59d07bef518d09408e2278a7c5a8ca09b0938f2941e2",
+        "cases": 72,
+        "counterMatches": 72,
+        "captureFlagsMatch": 72,
+        "captureEdgeCases": 65,
+        "captureIntervalExact": 65,
+        "captureIntervalWithinOneTick": 65,
+        "absoluteTimestampModelMinusSiliconTicks": [
+          0,
+          0
+        ]
+      },
+      "pwm": {
+        "seed": 20562,
+        "sha256": "a2adee2c0ac056a5e9197ac2ef6ff87a06dc1c200f8e92a012ea29f34083b91d",
+        "cases": 64,
+        "widthModelMinusSiliconCycles": [
+          -9,
+          9
+        ],
+        "periodModelMinusSiliconCycles": [
+          -9,
+          9
+        ],
+        "exactPairs": 18,
+        "bothWithin20Cycles": 64,
+        "capturedPeriodSamples": {
+          "254": 25,
+          "253": 6
+        },
+        "captureHz": 2000000
+      }
+    },
+    "heldOut": {
+      "input": {
+        "seed": 4461141,
+        "sha256": "75d83ad12d1ef30032d3413862d869e9d1de67fa4a3b1233c3bafea360abd093",
+        "cases": 72,
+        "counterMatches": 72,
+        "captureFlagsMatch": 72,
+        "captureEdgeCases": 61,
+        "captureIntervalExact": 61,
+        "captureIntervalWithinOneTick": 61,
+        "absoluteTimestampModelMinusSiliconTicks": [
+          0,
+          0
+        ]
+      },
+      "pwm": {
+        "seed": 3293783,
+        "sha256": "06449307d8dcf647cc4ff8d2a9b0e78ca583c67060ecfad64e142e6a35767d1d",
+        "cases": 64,
+        "widthModelMinusSiliconCycles": [
+          -9,
+          9
+        ],
+        "periodModelMinusSiliconCycles": [
+          -9,
+          9
+        ],
+        "exactPairs": 15,
+        "bothWithin20Cycles": 64,
+        "capturedPeriodSamples": {
+          "254": 27,
+          "253": 4
+        },
+        "captureHz": 2000000
+      }
+    }
+  },
+  "priorInternalTimerCasesExact": 72
+}
