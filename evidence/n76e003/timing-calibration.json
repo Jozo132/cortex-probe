@@ -1,0 +1,225 @@
+{
+  "date": "2026-12-23",
+  "target": "N76E003AT20",
+  "did": "3650",
+  "cid": "da",
+  "config": "effeffffff",
+  "fixture": "n76e003-at20-gpio",
+  "probeSerial": "CF6088FCDF03D1A3",
+  "probeBuild": "n76e003-gpio-exit",
+  "cortexEmu": "2349f27f3ac390bd2f973ca1d9f799fd9b904673",
+  "instructions": {
+    "image": {"bytes": 16413, "sha256": "d3e0140787083d2e7768d036a5749a2090267089d9b7dbe7c4f0d8454d5098f8"},
+    "opcodeEncodings": 255,
+    "conditionalEncodings": 28,
+    "timedTrialsExcludingControl": 283,
+    "repetitionsPerTrial": 48,
+    "siliconControlCycles": 243,
+    "emulatorControlCycles": 244,
+    "mismatchesAfterControlSubtraction": 0,
+    "gpioReference": {
+      "edges": 8,
+      "intervals": [
+        {"level": 0, "samples": 511, "count": 1},
+        {"level": 0, "samples": 512, "count": 3},
+        {"level": 1, "samples": 511, "count": 1},
+        {"level": 1, "samples": 512, "count": 2}
+      ]
+    },
+    "gpioSampleHz": 2000000
+  },
+  "interruptAndPeripheral": {
+    "image": {"bytes": 10387, "sha256": "86a33420683cbb49a1fa1a5b7e2c95ccc94d302f27f371ee3f8be1d49283bf36"},
+    "trialsPerRun": 136,
+    "siliconRuns": 2,
+    "timer01": {
+      "rows": "Timer 0 then Timer 1, each mode 0, 1, 2, each divider 1 and 12, each 1-cycle and 6-cycle load, each 173, 174, 175 source ticks",
+      "reference": "SYSCLK cycles from common counter start through the vector first instruction",
+      "silicon": [
+        [
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117
+        ],
+        [
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+          187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117
+        ]
+      ],
+      "emulator": [
+        182, 182, 183, 183, 183, 183, 2088, 2088, 2102, 2082, 2088, 2108,
+        182, 182, 183, 183, 183, 183, 2088, 2088, 2102, 2082, 2088, 2108,
+        182, 182, 183, 183, 183, 183, 2088, 2088, 2102, 2082, 2088, 2108,
+        182, 182, 183, 183, 183, 183, 2088, 2088, 2102, 2082, 2088, 2108,
+        182, 182, 183, 183, 183, 183, 2088, 2088, 2102, 2082, 2088, 2108,
+        182, 182, 183, 183, 183, 183, 2088, 2088, 2102, 2082, 2088, 2108
+      ]
+    },
+    "otherRows": [
+      {"case": "timer2.overflow.divide1", "samples": [88, 88]},
+      {"case": "timer2.overflow.divide4", "samples": [295, 295]},
+      {"case": "timer2.overflow.divide16", "samples": [1150, 1150]},
+      {"case": "timer2.overflow.divide32", "samples": [2284, 2284]},
+      {"case": "timer2.overflow.divide64", "samples": [4556, 4556]},
+      {"case": "timer2.overflow.divide128", "samples": [9100, 9100]},
+      {"case": "timer2.overflow.divide256", "samples": [18188, 18188]},
+      {"case": "timer2.overflow.divide512", "samples": [36364, 36364]},
+      {"case": "timer3.overflow.divide1", "samples": [91, 91]},
+      {"case": "timer3.overflow.divide2", "samples": [163, 163]},
+      {"case": "timer3.overflow.divide4", "samples": [307, 307]},
+      {"case": "timer3.overflow.divide8", "samples": [583, 583]},
+      {"case": "timer3.overflow.divide16", "samples": [1159, 1159]},
+      {"case": "timer3.overflow.divide32", "samples": [2287, 2287]},
+      {"case": "timer3.overflow.divide64", "samples": [4559, 4559]},
+      {"case": "timer3.overflow.divide128", "samples": [9111, 9111]},
+      {"case": "wake-timer.reload255", "samples": [1962, 2946]},
+      {"case": "wake-timer.reload252", "samples": [6542, 6542]},
+      {"case": "wake-timer.reload240", "samples": [26330, 26330]},
+      {"case": "adc.bandgap.0", "samples": [88, 88]},
+      {"case": "adc.bandgap.1", "samples": [52, 52]},
+      {"case": "adc.bandgap.2", "samples": [52, 52]},
+      {"case": "adc.bandgap.3", "samples": [52, 52]},
+      {"case": "spi.byte.divider-setting0", "samples": [42, 42]},
+      {"case": "spi.byte.divider-setting1", "samples": [54, 54]},
+      {"case": "spi.byte.divider-setting2", "samples": [90, 90]},
+      {"case": "spi.byte.divider-setting3", "samples": [162, 162]},
+      {"case": "uart0.tx.0", "samples": [4078, 4078]},
+      {"case": "uart0.tx.1", "samples": [4168, 4168]},
+      {"case": "i2c.address.divider-setting9", "samples": [385, 385]},
+      {"case": "i2c.status.divider-setting9", "samples": [32, 32]},
+      {"case": "i2c.address.divider-setting19", "samples": [745, 745]},
+      {"case": "i2c.status.divider-setting19", "samples": [32, 32]},
+      {"case": "i2c.address.divider-setting39", "samples": [1465, 1465]},
+      {"case": "i2c.status.divider-setting39", "samples": [32, 32]},
+      {"case": "irq.priority0.nestedFalse", "samples": [531, 531]},
+      {"case": "irq.priority8.nestedFalse", "samples": [801, 801]},
+      {"case": "irq.priority0.nestedTrue", "samples": [531, 531]},
+      {"case": "irq.priority8.nestedTrue", "samples": [786, 786]},
+      {"case": "irq.ext0-software-edge-flag", "tickDivider": 1, "samples": [11, 11]},
+      {"case": "irq.ext1-software-edge-flag", "tickDivider": 1, "samples": [11, 11]},
+      {"case": "irq.ext0-p3.0-falling", "tickDivider": 1, "samples": [20, 20]},
+      {"case": "irq.ext1-p1.7-falling", "tickDivider": 1, "samples": [20, 20]},
+      {"case": "irq.timer2", "tickDivider": 1, "samples": [191, 191]},
+      {"case": "irq.timer3-steady-overflow", "tickDivider": 1, "samples": [155, 155]},
+      {"case": "irq.wake-timer", "tickDivider": 1, "samples": [7870, 7865]},
+      {"case": "irq.watchdog", "tickDivider": 12, "samples": [9059, 9057]},
+      {"case": "irq.adc", "tickDivider": 1, "samples": [74, 74]},
+      {"case": "irq.spi", "tickDivider": 1, "samples": [91, 91]},
+      {"case": "irq.i2c-start", "tickDivider": 1, "samples": [96, 96]},
+      {"case": "irq.uart0-tx", "tickDivider": 1, "samples": [4154, 4154]},
+      {"case": "irq.pwm", "tickDivider": 1, "samples": [275, 275]},
+      {"case": "irq.port0-pin4-rising", "tickDivider": 1, "samples": [20, 20]},
+      {"case": "irq.capture0-pin-p04-rising", "tickDivider": 1, "samples": [20, 20]},
+      {"case": "irq.pwm-fault-brake", "tickDivider": 1, "samples": [29, 29]},
+      {"case": "irq.uart1-tx", "tickDivider": 1, "samples": [4077, 4077]},
+      {"case": "irq.brownout-threshold-crossing", "tickDivider": 1, "samples": [70, 70]},
+      {"case": "timer0.split.control10", "samples": [252, 252]},
+      {"case": "timer0.split.control40", "samples": [64512, 64512]},
+      {"case": "timer0.split.control50", "samples": [64764, 64764]},
+      {"case": "timer1.counter.gateFalse.int1highFalse", "samples": [8, 8]},
+      {"case": "timer1.counter.gateFalse.int1highTrue", "samples": [8, 8]},
+      {"case": "timer1.counter.gateTrue.int1highFalse", "samples": [0, 0]},
+      {"case": "timer1.counter.gateTrue.int1highTrue", "samples": [8, 8]}
+    ],
+    "sampleHz": 8000000,
+    "samplesPerCapture": 8192,
+    "captures": [
+      {
+        "SPI SCK GP5": {
+          "edges": 48,
+          "intervals": [
+            {"level": 0, "samples": 1, "count": 2},
+            {"level": 0, "samples": 2, "count": 19},
+            {"level": 0, "samples": 2520, "count": 2},
+            {"level": 1, "samples": 2, "count": 23},
+            {"level": 1, "samples": 3, "count": 1}
+          ]
+        },
+        "PWM0 GP7": {
+          "edges": 33,
+          "intervals": [
+            {"level": 0, "samples": 382, "count": 4},
+            {"level": 0, "samples": 383, "count": 12},
+            {"level": 1, "samples": 127, "count": 11},
+            {"level": 1, "samples": 128, "count": 5}
+          ]
+        },
+        "I2C SCL GP8": {
+          "edges": 60,
+          "intervals": [
+            {"level": 0, "samples": 19, "count": 3},
+            {"level": 0, "samples": 20, "count": 21},
+            {"level": 0, "samples": 30, "count": 3},
+            {"level": 0, "samples": 32, "count": 1},
+            {"level": 0, "samples": 33, "count": 2},
+            {"level": 1, "samples": 20, "count": 27},
+            {"level": 1, "samples": 2148, "count": 2}
+          ]
+        },
+        "UART0 TX GP14": {
+          "edges": 33,
+          "intervals": [
+            {"level": 0, "samples": 207, "count": 14},
+            {"level": 0, "samples": 208, "count": 2},
+            {"level": 1, "samples": 207, "count": 10},
+            {"level": 1, "samples": 208, "count": 3},
+            {"level": 1, "samples": 686, "count": 1},
+            {"level": 1, "samples": 687, "count": 2}
+          ]
+        }
+      },
+      {
+        "SPI SCK GP5": {
+          "edges": 48,
+          "intervals": [
+            {"level": 0, "samples": 2, "count": 21},
+            {"level": 0, "samples": 2520, "count": 1},
+            {"level": 0, "samples": 2524, "count": 1},
+            {"level": 1, "samples": 2, "count": 24}
+          ]
+        },
+        "PWM0 GP7": {
+          "edges": 32,
+          "intervals": [
+            {"level": 0, "samples": 382, "count": 8},
+            {"level": 0, "samples": 383, "count": 7},
+            {"level": 1, "samples": 127, "count": 7},
+            {"level": 1, "samples": 128, "count": 9}
+          ]
+        },
+        "I2C SCL GP8": {
+          "edges": 65,
+          "intervals": [
+            {"level": 0, "samples": 19, "count": 3},
+            {"level": 0, "samples": 20, "count": 22},
+            {"level": 0, "samples": 30, "count": 2},
+            {"level": 0, "samples": 31, "count": 2},
+            {"level": 0, "samples": 32, "count": 2},
+            {"level": 0, "samples": 33, "count": 1},
+            {"level": 1, "samples": 19, "count": 1},
+            {"level": 1, "samples": 20, "count": 28},
+            {"level": 1, "samples": 2148, "count": 2},
+            {"level": 1, "samples": 2152, "count": 1}
+          ]
+        },
+        "UART0 TX GP14": {
+          "edges": 32,
+          "intervals": [
+            {"level": 0, "samples": 207, "count": 15},
+            {"level": 0, "samples": 208, "count": 1},
+            {"level": 1, "samples": 207, "count": 7},
+            {"level": 1, "samples": 208, "count": 5},
+            {"level": 1, "samples": 686, "count": 3}
+          ]
+        }
+      }
+    ]
+  }
+}

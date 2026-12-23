@@ -54,6 +54,20 @@
             "reset": ["observed", "Separate RST pulse restarted a live sequence. The revised ICP exit also started all 16 GPIO output signatures without a cold boot"],
             "release": ["observed", "All probe pins passive and the full GPIO sequence running after release, STOP, 500 ms expiry and Master disconnect"]
           }
+        },
+        {
+          "id": "n76e003at20-calibration",
+          "target": "n76e003",
+          "fixture": "Expanded AT20 GPIO fixture with GP2 and GP17 sharing P0.2",
+          "build": "n76e003-gpio-exit",
+          "date": "2026-12-23",
+          "report": "evidence/n76e003/timing-calibration.md",
+          "results": {
+            "attach": ["observed", "DID 0x3650 and CID 0xda with the expanded harness"],
+            "flash": ["observed", "Both calibration images verified, with independent readback of the final 10387-byte image"],
+            "reset": ["observed", "Calibration workloads executed after exit from ICP"],
+            "release": ["observed", "The saved fixture compared equal and all ten checked pins were passive after final release"]
+          }
         }
       ]
     },
