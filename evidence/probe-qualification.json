@@ -65,6 +65,20 @@
             "reset": ["observed", "Calibration workloads executed after exit from ICP"],
             "release": ["observed", "The saved fixture compared equal and all ten checked pins were passive after final release"]
           }
+        },
+        {
+          "id": "n76e003at20-seeded",
+          "target": "n76e003",
+          "fixture": "Expanded AT20 GPIO fixture with GP2 and GP17 sharing P0.2",
+          "build": "n76e003-gpio-exit",
+          "date": "2026-12-23",
+          "report": "evidence/n76e003/seeded-peripherals.md",
+          "results": {
+            "attach": ["observed", "The DID and CONFIG matched the unlocked N76E003AT20 fixture on entry"],
+            "flash": ["observed", "Each seeded APROM image was independently read back before executing the batch"],
+            "reset": ["observed", "Every seeded workload produced its completion marker after ICP exit"],
+            "release": ["observed", "The saved fixture compared equal after every programming, capture and OCD session"]
+          }
         }
       ]
     },

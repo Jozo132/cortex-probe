@@ -1,0 +1,225 @@
+{
+  "date": "2026-12-23",
+  "device": "N76E003AT20",
+  "fixture": "n76e003-at20-gpio",
+  "probe": "CF6088FCDF03D1A3",
+  "cases": 1786,
+  "counts": {
+    "training": {
+      "restart": {
+        "siliconCases": 144,
+        "compared": 144,
+        "exactMatches": 144,
+        "originalMatches": 104
+      },
+      "rollover": {
+        "siliconCases": 144,
+        "compared": 144,
+        "exactMatches": 144,
+        "originalMatches": 117
+      },
+      "gpio": {
+        "siliconCases": 144,
+        "compared": 144,
+        "exactMatches": 137,
+        "originalMatches": 137
+      },
+      "irq": {
+        "siliconCases": 144,
+        "compared": 144,
+        "exactMatches": 137,
+        "originalMatches": 74
+      },
+      "live-write": {
+        "siliconCases": 144,
+        "compared": 144,
+        "exactMatches": 143,
+        "originalMatches": 95
+      }
+    },
+    "heldOut": {
+      "restart": {
+        "siliconCases": 96,
+        "compared": 96,
+        "exactMatches": 96
+      },
+      "irq": {
+        "siliconCases": 96,
+        "compared": 96,
+        "exactMatches": 91
+      },
+      "gpio": {
+        "siliconCases": 96,
+        "compared": 96,
+        "exactMatches": 93
+      },
+      "live-write": {
+        "siliconCases": 96,
+        "compared": 96,
+        "exactMatches": 95
+      },
+      "rollover": {
+        "siliconCases": 96,
+        "compared": 96,
+        "exactMatches": 96
+      }
+    },
+    "special": {
+      "ta": {
+        "siliconCases": 90,
+        "compared": 90,
+        "exactMatches": 90
+      },
+      "timer2": {
+        "siliconCases": 96
+      },
+      "spi": {
+        "siliconCases": 96
+      },
+      "pwm": {
+        "siliconCases": 96
+      },
+      "gpio-settling": {
+        "siliconCases": 104,
+        "compared": 104,
+        "exactMatches": 104
+      },
+      "gpio-history": {
+        "siliconCases": 104,
+        "compared": 104,
+        "exactMatches": 52
+      }
+    }
+  },
+  "images": {
+    "core-76003": {
+      "seed": 483331,
+      "imageSha256": "b4257d2bc30ecff583c387ed6365e08bb2c977ce06847bc52a6df6f15a20faf5"
+    },
+    "core-805101": {
+      "seed": 8409345,
+      "imageSha256": "69349b32901c60d7910d817b6450758fa1252d4baa3cdc66129298ef8dc6a65c"
+    },
+    "core-2f0035": {
+      "seed": 3080245,
+      "imageSha256": "25b5d3433b1a9effb0e94f84e08ccf5e98ad8496be62722a4255791bf030e2da"
+    },
+    "core-c0ffee": {
+      "seed": 12648430,
+      "imageSha256": "a195897aa8eaff40936ba56cb30b74f9994af2517d4abf147eaf2c2ae9a049a8"
+    },
+    "core-902202": {
+      "seed": 9445890,
+      "imageSha256": "e3fe85b35bed293cc259d98f58c37e019fcecd754593e4a1fe9459e63e561d69"
+    },
+    "core-35c051": {
+      "seed": 3522641,
+      "imageSha256": "f14121b0eb8d6b2a593fe848b55dfc82ada8a2be9b97b86b42667fb63f4a50f4"
+    },
+    "core-33b5": {
+      "seed": 13237,
+      "imageSha256": "59854d7f2853db9c0005ab227d7ae0ca7abc2ae0f95172024ea9102737e97f9f"
+    },
+    "core-2400bc": {
+      "seed": 2359484,
+      "imageSha256": "49914603ac669f82f7fc61a2da26038811aea616d453c1824f9b6b3648470363"
+    },
+    "core-b71534": {
+      "seed": 11998516,
+      "imageSha256": "762a3f661efd81d9e80ab22bfae806ee5df74b6cdb0f935b98c4cd113fa9d683"
+    },
+    "core-97e76": {
+      "seed": 622198,
+      "imageSha256": "2fcb5858ba00fa91a5b28e3cf53cd4420081e145d855df4966a33ce6c78f6b2f"
+    },
+    "ta": {
+      "seed": 27746307,
+      "imageSha256": "a9350de6fe9b68bf008066a0361bfd85df69b09eebca9ff73ed8e201aa5fa8f9"
+    },
+    "timer2": {
+      "seed": 44523523,
+      "imageSha256": "3c20553e2294000760854eb87853b51bd8dacb66fa8e9fae3a12a5b0b0865cb9"
+    },
+    "spi": {
+      "seed": 85417987,
+      "imageSha256": "32290c7e1d17ec7bc0c3acd861d549f2afced46760f2237b19ad8dcdd778ff15"
+    },
+    "pwm": {
+      "seed": 50814979,
+      "imageSha256": "23006b6229d23df0cdc4dc3b9d7806d98e6c0f8851e3c3c689faf1736ad5bb2c"
+    },
+    "gpio-settling": {
+      "seed": 101146627,
+      "imageSha256": "ae899b9d33df08111cc6b246dcd083ad4d6f1c968f52040a26356df9c6398e65"
+    },
+    "gpio-history": {
+      "seed": 102195203,
+      "imageSha256": "e61d6abd921496208412fee6e9eea9f573e62511ec36ffc8081212f08dc2add1"
+    }
+  },
+  "physicalEvidence": {
+    "timer2FlagLatencyIncludingPollCycles": {
+      "overflow": [
+        11,
+        19
+      ],
+      "reload": [
+        12,
+        19
+      ],
+      "compare": [
+        12,
+        24
+      ],
+      "compareClear": [
+        12,
+        24
+      ]
+    },
+    "spiCompletionIncludingPollCyclesByDivider": {
+      "2": [
+        42,
+        42
+      ],
+      "4": [
+        54,
+        66
+      ],
+      "8": [
+        90,
+        102
+      ],
+      "16": [
+        162,
+        186
+      ]
+    },
+    "pwmErrorFromNominalCycles": {
+      "highWidth": [
+        -8,
+        7
+      ],
+      "period": [
+        -16,
+        7
+      ]
+    },
+    "pwmGp7CapturePeriodSamples": [
+      253,
+      254
+    ],
+    "pwmCaptureHz": 2000000,
+    "gpioGp7MarkerToRiseSamples": {
+      "setLatchInQuasiMode": [
+        7,
+        8
+      ],
+      "latchAlreadyHighEnteringQuasiMode": [
+        54,
+        55
+      ]
+    },
+    "gpioCaptureHz": 16000000,
+    "timer0Timer1PriorMatrixReplayExactMatches": 72
+  }
+}
