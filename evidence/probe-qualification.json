@@ -1,8 +1,5 @@
 {
   "schemaVersion": 1,
-  "probeTargets": [
-    { "id": "n76e003", "name": "N76E003AT20", "architecture": "8051 (1T)" }
-  ],
   "operations": {
     "attach": "Attach and identify",
     "transfer": "Protocol transfers or TAP scans",
@@ -67,6 +64,33 @@
             "flash": ["observed", "Both calibration images verified, with independent readback of the final 10387-byte image"],
             "reset": ["observed", "Calibration workloads executed after exit from ICP"],
             "release": ["observed", "The saved fixture compared equal and all ten checked pins were passive after final release"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "master-nuvoton-ocd",
+      "transport": "Native Nuvoton OCD",
+      "interface": "Master CDC",
+      "offline": ["tests/test_core.c", "host/tests/native-debug.test.js"],
+      "offlineScope": "Fixture selection, command validation, session handling and SDK register and RAM transfers",
+      "notExposed": ["breakpoints", "flash"],
+      "fixtures": [
+        {
+          "id": "n76e003at20-expanded",
+          "target": "n76e003",
+          "fixture": "Expanded AT20 GPIO fixture with GP2 and GP17 sharing P0.2",
+          "build": "n76e003-gpio-exit",
+          "date": "2026-12-23",
+          "report": "docs/n76e003-ocd.md#native-rp2350-run-control",
+          "results": {
+            "attach": ["observed", "Read DID and CONFIG through ICP and halted at a valid PC with the Nu-Link disconnected"],
+            "transfer": ["observed", "Native RP2350 instruction injection, register and RAM transfers"],
+            "runControl": ["observed", "Halt, resume, stopped PC and repeated single-step"],
+            "registers": ["observed", "Read all 15 registers and wrote the 14 byte registers, including R0–R7 in all four banks"],
+            "memory": ["limited", "Verified reversible DATA, IDATA and XDATA writes across range boundaries"],
+            "release": ["observed", "Close, watchdog expiry and STOP released debug pins and allowed ICP reconnection"],
+            "wireTiming": ["limited", "Passive capture on the shared clock net measured about 1.65 µs for ordinary OCD clock periods"]
           }
         }
       ]

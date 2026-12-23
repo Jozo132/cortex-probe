@@ -96,7 +96,7 @@ test('probe report gives every architecture and target a row while preserving na
     assert.match(output, /first-party-gdb-swd-profile-a2-f103\).*Observed \| Open/);
     assert.match(output, /GDB hardware-stepped two Thumb instructions/);
     assert.match(output, /N76E003AT20 · Nuvoton ICP via Master CDC.*Observed \| Observed \| N\/E/);
-    assert.match(output, /### 8051 \(1T\)[\s\S]*N76E003AT20 \| — \| — \|/);
+    assert.match(output, /### mcs51[\s\S]*N76E003AT20.*#n76e003-native-c\).*#n76e003-wasm\)/);
 
     const malformed = structuredClone(archive);
     malformed.paths[0].fixtures[0].results.breakpoints = ['observed', 'contradictory status'];

@@ -32,6 +32,7 @@
     "image": {"bytes": 10387, "sha256": "86a33420683cbb49a1fa1a5b7e2c95ccc94d302f27f371ee3f8be1d49283bf36"},
     "trialsPerRun": 136,
     "siliconRuns": 2,
+    "timer01Rerun": {"cases": 72, "siliconMatchesPriorRuns": 72, "correctedEmulatorMatches": 72},
     "timer01": {
       "rows": "Timer 0 then Timer 1, each mode 0, 1, 2, each divider 1 and 12, each 1-cycle and 6-cycle load, each 173, 174, 175 source ticks",
       "reference": "SYSCLK cycles from common counter start through the vector first instruction",
@@ -53,7 +54,7 @@
           187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117
         ]
       ],
-      "emulator": [
+      "originalEmulator": [
         182, 182, 183, 183, 183, 183, 2088, 2088, 2102, 2082, 2088, 2108,
         182, 182, 183, 183, 183, 183, 2088, 2088, 2102, 2082, 2088, 2108,
         182, 182, 183, 183, 183, 183, 2088, 2088, 2102, 2082, 2088, 2108,
