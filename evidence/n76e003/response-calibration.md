@@ -41,4 +41,21 @@ A live two-timer preemption image (`preempt26`, 64 cases) ran Timer 2 (`0x2b`, p
 * Running `analyzeFirmware` on `preempt26.bin` with `blockingCycles: 3` and `periodCycles: 128` profiled Timer 2 at 16 cycles and Timer 3 at 38 cycles (inclusive of nested preemption) and produced conditional RTA bounds of **25 clocks** (Timer 2) and **63 clocks** (Timer 3), conservatively covering the 50-clock silicon maximum.
 * Because 8051 hardware executes one foreground instruction after `RETI` before accepting a pending lower-priority interrupt, non-nested multi-timer RTA must include that post-`RETI` foreground instruction in the blocking or interference budget (the default 11-clock blocking allowance in `scripts/wcet.cjs` yields 55 clocks >= 50 for this workload).
 
+## Remaining fixture-calibratable peripherals and AF routes (`fadb22f`)
+
+A 55-case physical sweep (`probe27`) and passive 8 MS/s waveform campaign (`af27`) closed the remaining peripherals and pin routes supported by the passive AT20 fixture (`outputs: 0`, all 18 probe GPIOs verified passive after close):
+
+| Capability | Physical observation on `CF6088FCDF03D1A3` | Emulator agreement (`fadb22f`) |
+| --- | --- | --- |
+| `CLOCK.CLO` (`P1.1` / GP6) | `CKCON.CLOEN` with `CKDIV = 8` (1 MHz) produced 2,056–2,057 transitions with 4–5 sample highs and 3–4 sample lows at 8 MS/s. | Implemented and verified. |
+| `TIMER1` split mode (`SYSCLK/12`) | 12-delay sweep (`d = 0..11`) verified `TL1` starts at `TMOD` write boundary and `prescale[1]` is independent of `TR1`. | 12/12 exact five-byte matches. |
+| `PWMINTC` (`0xB7` page 1) | Edge- and center-aligned sweeps across channels 0 and 2 and all four `INTTYP` modes (falling, rising, central, end-point). | 16/16 exact five-byte matches. |
+| `ADC` PWM0/2/4 triggers | Hardware trigger sweep across `ETGP = 0..2` and `ETGTYP = 0..3` (falling, rising, central, end-point). | 12/12 exact five-byte matches. |
+| `I2TOC` (`0xBF`) | 14-bit timeout counter measured `1,366` (`DIV = 0`, 16,384 clocks) and `5,462` (`DIV = 1`, 65,536 clocks) Timer 0 ticks at `SYSCLK/12`. | 2/2 exact five-byte matches; I²C slave mode added with unit coverage. |
+| `UART0` Mode 0 & `UART0PX = 1` | Mode 0 TX measured 126 clocks (`SM2 = 0`) and 38 clocks (`SM2 = 1`); swapped `TXD` on `P0.7` (GP13) captured 31–32 samples/bit at 8 MS/s. | 2/2 Mode 0 exact; `UART0.TXD` (`P0.7`) verified. |
+| `SPI` master waveforms & `MISO` | 8 MS/s capture verified `SPCLK` (GP5, 4–5 high / 3–4 low), `MOSI` (GP4, 7–8 samples/bit), `SS` (GP10, 63–64 low / 18–19 high), and self-driven `MISO` (`P0.1`) `0x00`/`0xFF` shift-in. | All four SPI AF pins verified. |
+| `ADC` `AIN0–AIN7` driven rails | Self-driven low/high conversions across all eight channels matched `0x00`/`0xFF` on `AIN0–AIN6` and `0x00`/`0xB0` on loaded `AIN7` (`P1.1`). | All eight AIN channels verified. |
+| `IAP` read commands | Read APROM (`0x00`), CID (`0x0B` = `0xDA`), DID (`0x0C` = `0x3650`), CONFIG (`0xC0` = `ef fe ff ff ff`), and UID (`0x04`) all measured 27 clocks (15-clock stall). | 8/8 deterministic exact (plus exact 27-clock UID timing). |
+| `PCON.IDL` and `PCON.PD` wake | Idle woke via Timer 0 ISR (5-clock wake latency, `IDL` cleared); Power-Down woke via `WKT` on LIRC (`PD` cleared). | 2/2 exact five-byte matches. |
+
 See [n76e003-timing.json](../../tools/cortex-emu/coverage/n76e003-timing.json) and [n76e003-peripheral-evidence.md](../../tools/cortex-emu/coverage/n76e003-peripheral-evidence.md) for the corresponding emulator records.
