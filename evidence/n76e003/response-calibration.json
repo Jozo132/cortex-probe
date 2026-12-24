@@ -1,0 +1,514 @@
+{
+  "date": "2026-12-25",
+  "target": "N76E003AT20",
+  "probe": {
+    "serial": "CF6088FCDF03D1A3",
+    "board": "rp2350a-blackpill",
+    "buildId": "n76e003-gpio-exit",
+    "policy": "host/targets/n76e003-at20-gpio.json",
+    "outputsAuthorized": 0,
+    "did": "3650",
+    "cid": "da",
+    "config": "effeffffff",
+    "nominalClockHz": 16000000,
+    "nominalSupplyV": 3.3
+  },
+  "emulatorRevision": "79c55c4",
+  "historicalPopulationReplay": {
+    "images": 176,
+    "records": 8280,
+    "exactMatches": 7104,
+    "timerLatencyIsolatedExact": 128,
+    "timerLatencyIsolatedTotal": 128,
+    "concurrentExact": 1749,
+    "concurrentExcludingTconExtInt": 1791,
+    "concurrentTotal": 1792,
+    "pwmRoutedSnapshotsMatched": 544,
+    "pwmRoutedSnapshotsTotal": 544,
+    "pwmBrakeMatched": 80,
+    "pwmBrakeTotal": 80
+  },
+  "throughRetiIsolated": {
+    "vectors": [
+      11,
+      27,
+      43,
+      131
+    ],
+    "casesPerTimer": 64,
+    "counterMatches": 256,
+    "serviceCycles": [
+      19,
+      19,
+      18,
+      18
+    ],
+    "maxObservedResponseCycles": [
+      28,
+      28,
+      26,
+      27
+    ],
+    "blockingCycles": 3,
+    "requestAllowanceCycles": 6,
+    "annotatedPeriodCycles": 128,
+    "conditionalResponseCycles": [
+      28,
+      28,
+      27,
+      27
+    ]
+  },
+  "throughRetiPreemptive": {
+    "run": "preempt26-bench26",
+    "highPriorityVector": 43,
+    "lowPriorityVector": 131,
+    "cases": 64,
+    "exactMatches": 64,
+    "programmedLowPriorityTicks": 32,
+    "instrumentationCycles": 8,
+    "maxObservedResponseNopCycles": 45,
+    "maxObservedResponseMulCycles": 50,
+    "profiledLowPriorityInclusiveWcetCycles": 38,
+    "profiledHighPriorityWcetCycles": 16,
+    "analyzeFirmwareConditionalResponseCycles": [
+      25,
+      63
+    ],
+    "notes": "8051 hardware executes one foreground instruction after RETI before accepting a pending lower-priority interrupt; on a 4-cycle MUL AB foreground this adds up to 4 clocks (50 vs 46 when preempted inside the ISR)."
+  },
+  "columns": [
+    "run",
+    "records",
+    "exact",
+    "maskHex",
+    "maskedMatches",
+    "imageSha256",
+    "xdataRecordsSha256"
+  ],
+  "runs": [
+    [
+      "adc26-bench26",
+      120,
+      0,
+      "ffffff0000",
+      115,
+      "e6745dea174e1d8f3eb711f5cbb9cbd13a43a7cb130b1bafdc4c262cb703e109",
+      "40f5f88dca20358f4003369b8dcb6c308ab479e35cf4dd9593ad0624ce76a313"
+    ],
+    [
+      "adc26-repeat26",
+      120,
+      0,
+      "ffffff0000",
+      115,
+      "e6745dea174e1d8f3eb711f5cbb9cbd13a43a7cb130b1bafdc4c262cb703e109",
+      "f5dfcd79858e02460bd2614983aacd1d5db268d706a4f16798635acbd3d5ea4a"
+    ],
+    [
+      "adcphase25-bench26",
+      80,
+      39,
+      "ffffff0000",
+      80,
+      "bcb1a59d7ea8260a3284fbcff5f0e19dddc9ad1cd63d1d57ba549d7d790386d9",
+      "6d0470402716b35e32dd2b61fdc5c4a138649f334936b770fae32c5f717e981a"
+    ],
+    [
+      "boundary26-0-bench26",
+      32,
+      32,
+      "f5ffffffff",
+      32,
+      "0ddc0ba8a4303b144fda654cc0330b710bac33ecd8e59b726861433a5a6ad808",
+      "f9ce4fd34847605b0e0da23aad0b64aa85d4277cb337ce237e208006e5294031"
+    ],
+    [
+      "boundary26-0-repeat26",
+      32,
+      0,
+      "f5ffffffff",
+      32,
+      "0ddc0ba8a4303b144fda654cc0330b710bac33ecd8e59b726861433a5a6ad808",
+      "ad659ddbedb9872084d30262a8f51e0e0411f8a4ccd221ea7285615587eac17c"
+    ],
+    [
+      "boundary26-1-bench26",
+      32,
+      32,
+      "f5ffffffff",
+      32,
+      "f009f067c8128ca708f7480b7a4435c558562380cc4dfdf7e875f64753a450c4",
+      "f9ce4fd34847605b0e0da23aad0b64aa85d4277cb337ce237e208006e5294031"
+    ],
+    [
+      "brake26-bench26",
+      48,
+      48,
+      "ffffffffff",
+      48,
+      "d76f9410494db444c43669417392e45b1a162189f49bccd4d14709f5293d8715",
+      "47f7f9b6dabf1cbf0dbfc993e0964fe6643761b910c351f2df325d0958aaf271"
+    ],
+    [
+      "brdelay26-bench26",
+      40,
+      40,
+      "ffffffffff",
+      40,
+      "967926cdaae8953238b7226622e25fbd430a30cea90b3194fc8c969e8c93cbaf",
+      "5efb3c1adc351f01850e2b0ddcdd679e4e7c8cc9c4095808d18adc738cf7a88b"
+    ],
+    [
+      "closure-adc-00-bench26",
+      88,
+      63,
+      "ffff0000ff",
+      85,
+      "91a79a2ccda7d1dbe428cf6350fa323cd5552f53b2a587d5c893079210bc3a52",
+      "28fa0b94c7bf131fdcad31c70029dec60087bd0304b113f919cd76a192959d73"
+    ],
+    [
+      "closure-adc-00-repeat26",
+      88,
+      59,
+      "ffff0000ff",
+      85,
+      "91a79a2ccda7d1dbe428cf6350fa323cd5552f53b2a587d5c893079210bc3a52",
+      "baf920c06606f8878ff94b034d735422aa0f5a2ce5814d8fe2b400ed4c2b361f"
+    ],
+    [
+      "closure-concurrent-00-bench26",
+      42,
+      0,
+      "f5ffffffff",
+      42,
+      "471e4b445825a4b59d27bb1bf555244ddd451b4f6fa75f7ca890a95d70847641",
+      "690af32a0db79353f299b8d6d5c79fd8b447cc76c598d22394c8d3194bc1fd53"
+    ],
+    [
+      "closure-concurrent-03-bench26",
+      42,
+      0,
+      "f5ffffffff",
+      42,
+      "1fd15209900ee9697c04b7386689325b7b69da03fae1dbafd4945019bc7bbaba",
+      "bb0f29dd7f2963ea9d1df2a410d848c332f5ec8332def8fdddff1154f9577f56"
+    ],
+    [
+      "cold26-0-bench26",
+      9,
+      9,
+      "ffffffffff",
+      9,
+      "62976905774a3ca0f3f8d6f79895589b06b92c9b98f6106a35760c13e1a4a502",
+      "e84345fbb24407b2a2bbbed611e9c4f90c53d15d0ff6c3f58c6704659e8a3d1d"
+    ],
+    [
+      "cold26-1-bench26",
+      9,
+      9,
+      "ffffffffff",
+      9,
+      "1eb83d2b64395b5d86dfd142a5f4bddf2f5795dde50ab314150d44270a76aa70",
+      "dae2e169ec02ccc30d11d091d3a078b19db6dd312e060a1d6a7aec31877e10d9"
+    ],
+    [
+      "control26-bench26",
+      32,
+      32,
+      "ffffffffff",
+      32,
+      "e43ceda50b603eff7192f46d3d1cf30f4f7b807faa5a323898aceffce38146d0",
+      "3fe49059ba6019e5bc2ad77779d0daece1995b7c88c4797f0b2ba818b2bdb802"
+    ],
+    [
+      "correct24-pwm-00-bench26",
+      36,
+      0,
+      "3b373b37ff",
+      36,
+      "9a1450753b06bf146a2b5f614428189b8a5f7f5509dc75788ea3419d2b34bcbf",
+      "7195c397da301a2c610882a5ff758ce4849eeb5cbf4b8edf35f4ab8052f951b0"
+    ],
+    [
+      "correct24-pwm-dead-01-bench26",
+      36,
+      0,
+      "3b373b37ff",
+      36,
+      "9db25ef433e395dbf12cdd9886776fe48599537c158f973752862a881b60b60e",
+      "ad33d1dcc15edc61c3735d72de1a8a501d8118950138a581a4df90763dc79151"
+    ],
+    [
+      "end26-0-bench26",
+      64,
+      0,
+      "fffffff5ff",
+      64,
+      "747c5b8da1f1f28805c5f5826da5022ce79d544902ff8f7d08b2f93009f64984",
+      "c0c39e0176f64691827f6da26a94315ec42ea8d487e85c2f947f11d910b4f64e"
+    ],
+    [
+      "end26-1-bench26",
+      64,
+      0,
+      "fffffff5ff",
+      64,
+      "04996789737f86b2c331af076c3af6629f5fbc9e16a244e1c4d1909ff5582cbd",
+      "c0c39e0176f64691827f6da26a94315ec42ea8d487e85c2f947f11d910b4f64e"
+    ],
+    [
+      "end26-2-bench26",
+      64,
+      0,
+      "fffffff5ff",
+      64,
+      "e982559808575fb7ed53847bb1544d0d376a6df79f4fd3a12a281882c3e6547d",
+      "0ed987cf26f17dd3b861fd5184586792c58b73ca2c260a7fb428ddb2d618e02e"
+    ],
+    [
+      "end26-3-bench26",
+      64,
+      0,
+      "fffffff5ff",
+      64,
+      "9f4ff69b21ddc4b65b3a33fe9d82142d684958d206fb58666759ec44726c1079",
+      "64ffa952cb33236fced68a10e6e7f0f36b145d3073909b97f2429f0601446ffc"
+    ],
+    [
+      "first26-0-bench26",
+      10,
+      10,
+      "ffffffffff",
+      10,
+      "23676fa0d6c13ae7ed5f3767393f2a5d3b52cacd2370952fb3be2494c30efef8",
+      "c5b3528d2377333d93065c8cece1368eb3fb71a21418fd29bfb96cd6f19e78e2"
+    ],
+    [
+      "first26-1-bench26",
+      10,
+      10,
+      "ffffffffff",
+      10,
+      "5ff4b6a9031ce5a41d124e0132aa7a0bb583587ccdd6e4dafe17a3696f87ceab",
+      "96ceedea5446087901b95b8d9cc3b5ea903b6cbc6e3c5eee47ebf42cf653a811"
+    ],
+    [
+      "first26-2-bench26",
+      10,
+      10,
+      "ffffffffff",
+      10,
+      "70c406b9e58e38e2e36876a9c24325194bbe8a7266b81bad0dffdf3c177ebe8d",
+      "bec8080df3312f8e0cbac47f18fa559f32e15132c58b5b382729b35aaaf50a0e"
+    ],
+    [
+      "first26-3-bench26",
+      10,
+      10,
+      "ffffffffff",
+      10,
+      "a7fcddfdb707b2a52a7dc0c98fbf79e526eb9db8d43485706932f6260339dfbf",
+      "ea5bf7f2cf0955f43463ae0c0fe12683e360a34e714f8d86d1f677861ae0b885"
+    ],
+    [
+      "first26-4-bench26",
+      10,
+      10,
+      "ffffffffff",
+      10,
+      "f2e7dc926b7ae2708d1664f9e86b580bb8ec49521e4404b76f8f5820b5e87689",
+      "4d4437ee509e92d944ddd6655ddf15316515affded2ece3cfdeedb209a5a16d3"
+    ],
+    [
+      "fixed26-1-bench26",
+      36,
+      0,
+      "3b373b37ff",
+      36,
+      "5f13ce284f7e12521aeaad884a69cf2f295c910b0d80c4d5e58c4f6c4cfa8e31",
+      "431bc73cf2d38966fbd9303c62182fe1925de27a8dd9051541b859acad2f925a"
+    ],
+    [
+      "fixed26-2-bench26",
+      36,
+      0,
+      "3b373b37ff",
+      36,
+      "c2c25e36c7b93e0c474284235bd09e731f76c4350d6ada53ec8ad4198bf4fdaf",
+      "466fadb7a2cac184619988065351afa685e84f1ecff0fae75e2ff689582b8645"
+    ],
+    [
+      "fixed26-3-bench26",
+      42,
+      42,
+      "f5ffffffff",
+      42,
+      "80179249132d962e9d617dc2ebd9111aab65f6d132700fae0dc555c731669091",
+      "fd8158f06fe7f0403a008f7b477eeaaf63d70c7b2a755f3c541e20ca0bc93952"
+    ],
+    [
+      "fixed26-4-bench26",
+      42,
+      42,
+      "f5ffffffff",
+      42,
+      "df523ad8fb505e5569318390d66eca5432b2407ddd155d8404db0634ef51d0bc",
+      "d9485383253052032ee57393cac0d6806646b8a7699b945ad60a90c4e64b7282"
+    ],
+    [
+      "flag26-bench26",
+      80,
+      80,
+      "ffffffffff",
+      80,
+      "45e9ac8bd960e200c1c09899729a199e1d4820e9091b7b360527ae04a8c23898",
+      "d6cf7ad5d6fb10047f2d9c8f7b982a78f9de864a522e39a317471183841a6db6"
+    ],
+    [
+      "latency24-3-bench26",
+      64,
+      64,
+      "ffffffffff",
+      64,
+      "4cf267362cfbe71872000f1925e2a48926e01e373a73bd8363fa7f71c3855a59",
+      "6a984bd387f2fda297507a07247d538b95fef894e68659a0d78eba723979afe9"
+    ],
+    [
+      "level26-bench26",
+      80,
+      40,
+      "ffffff0000",
+      80,
+      "f93aedf4f3799c8068089d577c51a3a6b6cecae34691f901c573d9055aa8709e",
+      "58e9d2aaf95c4212a55f52afa111828646b9121547e925f3c608867024fb1d5c"
+    ],
+    [
+      "phase26-bench26",
+      120,
+      119,
+      "ffffffffff",
+      119,
+      "c665532b1b9a9de8067e93fbca12ec91ca5b77a535763214dcb87be2999558a8",
+      "92672819a933cf933e7fbed1780b6580e721292a31a75e29ba1661e0bfaa0be1"
+    ],
+    [
+      "preempt26-bench26",
+      64,
+      64,
+      "ffffffffff",
+      64,
+      "03aed9ea2e5be969147f530a18c2467b6f289eb849313ed2f16adcfe89349c81",
+      "622726dddbcb4f6fdefc887c1b9519128feb0bcbe81b65fcccd53da9fc3e51c5"
+    ],
+    [
+      "pstart26-0-bench26",
+      120,
+      0,
+      "20ff20ff20",
+      120,
+      "54e6b1c96192d9e5665ca393efcdd9443bad628ae9276fe7fd096ab039277182",
+      "3ebabe997d6a0d57dfaf6fa323f23f19a2c3857e8136da7edcd6b93f81302c06"
+    ],
+    [
+      "pstart26-1-bench26",
+      120,
+      0,
+      "20ff20ff20",
+      120,
+      "c77adb9f65044721d0a6c23deee4d3ced46817ee1c83d144c6c102fca841894a",
+      "2698c59c542b58d939a6a0dfa79f9c17f781fb27d5ac85584cb8d4cc89597f41"
+    ],
+    [
+      "response25-2-bench26",
+      64,
+      0,
+      "fffffff5ff",
+      64,
+      "dfa7a33a4020d4f5d13fd92e1ee76fe8063373b85de649686648eba928ad64d8",
+      "31cfee5f076f337b0f5ab9a5fa4500ef7a6bd8922755cae9a915e22b65d05338"
+    ],
+    [
+      "response25-3-bench26",
+      64,
+      0,
+      "fffffff5ff",
+      64,
+      "ac9d101a4906cff587bcbe02ed43532caae20ffb85f3ed8528a07757c5adc1ff",
+      "e57f34e1fd7bd9d91c595ab7a82d911016d303ef1a2ee724295b7fba219cd755"
+    ],
+    [
+      "restart26-bench26",
+      42,
+      42,
+      "ffffffffff",
+      42,
+      "30c8944b88650aacdb8b316b19114259750c765bc3ae8c1b0de68e9ab5415885",
+      "b9f517991a5af543b65335c3f6e613ec3b2436755e9a99bdbbc93391d3f15f61"
+    ],
+    [
+      "stable26-0-bench26",
+      32,
+      32,
+      "ffffffffff",
+      32,
+      "ee11638ac786657637d06aeea2e5f2f9f0f8f66cc88bcc2552cdae70dda019f9",
+      "11fd3f2aac6d8d3d05f1cee20650f297aa348e72627d28aefa407954706df392"
+    ],
+    [
+      "stable26-1-bench26",
+      32,
+      32,
+      "ffffffffff",
+      32,
+      "971b88405b20dc7e3326e1bf941745b8945bca321a5dbce432c85f7d5b0a8e8c",
+      "93895dc7bfe948e7af618bc68c6ab1afaab95030561b19bfd8b7fbc1a0c3e47c"
+    ],
+    [
+      "stable26-2-bench26",
+      32,
+      32,
+      "ffffffffff",
+      32,
+      "9f765db8189eacbe29909b0194ca89d51bd54d3e8702c4673d5817ac78fc950d",
+      "2ca78a0399ce15cf804da3092d991613346321c0771ca73f469fbe5baec6aa18"
+    ],
+    [
+      "stable26-3-bench26",
+      32,
+      32,
+      "ffffffffff",
+      32,
+      "09e64440b22b7f49bf6b5d171a3456dad1a9285ef696d35d9b5c7204c3251eef",
+      "1aa1bba525313b55c5adb619d85817912f0f2896c371d7e49dd6446d5b4c3a52"
+    ],
+    [
+      "tstart26-3-bench26",
+      72,
+      0,
+      "20ff20ff20",
+      72,
+      "ef06ad466f9c58b30cbe340afd2b8d7956a2ce048a268b0cd0a2ce943d01e5c8",
+      "57b21dda5026897f6e9a61aa9336047bf027f1d0c86cd3bd8a1c6daba97db0a0"
+    ],
+    [
+      "tstart26-4-bench26",
+      72,
+      0,
+      "20ff20ff20",
+      72,
+      "188cbd99999b0aa9870ecbd007e8f784ca76060cc4dc930834f4fe8a43f3bfe3",
+      "90f0805ccf137a318188edfa8961d5153f37c76b17e3107e4050c1326e14b0ad"
+    ],
+    [
+      "tstart26-7-bench26",
+      72,
+      0,
+      "20ff20ff20",
+      72,
+      "bd02638627e4470394eae800dff6f034c7e6835f71077dc51d2772bb521e77cd",
+      "0c069e8410a0251bcd4624de04c3ea2d57775ed72758f9896c6ec36dd1433b48"
+    ]
+  ]
+}

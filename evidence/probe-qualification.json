@@ -107,6 +107,20 @@
             "reset": ["observed", "Observed passive pin activity and checked seeded XDATA completion after ICP exit"],
             "release": ["observed", "Checked zero output authorization and no retained pin driver after full readback and close"]
           }
+        },
+        {
+          "id": "n76e003at20-response",
+          "target": "n76e003",
+          "fixture": "AT20 GPIO fixture with GP2 on P0.5 and passive GP0–14",
+          "build": "n76e003-gpio-exit",
+          "date": "2026-12-25",
+          "report": "evidence/n76e003/response-calibration.md",
+          "results": {
+            "attach": ["observed", "DID 0x3650, CID 0xda and CONFIG ef fe ff ff ff matched the unlocked AT20 fixture"],
+            "flash": ["observed", "Verified follow-up Timer 3, PWM, ADC, concurrent and through-RETI APROM images by ICP readback"],
+            "reset": ["observed", "Observed passive reference pulses and seeded XDATA completion markers across 47 follow-up runs"],
+            "release": ["observed", "Verified zero authorized outputs and all 18 probe GPIOs passive after final close"]
+          }
         }
       ]
     },
