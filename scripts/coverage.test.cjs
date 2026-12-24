@@ -48,8 +48,8 @@ test('CH32V003 report combines pinned emulator coverage with bench observations'
     const output = renderCh32(archive, unified);
     assert.match(output, /Recorded CH32V003 results/);
     assert.match(output, /4,096 DATA0 pairs with 0 mismatches/);
-    assert.match(output, /Branch loop 512 vs\. 384/);
-    assert.match(output, /datasheet-estimated/);
+    assert.match(output, /17 of 18 recorded windows/);
+    assert.match(output, /partial-silicon-calibration/);
     assert.throws(() => renderCh32(archive, {...unified, devices: []}), /pinned unified inventory/);
     const malformed = structuredClone(archive);
     malformed.spiFrames.mismatches = malformed.spiFrames.decoded + 1;
