@@ -1,0 +1,522 @@
+{
+  "date": "2026-12-24",
+  "device": "N76E003AT20",
+  "probe": "CF6088FCDF03D1A3",
+  "fixture": "n76e003-at20-gpio",
+  "outputs": 0,
+  "config": "effeffffff",
+  "flashBytes": 18432,
+  "restoredSha256": "e6553e0dd89c6d84111407e6b3552ded40060ed5cb17f495d68bfff6fd62f09a",
+  "nativeReplay": "6723d4784d4732a2be5cb8bea044861bde7e72fc",
+  "images": 176,
+  "imagesBySampleRateHz": {
+    "2000000": 160,
+    "8000000": 16
+  },
+  "records": 8280,
+  "exact": 7061,
+  "families": [
+    {
+      "family": "adc-all-ain",
+      "origin": "archive",
+      "images": 4,
+      "records": 288,
+      "exact": 211,
+      "byteMismatches": [
+        27,
+        0,
+        76,
+        32,
+        2
+      ],
+      "physicalSha256": "0931e20f0eed09a71466a60c202e94fec20ef6410b4b1e95f0bea8479ac5b92e"
+    },
+    {
+      "family": "adc-phase",
+      "origin": "new",
+      "images": 1,
+      "records": 80,
+      "exact": 40,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        40,
+        40
+      ],
+      "physicalSha256": "0b20f7cedeae850ddd274ba85c50e1dc8de04cf4c87f33a19def0b1f06736e27"
+    },
+    {
+      "family": "bod-mode",
+      "origin": "new",
+      "images": 8,
+      "records": 128,
+      "exact": 0,
+      "byteMismatches": [
+        74,
+        63,
+        23,
+        0,
+        128
+      ],
+      "physicalSha256": "b31e8ea3d633318e90150282b2944ecc68c10e46ce0bec3179c8482624c1de97"
+    },
+    {
+      "family": "capture-pin",
+      "origin": "archive",
+      "images": 16,
+      "records": 1458,
+      "exact": 1458,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "b05a82527479fe28d80a110baabf1daf649a11953b228445b410f86ed55caf76"
+    },
+    {
+      "family": "clock-divider-dptr",
+      "origin": "new",
+      "images": 2,
+      "records": 80,
+      "exact": 80,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "ecdde89aeb60c8e9a68d4f52a8965c0348a2d8575fda69c7686ebdefa25041bb"
+    },
+    {
+      "family": "clock-switch",
+      "origin": "new",
+      "images": 4,
+      "records": 32,
+      "exact": 32,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "f566816ac56034b562c52d42178c76b682c1e3c263e5d09d9d0c9c5f4f9ef9b8"
+    },
+    {
+      "family": "concurrent",
+      "origin": "archive",
+      "images": 43,
+      "records": 1792,
+      "exact": 1709,
+      "byteMismatches": [
+        42,
+        0,
+        12,
+        31,
+        0
+      ],
+      "physicalSha256": "487e5dddcde2810ecd976b45fa1d78af4a08e19b1f7bc8452378971870845acf"
+    },
+    {
+      "family": "external-adc-trigger",
+      "origin": "archive",
+      "images": 2,
+      "records": 112,
+      "exact": 0,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        98,
+        112
+      ],
+      "physicalSha256": "ff26dea13c40a83c4214434c59b59973fc949b88f0a26e38e8363a4932bde3f5"
+    },
+    {
+      "family": "i2c-divider",
+      "origin": "archive",
+      "images": 14,
+      "records": 988,
+      "exact": 988,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "bad11aa18ee81f069b212dde0e873b8e95bc8e4c0bca382f67e3f86779753862"
+    },
+    {
+      "family": "iap-prescaled",
+      "origin": "new",
+      "images": 1,
+      "records": 4,
+      "exact": 4,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "a752b3393364bd49712c80ae51f498727437d71efbf4e6d52d32f55586f6f26b"
+    },
+    {
+      "family": "iap-scratch",
+      "origin": "new",
+      "images": 1,
+      "records": 28,
+      "exact": 28,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "61cc5413a57a7936558e871c1a5eb92641835eac1957581eb72bb42116d49e62"
+    },
+    {
+      "family": "irq-load",
+      "origin": "new",
+      "images": 16,
+      "records": 1250,
+      "exact": 1250,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "a357968fd3c868f9f04025d6cc61797ffedfe43c7690e9f3a6a8b919d3acdf5e"
+    },
+    {
+      "family": "parallel-capture",
+      "origin": "archive",
+      "images": 8,
+      "records": 576,
+      "exact": 576,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "cbde1c3cc004f3109d8aaf8a6d6db8b283174826c7b8336a047cfeff4fd2cf87"
+    },
+    {
+      "family": "pwm-brake",
+      "origin": "new",
+      "images": 2,
+      "records": 80,
+      "exact": 0,
+      "byteMismatches": [
+        16,
+        44,
+        80,
+        30,
+        0
+      ],
+      "physicalSha256": "d870127f753e4300dbc7dc399fad600b4a19973227582d98a4c4eb53994c8e6c"
+    },
+    {
+      "family": "pwm-modes",
+      "origin": "new",
+      "images": 31,
+      "records": 544,
+      "exact": 0,
+      "byteMismatches": [
+        544,
+        207,
+        544,
+        230,
+        183
+      ],
+      "physicalSha256": "0e083b9b007caedc953c8cc66f81b4c303d3d1101f4c797dfd14769e4be03aeb"
+    },
+    {
+      "family": "spi-burst",
+      "origin": "archive",
+      "images": 15,
+      "records": 512,
+      "exact": 512,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "603aa1b1ab9830d01277ee98768f9c2b213522172536d0eff9d486a337ced6b7"
+    },
+    {
+      "family": "timer-latency-2",
+      "origin": "new",
+      "images": 1,
+      "records": 64,
+      "exact": 64,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "efa731c0720944bc5f5ea8e09fe395b3d79011bfb7becb1303ef08227db69f4a"
+    },
+    {
+      "family": "timer-latency-3",
+      "origin": "new",
+      "images": 1,
+      "records": 64,
+      "exact": 61,
+      "byteMismatches": [
+        3,
+        0,
+        3,
+        1,
+        0
+      ],
+      "physicalSha256": "4a877d2c80b6d70be9b768ab71e1157636b3baaac926e539174d78cc7b2595e5"
+    },
+    {
+      "family": "timer-response-2",
+      "origin": "new",
+      "images": 1,
+      "records": 64,
+      "exact": 0,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        64,
+        0
+      ],
+      "physicalSha256": "9d9f56ddb0ef60515983a6f72a5d5314c30bdb9594859d1f4e711447c585f335"
+    },
+    {
+      "family": "timer-response-3",
+      "origin": "new",
+      "images": 1,
+      "records": 64,
+      "exact": 0,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        64,
+        0
+      ],
+      "physicalSha256": "81eca24e3d32899347de588cfd74e0d119de1458fb01235f61b010481494bf65"
+    },
+    {
+      "family": "timer3-stop",
+      "origin": "new",
+      "images": 1,
+      "records": 48,
+      "exact": 48,
+      "byteMismatches": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physicalSha256": "b8cf620d8b2ae6904da1a463c4921054682cef2b21e9f4746429cc54ad286ee9"
+    },
+    {
+      "family": "wake-timer-divider",
+      "origin": "new",
+      "images": 3,
+      "records": 24,
+      "exact": 0,
+      "byteMismatches": [
+        24,
+        18,
+        0,
+        0,
+        24
+      ],
+      "physicalSha256": "d60dce4b3acf82b63991d3ce1f443ec7d56d616e170dd8bf3a0c9de9dbff35d4"
+    }
+  ],
+  "pwmColumns": [
+    "mode",
+    "center",
+    "dividerExponent",
+    "deadRegister",
+    "modelPeriodClocks",
+    "minPeriodSamples",
+    "maxPeriodSamples",
+    "maxNormalizedHighErrorSamples"
+  ],
+  "pwm": [
+    [
+      0,
+      0,
+      0,
+      0,
+      128,
+      63,
+      64,
+      0.6216
+    ],
+    [
+      0,
+      0,
+      3,
+      0,
+      1024,
+      510,
+      511,
+      0.9078
+    ],
+    [
+      0,
+      1,
+      0,
+      0,
+      254,
+      126,
+      127,
+      0.9321
+    ],
+    [
+      0,
+      1,
+      3,
+      0,
+      2032,
+      1013,
+      1014,
+      0.8673
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      128,
+      63,
+      64,
+      0.655
+    ],
+    [
+      1,
+      0,
+      0,
+      7,
+      128,
+      63,
+      64,
+      0.6432
+    ],
+    [
+      1,
+      0,
+      3,
+      0,
+      1024,
+      510,
+      511,
+      0.9052
+    ],
+    [
+      1,
+      0,
+      3,
+      7,
+      1024,
+      510,
+      511,
+      0.9344
+    ],
+    [
+      1,
+      1,
+      0,
+      0,
+      254,
+      126,
+      127,
+      1.0707
+    ],
+    [
+      1,
+      1,
+      0,
+      7,
+      254,
+      126,
+      127,
+      0.8671
+    ],
+    [
+      1,
+      1,
+      3,
+      0,
+      2032,
+      1013,
+      1014,
+      0.8907
+    ],
+    [
+      1,
+      1,
+      3,
+      7,
+      2032,
+      1012,
+      1013,
+      0.7981
+    ],
+    [
+      2,
+      0,
+      0,
+      0,
+      128,
+      63,
+      64,
+      0.6437
+    ],
+    [
+      2,
+      0,
+      3,
+      0,
+      1024,
+      509,
+      511,
+      0.8594
+    ],
+    [
+      2,
+      1,
+      0,
+      0,
+      254,
+      126,
+      127,
+      0.9151
+    ],
+    [
+      2,
+      1,
+      3,
+      0,
+      2032,
+      1012,
+      1013,
+      0.865
+    ]
+  ]
+}

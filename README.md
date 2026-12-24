@@ -6,7 +6,7 @@ See [Programmable HIL Modules](docs/modules.md) for the experimental ABI 4 SDK, 
 
 The current reference bench, **Profile A**, connects an RP2350A Black Pill to an STM32F103C8T6 Blue Pill over 16 digital lines and a debug interface. This repository contains the probe firmware, host SDK and CLI, target-side experiments, and recorded silicon fixtures. Cortex-emu supplies the CPU and peripheral models for offline testing.
 
-The **N76E003AT20** fixture supports native 8051 ICP programming, OCD halt and single-step, register access, and RAM read/write through the RP2350. Its silicon timing sweep covers 255 opcode encodings, all 18 interrupt vectors, and selected peripherals. The original 72 Timer 0/1 cases still match Cortex-emu. The peripheral record includes measured timer, pin interrupt, ADC, SPI, I²C, UART, watchdog, and brown-out cases. [Fixture timing evidence](evidence/n76e003/timing-calibration.md) · [Peripheral comparison](tools/cortex-emu/coverage/n76e003-peripheral-evidence.md)
+The **N76E003AT20** fixture supports native 8051 ICP programming, OCD halt and single-step, register access, and RAM read/write through the RP2350. Its silicon timing sweep covers 255 opcode encodings, all 18 interrupt vectors, and selected peripherals. The original 72 Timer 0/1 cases still match Cortex-emu. The peripheral record includes measured timer, pin interrupt, ADC, SPI, I²C, UART, watchdog, and brown-out cases. [Fixture timing evidence](evidence/n76e003/timing-calibration.md) · [Peripheral comparison](tools/cortex-emu/coverage/n76e003-peripheral-evidence.md) · [Expanded calibration and ISR response](evidence/n76e003/peripheral-calibration.md)
 
 ## What you can do with it
 

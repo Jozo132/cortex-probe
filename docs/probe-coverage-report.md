@@ -15,6 +15,7 @@ Requested clock rates and host latency belong in functional results. Electrical 
 | [N76E003AT20 · Nuvoton ICP via Master CDC](#master-nuvoton-icp-n76e003at20-calibration) | Observed | Open | N/E | N/E | Open | N/E | Observed | Observed | Observed | Open |
 | [N76E003AT20 · Nuvoton ICP via Master CDC](#master-nuvoton-icp-n76e003at20-seeded) | Observed | Open | N/E | N/E | Open | N/E | Observed | Observed | Observed | Open |
 | [N76E003AT20 · Nuvoton ICP via Master CDC](#master-nuvoton-icp-n76e003at20-p05) | Observed | Open | N/E | N/E | Open | N/E | Observed | Observed | Observed | Open |
+| [N76E003AT20 · Nuvoton ICP via Master CDC](#master-nuvoton-icp-n76e003at20-peripherals) | Observed | Open | N/E | N/E | Open | N/E | Observed | Observed | Observed | Open |
 | [N76E003AT20 · Native Nuvoton OCD via Master CDC](#master-nuvoton-ocd-n76e003at20-expanded) | Observed | Observed | Observed | Observed | Limited | N/E | N/E | Open | Observed | Limited |
 | [STM32F103C8 · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-profile-a-f103) | Observed | Observed | Limited | Limited | Observed | N/E | Limited | Limited | Observed | Open |
 | [MM32F0010 · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-isolated-mm32) | Observed | Limited | Limited | Open | Observed | N/E | Limited | Limited | Open | Open |
@@ -82,6 +83,16 @@ Fixture validation, attach failure release, adapter selection, flash region and 
 - **Program and verify** · Observed. Read back the counter, capture and PWM2 workloads before running both seeds
 - **Target reset** · Observed. Observed GP2 transitions and read the seeded completion records after ICP exit
 - **Release and reconnect** · Observed. GP2 returned passive after capture and OCD release. The fixture retained zero authorized outputs
+
+<a id="master-nuvoton-icp-n76e003at20-peripherals"></a>
+#### N76E003AT20 · AT20 GPIO fixture with GP2 on P0.5 and passive GP0–14
+
+2026-12-24 · Build `n76e003-gpio-exit` · [Bench record](../evidence/n76e003/peripheral-calibration.md)
+
+- **Attach and identify** · Observed. DID 0x3650, CID 0xda and CONFIG ef fe ff ff ff agreed with the 17 KiB APROM fixture
+- **Program and verify** · Observed. Verified APROM images and restored the full 18 KiB flash hash after testing, including scratch page IAP
+- **Target reset** · Observed. Observed passive pin activity and checked seeded XDATA completion after ICP exit
+- **Release and reconnect** · Observed. Checked zero output authorization and no retained pin driver after full readback and close
 
 ### Native Nuvoton OCD via Master CDC
 
@@ -297,4 +308,4 @@ Offline suite links may cover only profile selection or selected behavior. A ben
 
 | Target | Native C | WASM | Native probe bench evidence |
 | --- | --- | --- | --- |
-| [N76E003AT20](https://github.com/Jozo132/cortex-emu/blob/882b9efa64c7c0748bc824ea13da58e4c11f45f9/coverage/n76e003-matrix.json) | [Opcode metadata, CPU and register behavior, GPIO, Timer 0–3, IC6 capture, PWM pairing and brake, internal clocks, APROM programming, ADC, SPI, I²C master, asynchronous UART, wake-up timer, watchdog, brown-out comparator and interrupt delivery](https://github.com/Jozo132/cortex-emu/blob/882b9efa64c7c0748bc824ea13da58e4c11f45f9/coverage/offline-test-report.md#n76e003-native-c) | [Native opcode metadata, timer interrupt WCET, annotated response-time analysis and clock or APROM invalidation](https://github.com/Jozo132/cortex-emu/blob/882b9efa64c7c0748bc824ea13da58e4c11f45f9/coverage/offline-test-report.md#n76e003-wasm) | [Master CDC](#master-nuvoton-icp-n76e003at20) · [Master CDC](#master-nuvoton-icp-n76e003at20-expanded) · [Master CDC](#master-nuvoton-icp-n76e003at20-calibration) · [Master CDC](#master-nuvoton-icp-n76e003at20-seeded) · [Master CDC](#master-nuvoton-icp-n76e003at20-p05) · [Master CDC](#master-nuvoton-ocd-n76e003at20-expanded) |
+| [N76E003AT20](https://github.com/Jozo132/cortex-emu/blob/882b9efa64c7c0748bc824ea13da58e4c11f45f9/coverage/n76e003-matrix.json) | [Opcode metadata, CPU and register behavior, GPIO, Timer 0–3, IC6 capture, PWM pairing and brake, internal clocks, APROM programming, ADC, SPI, I²C master, asynchronous UART, wake-up timer, watchdog, brown-out comparator and interrupt delivery](https://github.com/Jozo132/cortex-emu/blob/882b9efa64c7c0748bc824ea13da58e4c11f45f9/coverage/offline-test-report.md#n76e003-native-c) | [Native opcode metadata, timer interrupt WCET, annotated response-time analysis and clock or APROM invalidation](https://github.com/Jozo132/cortex-emu/blob/882b9efa64c7c0748bc824ea13da58e4c11f45f9/coverage/offline-test-report.md#n76e003-wasm) | [Master CDC](#master-nuvoton-icp-n76e003at20) · [Master CDC](#master-nuvoton-icp-n76e003at20-expanded) · [Master CDC](#master-nuvoton-icp-n76e003at20-calibration) · [Master CDC](#master-nuvoton-icp-n76e003at20-seeded) · [Master CDC](#master-nuvoton-icp-n76e003at20-p05) · [Master CDC](#master-nuvoton-icp-n76e003at20-peripherals) · [Master CDC](#master-nuvoton-ocd-n76e003at20-expanded) |

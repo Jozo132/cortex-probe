@@ -93,6 +93,20 @@
             "reset": ["observed", "Observed GP2 transitions and read the seeded completion records after ICP exit"],
             "release": ["observed", "GP2 returned passive after capture and OCD release. The fixture retained zero authorized outputs"]
           }
+        },
+        {
+          "id": "n76e003at20-peripherals",
+          "target": "n76e003",
+          "fixture": "AT20 GPIO fixture with GP2 on P0.5 and passive GP0–14",
+          "build": "n76e003-gpio-exit",
+          "date": "2026-12-24",
+          "report": "evidence/n76e003/peripheral-calibration.md",
+          "results": {
+            "attach": ["observed", "DID 0x3650, CID 0xda and CONFIG ef fe ff ff ff agreed with the 17 KiB APROM fixture"],
+            "flash": ["observed", "Verified APROM images and restored the full 18 KiB flash hash after testing, including scratch page IAP"],
+            "reset": ["observed", "Observed passive pin activity and checked seeded XDATA completion after ICP exit"],
+            "release": ["observed", "Checked zero output authorization and no retained pin driver after full readback and close"]
+          }
         }
       ]
     },
