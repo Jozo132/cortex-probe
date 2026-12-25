@@ -196,3 +196,48 @@ test("F103 silent CAN mailbox, filter, interrupt and FIFO silicon replay", async
         t.diagnostic(JSON.stringify({ cfgr, cycles, modeled, bound: frame.hybridWcetCycles }));
     }
 });
+
+test("F103 watchdog warning, early refresh and expiry across APB1 clocks", async t => {
+    const record = JSON.parse(readFileSync(join(root, "evidence/stm32f103/watchdog-sram-20261225.json")));
+    const firmware = build(t, "watchdog-sram", record.sha256);
+    if (!firmware) return;
+    for (const { test: mode, cfgr, csr, words, dwt } of record.cases) {
+        let actual;
+        const report = await wcet.analyzeFirmware({
+            mcu: "stm32f103c8", firmware, clockHz: 8000000, cycles: 90000, tickIntervalCycles: 90000,
+            loopBounds: { "0x2000014e": 8192 },
+            beforeRun(api, h) {
+                // Idle after a system reset so the SRAM record remains intact.
+                api.cortex_emu_load_flash(h, 0, 0x20005000);
+                api.cortex_emu_load_flash(h, 4, 0x08000009);
+                api.cortex_emu_load_flash(h, 8, 0xe7fee7fe);
+                api.cortex_emu_write32(h, 0x40021004, cfgr);
+                api.cortex_emu_write32(h, 0x20003004, mode);
+            },
+            onTick(api, h) {
+                actual = words.map((_, i) => api.cortex_emu_read32(h, 0x20003000 + i * 4) >>> 0);
+                assert.equal(api.cortex_emu_read32(h, 0x40021024) >>> 0, csr);
+                assert.equal(api.cortex_emu_get_reg(h, 15), 0x08000008);
+            },
+        });
+        assert.equal(report.faults, 0);
+        const elapsed = actual[5];
+        actual[5] = null;
+        assert.deepEqual(actual, words);
+        t.diagnostic(JSON.stringify({ mode, cfgr, elapsed, dwt }));
+        if (mode === 3) assert.equal(elapsed, 51167); // Nominal LSI only
+        if (mode !== 1) continue; // Reset interrupted these calls.
+        const divider = new Map([[0, 1], [1024, 2], [1280, 4]]).get(cfgr);
+        assert.equal(elapsed, 3 * 4096 * divider + 11);
+        const routine = report.routines.find(r => r.name === "window_watchdog");
+        assert.equal(routine.wcetClassification, "conditional-bound");
+        assert.ok(routine.hybridWcetCycles >= Math.max(...dwt, routine.measuredWcetCycles));
+        const [response] = wcet.computeResponseTimeAnalysis([{
+            id: "window_watchdog", priority: 0, periodCycles: routine.hybridWcetCycles,
+            deadlineCycles: 4 * 4096 * divider, wcetCycles: routine.hybridWcetCycles,
+            wcetClassification: routine.wcetClassification,
+        }]);
+        assert.equal(response.rtaStatus, "conditional");
+        assert.equal(response.schedulable, false);
+    }
+});

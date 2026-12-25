@@ -11,7 +11,7 @@ and runs the linked ELF in the pinned emulator.
 node --test host/tests/f103-peripheral-sram.test.js
 ```
 
-Check for four passing tests and zero skips. Other compiler versions require a
+Check for five passing tests and zero skips. Other compiler versions require a
 new image digest and review of each loop header against the disassembly.
 
 ## Physical procedure
@@ -101,8 +101,7 @@ Retain only compact observations tied to the exact image and conditions.
 | ADC2 | Vary ADCPRE, scan lengths, TIM3 trigger and simultaneous mode | Capture calibration latency, EOC, IRQ18, DMA publication and trigger-to-completion intervals |
 | Flash | Repeat scratch-page operations from SRAM with HSI enabled at qualified HCLK settings | Bracket BSY with last-busy and first-ready DWT samples, check EOP and IRQ4. Retain datasheet limits |
 | Thumb-2 | Seeded instruction families missing from the decoder inventory | Compare registers, flags, memory, faults and DWT deltas with an independent oracle |
-| IWDG and WWDG | Separate refresh-window runs with retained reset markers | Record counter, early interrupt and RCC reset cause. Run reset cases separately from Flash |
-| PWR and CAN1 | Sleep and internal CAN loopback without enabling output pins | Capture wake source and latency, mailbox, FIFO, filtering and IRQ state. Defer standby and external bus tests |
+| PWR | Bounded sleep with a timer wake source | Capture wake source and latency. Defer standby |
 
 Require bounded completion, measured uncertainty and no unexplained
 underestimates in the intended timing envelope before changing wiring.
@@ -127,3 +126,28 @@ The four DWT windows per run differ by up to 101 cycles. The conditional
 41,591-cycle frame routine bound covers those windows. The RTA test covers
 a single isolated frame job. No pin, external bus, error confinement or
 arbitration claims follow from internal loopback.
+
+## Watchdog resets
+
+The [watchdog image](../targets/stm32f103c8/experiments/watchdog-sram.c)
+selects mode 1, 2 or 3 via SRAM at 0x20003004. Clear the output area
+before each trial and catch system reset with DEMCR.VC_CORERESET.
+Read nine retained words from 0x20003000 and RCC_CSR before startup.
+[All 27 trials](../evidence/stm32f103/watchdog-sram-20261225.json)
+matched the modeled non-timing words and reset causes at APB1 /1, /2
+and /4. Mode 1 polled EWIF, observed IRQ0 pending, cleared EWIF and
+expired. Mode 2 refreshed too early. Both recorded 0x44000000.
+Mode 3 expired after an independent reload and recorded 0x24000000.
+
+The window warning was observed after 12,309, 24,619 and 49,205 cycles.
+The emulator was early by 10, 32 and 42 cycles respectively. The last
+independent watchdog timestamp published before reset ranged from
+49,567 to 49,611 cycles against 51,167 modeled at nominal 40 kHz.
+These are lower observations of elapsed time. LSI variation and register
+synchronization remain unqualified.
+
+The mode 1 routine includes an 8,192-iteration poll limit. Its conditional
+180,504-cycle response exceeds even the full four-tick reset budget at
+each divider. Isolated RTA therefore cannot certify timely completion.
+No IRQ handler was dispatched. Modes 2 and 3 reset during execution
+and supply no completed routine bound.
