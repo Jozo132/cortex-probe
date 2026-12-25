@@ -1,0 +1,55 @@
+; WCH 2-wire RVSWD PIO engine (MSB-first, side-set SWCLK, OUT/IN/SET SWDIO).
+; Command word pushed to TX FIFO (left-aligned, shift_right=false):
+;   bits 31:24 = bit_count - 1 (0..255)
+;   bit  23    = pindir (1 = output, 0 = input)
+;   bits 22:18 = 5-bit target PC offset (relative to program offset)
+;
+; For write_bits: follow command word with 32-bit left-aligned data word.
+; For read_bits:  RX FIFO receives right-aligned bit_count bits.
+
+.program probe_wch_rvswd
+.side_set 1 opt
+
+.define public BIT_DELAY 2
+
+.wrap_target
+public dispatch:
+    pull            side 1
+    out x, 8
+    out pindirs, 1
+    out pc, 5
+
+public write_bits:
+    pull
+write_loop:
+    out pins, 1     side 0 [BIT_DELAY]
+    nop             side 1 [BIT_DELAY]
+    jmp x-- write_loop
+    jmp dispatch
+
+public read_bits:
+    nop             side 0 [BIT_DELAY]
+    in pins, 1      side 1 [BIT_DELAY]
+    jmp x-- read_bits
+    push
+    jmp dispatch
+
+public start:
+    set pins, 1     side 1 [BIT_DELAY]
+    set pins, 0     side 1 [BIT_DELAY]
+    jmp dispatch
+
+public stop:
+    set pins, 0     side 1 [BIT_DELAY]
+    set pins, 1     side 1 [BIT_DELAY]
+    set pindirs, 0
+    jmp dispatch
+
+public reset:
+    set pins, 1     side 1 [BIT_DELAY]
+reset_loop:
+    nop             side 0 [BIT_DELAY]
+    nop             side 1 [BIT_DELAY]
+    jmp x-- reset_loop
+    jmp stop
+.wrap

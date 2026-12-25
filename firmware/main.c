@@ -14,6 +14,7 @@
 #include "usb/dap.h"
 #include "swio/ardulink.h"
 #include "swio/wch.h"
+#include "swio/rvswd.h"
 #include "icp/nuvoton.h"
 #if PROBE_RUNTIME_PINOUT
 #include "board/fixture_flash.h"
@@ -86,6 +87,7 @@ static probe_state state = {.gpio_status = board_gpio_status,
                             .macro_command = probe_macro_command,
                             .macro_active = probe_macro_active,
                             .swio_command = probe_wch_swio_command,
+                            .rvswd_command = probe_wch_rvswd_command,
                             .icp_command = probe_nuvoton_icp_command
 #if PROBE_RUNTIME_PINOUT
                             ,
@@ -274,6 +276,7 @@ static void quiesce(probe_resources *resources) {
     probe_macro_cancel(resources);
     probe_ardulink_reset();
     probe_wch_swio_release(resources);
+    probe_wch_rvswd_release(resources);
     probe_nuvoton_icp_release(resources);
 #if PROBE_PROFILE_CONNECTED
     probe_motion_cancel();

@@ -1,4 +1,5 @@
 import { Ch32v003Debug } from "./ch32v003.js";
+import { Ch32v307Debug } from "./ch32v307.js";
 import { Stm32f103Debug } from "./stm32f103.js";
 import { N76e003Debug, N76e003Icp } from "./n76e003.js";
 import { ProbeError } from "../probe.js";
@@ -18,6 +19,9 @@ export async function inspectDebugPolicy(probe) {
     switch (fixture.protocol) {
         case "wch-swio":
             if (capabilities.wchSwio) return { fixture, adapter: Ch32v003Debug };
+            break;
+        case "wch-rvswd":
+            if (capabilities.wchRvswd) return { fixture, adapter: Ch32v307Debug };
             break;
         case "arm":
             if (capabilities.swd) return { fixture, adapter: Stm32f103Debug };

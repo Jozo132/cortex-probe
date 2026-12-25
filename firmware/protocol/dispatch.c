@@ -115,6 +115,7 @@ static uint32_t write_capabilities(const probe_state *state, uint8_t *data) {
 #endif
                   {",\"wchSwio\":", json_bool(wch_master_enabled(state))},
                   {",\"wchSwioArdulink\":", json_bool(ardulink)},
+                  {state->rvswd_command && state->debug_protocol == PROBE_DEBUG_WCH_RVSWD && (state->debug_interfaces & PROBE_DEBUG_MASTER) ? ",\"wchRvswd\":true" : "", ""},
                   {state->icp_command && state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP ? ",\"nuvotonIcp\":true,\"nuvotonOcd\":true" : "", ""},
                   {",\"fixturePolicy\":", json_bool(state->save_fixture != NULL)},
                   {",\"cmsisDapSwd\":", json_bool(dap)},
@@ -171,6 +172,7 @@ static size_t PROBE_TIME_CRITICAL(fixture_snapshot)(const probe_state *state, ui
 static bool configure_fixture_routes(probe_state *state, const uint8_t *data, size_t size) {
     bool arm = data[1] == PROBE_DEBUG_ARM;
     bool icp = data[1] == PROBE_DEBUG_NUVOTON_ICP;
+    bool rvswd = data[1] == PROBE_DEBUG_WCH_RVSWD;
     const uint8_t *pinout = data + 12;
     size_t policy_size = size - PROBE_FIXTURE_HEADER_BYTES;
     if (policy_size || state->set_receiver_policy) {
@@ -178,7 +180,7 @@ static bool configure_fixture_routes(probe_state *state, const uint8_t *data, si
             !state->set_receiver_policy(data + PROBE_FIXTURE_HEADER_BYTES, policy_size,
                                         pinout + PINOUT_NAME_BYTES)) return false;
     }
-    return state->pinout_routes(arm || icp ? data[3] : 16, arm || icp ? data[4] : 17,
+    return state->pinout_routes(arm || icp || rvswd ? data[3] : 16, arm || icp || rvswd ? data[4] : 17,
         probe_get32(data + 8), icp ? NULL : pinout + PINOUT_NAME_BYTES);
 }
 
@@ -224,6 +226,10 @@ static uint16_t PROBE_TIME_CRITICAL(apply_fixture)(probe_state *state, const uin
         if (!(interfaces & (PROBE_DEBUG_MASTER | PROBE_DEBUG_ARDULINK)) ||
             (interfaces & ~(PROBE_DEBUG_MASTER | PROBE_DEBUG_ARDULINK)) || !state->swio_command ||
             dio > 17 || ((1u << dio) & mask) || clock != PROBE_NO_PIN || outputs || policy_size)
+            return STATUS_INVALID;
+    } else if (protocol == PROBE_DEBUG_WCH_RVSWD) {
+        if (!state->rvswd_command || interfaces != PROBE_DEBUG_MASTER || dio > 17 || clock > 17 ||
+            dio == clock || (((1u << dio) | (1u << clock)) & mask) || outputs || policy_size)
             return STATUS_INVALID;
     } else if (protocol == PROBE_DEBUG_NUVOTON_ICP) {
         if (!state->icp_command || interfaces != PROBE_DEBUG_MASTER || dio > 17 || clock > 17 || reset > 17 || dio == clock ||
@@ -867,6 +873,33 @@ void PROBE_TIME_CRITICAL(probe_dispatch)(probe_state *state, const probe_packet 
                     status = STATUS_DENIED;
                 } else {
                     status = state->swio_command(session, state->pinout_swdio, request, reply->data, &reply->packet.size);
+                    if (status == STATUS_SWIO_TIMEOUT) probe_release_state(state);
+                }
+                break;
+            case CMD_RVSWD_BEGIN:
+            case CMD_RVSWD_TRANSFER:
+            case CMD_RVSWD_BATCH:
+                if (!state->rvswd_command || state->debug_protocol != PROBE_DEBUG_WCH_RVSWD ||
+                    !(state->debug_interfaces & PROBE_DEBUG_MASTER)) status = STATUS_UNSUPPORTED;
+                else if (request->command == CMD_RVSWD_BEGIN) {
+                    if (request->size != 4) status = STATUS_INVALID;
+                    else if (session->dap_owned || !probe_authorize_swd(session, probe_get32(request->payload), now)) {
+                        status = STATUS_DENIED;
+                    } else {
+                        status = state->rvswd_command(session, state->pinout_swdio, state->pinout_swclk, request, reply->data, &reply->packet.size);
+                        if (status) probe_release_state(state);
+                    }
+                } else if (request->command == CMD_RVSWD_TRANSFER &&
+                           ((request->size != 1 && request->size != 5) || request->payload[0] > 0x7f)) {
+                    status = STATUS_INVALID;
+                } else if (request->command == CMD_RVSWD_BATCH && request->size == 0) {
+                    status = STATUS_INVALID;
+                } else if (session->stopped || session->dap_owned || session->tunnel_owned ||
+                           session->mode != PROBE_COOPERATIVE ||
+                           probe_deadline_reached(session, now)) {
+                    status = STATUS_DENIED;
+                } else {
+                    status = state->rvswd_command(session, state->pinout_swdio, state->pinout_swclk, request, reply->data, &reply->packet.size);
                     if (status == STATUS_SWIO_TIMEOUT) probe_release_state(state);
                 }
                 break;

@@ -104,10 +104,10 @@ function decodeReceiverPolicy(data) {
 }
 
 /** @typedef {{name: string, pads: number[]}} FixturePinout */
-/** @typedef {{protocol: "arm" | "wch-swio" | "disabled" | "nuvoton-icp", interfaces: ("master" | "cmsis-dap" | "ardulink" | "jtag")[],
+/** @typedef {{protocol: "arm" | "wch-swio" | "disabled" | "nuvoton-icp" | "wch-rvswd", interfaces: ("master" | "cmsis-dap" | "ardulink" | "jtag")[],
  * dataPin?: number | null, clockPin?: number | null, resetPin?: number | null, pinout?: FixturePinout | null,
  * outputs?: number, receiverPolicy?: ReceiverPolicy | null, uart?: {tx: number, rx: number} | null}} FixturePolicy */
-const fixtureProtocols = /** @type {const} */ (["arm", "wch-swio", "disabled", "nuvoton-icp"]);
+const fixtureProtocols = /** @type {const} */ (["arm", "wch-swio", "disabled", "nuvoton-icp", "wch-rvswd"]);
 const fixtureInterfaces = /** @type {const} */ (["master", "cmsis-dap", "ardulink", "jtag"]);
 
 /** @param {FixturePolicy} fixture */
@@ -126,7 +126,7 @@ function encodeFixture(fixture) {
         !Number.isInteger(outputs) || outputs < 0 || outputs > 0x3ffff) throw new RangeError("Invalid fixture policy");
     const policy = encodeReceiverPolicy(receiverPolicy);
     const map = pinout ? encodePinout(pinout) : Buffer.alloc(64);
-    const wide = icp || uart !== null || map.length === 68 || outputs > 0xffff || policy[0] === 2;
+    const wide = icp || protocol === "wch-rvswd" || uart !== null || map.length === 68 || outputs > 0xffff || policy[0] === 2;
     const header = wide ? 80 : 72;
     const data = Buffer.alloc(header + policy.length);
     data[0] = wide ? 2 : 1;
@@ -346,6 +346,70 @@ export class CortexProbe extends EventEmitter {
             data.writeUInt32LE(value, 1);
             const reply = await this.request(0x0421, data);
             if (reply.length !== 0) throw new Error("Invalid SWIO write reply");
+        }
+    };
+
+    rvswd = {
+        /** @param {{watchdogMs?: number}} [options] */
+        begin: async ({ watchdogMs = 1000 } = {}) => {
+            if (!Number.isInteger(watchdogMs) || watchdogMs < 250 || watchdogMs > 30000) {
+                throw new RangeError("RVSWD watchdog must be in 250–30000 ms");
+            }
+            const data = Buffer.alloc(4);
+            data.writeUInt32LE(watchdogMs);
+            const reply = await this.request(0x0450, data);
+            if (reply.length !== 12) throw new Error("Invalid RVSWD begin reply");
+            return { dmstatus: reply.readUInt32LE(0), dmcontrol: reply.readUInt32LE(4), hartinfo: reply.readUInt32LE(8) };
+        },
+        /** @param {number} address */
+        read: async address => {
+            const reply = await this.request(0x0451, Uint8Array.of(swioAddress(address)));
+            if (reply.length !== 4) throw new Error("Invalid RVSWD read reply");
+            return reply.readUInt32LE(0);
+        },
+        /** @param {number} address @param {number} value */
+        write: async (address, value) => {
+            if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+                throw new RangeError("RVSWD register value must be an unsigned 32-bit integer");
+            }
+            const data = Buffer.alloc(5);
+            data[0] = swioAddress(address);
+            data.writeUInt32LE(value, 1);
+            const reply = await this.request(0x0451, data);
+            if (reply.length !== 0) throw new Error("Invalid RVSWD write reply");
+        },
+        /** @param {{address: number, write?: boolean, value?: number}[]} ops */
+        batch: async ops => {
+            const results = [];
+            let i = 0;
+            while (i < ops.length) {
+                const chunks = [];
+                let reqBytes = 0;
+                let readCount = 0;
+                while (i < ops.length) {
+                    const op = ops[i];
+                    const addr = swioAddress(op.address);
+                    const isWrite = Boolean(op.write);
+                    const need = isWrite ? 5 : 1;
+                    if (reqBytes + need > 1000 || (!isWrite && (readCount + 1) * 4 > 1000)) break;
+                    if (isWrite) {
+                        const value = op.value >>> 0;
+                        const buf = Buffer.alloc(5);
+                        buf[0] = 0x80 | addr;
+                        buf.writeUInt32LE(value, 1);
+                        chunks.push(buf);
+                    } else {
+                        chunks.push(Buffer.from([addr]));
+                        readCount++;
+                    }
+                    reqBytes += need;
+                    i++;
+                }
+                const reply = await this.request(0x0452, Buffer.concat(chunks));
+                if (reply.length !== readCount * 4) throw new Error("Invalid RVSWD batch reply");
+                for (let r = 0; r < readCount; r++) results.push(reply.readUInt32LE(r * 4));
+            }
+            return results;
         }
     };
 

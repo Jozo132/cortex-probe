@@ -1,0 +1,7 @@
+{
+  "protocol": "wch-rvswd",
+  "interfaces": ["master"],
+  "dataPin": 16,
+  "clockPin": 17,
+  "outputs": 0
+}

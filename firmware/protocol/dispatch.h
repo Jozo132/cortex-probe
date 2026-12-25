@@ -44,6 +44,9 @@ enum {
     CMD_JTAG_SEQUENCE,
     CMD_SWIO_BEGIN = 0x0420,
     CMD_SWIO_TRANSFER,
+    CMD_RVSWD_BEGIN = 0x0450,
+    CMD_RVSWD_TRANSFER,
+    CMD_RVSWD_BATCH,
     CMD_ICP_BEGIN = 0x0430,
     CMD_ICP_READ,
     CMD_ICP_ERASE,
@@ -159,7 +162,7 @@ enum {
 enum { PINOUT_NAME_BYTES = 32, PINOUT_LEGACY_CHANNELS = 16, PINOUT_CHANNELS = 18,
        PINOUT_LEGACY_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_LEGACY_CHANNELS,
        PINOUT_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_CHANNELS };
-enum { PROBE_DEBUG_ARM, PROBE_DEBUG_WCH, PROBE_DEBUG_NONE, PROBE_DEBUG_NUVOTON_ICP };
+enum { PROBE_DEBUG_ARM, PROBE_DEBUG_WCH, PROBE_DEBUG_NONE, PROBE_DEBUG_NUVOTON_ICP, PROBE_DEBUG_WCH_RVSWD };
 enum { PROBE_DEBUG_MASTER = 1, PROBE_DEBUG_DAP = 2, PROBE_DEBUG_ARDULINK = 4, PROBE_DEBUG_JTAG = 8 };
 enum { PROBE_NO_PIN = 255, PROBE_RECEIVER_POLICY_BYTES = 6 + 16 * 48,
        PROBE_FIXTURE_V1_HEADER_BYTES = 8 + PINOUT_LEGACY_BYTES,
@@ -210,6 +213,7 @@ typedef struct {
     bool (*open_harness_grant)(probe_session *, uint32_t mask);
     uint16_t (*swd_command)(probe_session *, const probe_packet *, uint8_t *, uint32_t *, uint64_t);
     uint16_t (*swio_command)(probe_session *, uint8_t, const probe_packet *, uint8_t *, uint32_t *);
+    uint16_t (*rvswd_command)(probe_session *, uint8_t, uint8_t, const probe_packet *, uint8_t *, uint32_t *);
     uint16_t (*icp_command)(probe_session *, uint8_t, uint8_t, uint8_t, const probe_packet *, uint8_t *, uint32_t *);
     void (*quiesce)(probe_resources *);
 } probe_state;
