@@ -177,7 +177,7 @@ class DebugSession {
         if (bp) {
             if (bp[2] !== "1" || typeof target.setBreakpoint !== "function") return "";
             const address = parseInt(bp[3], 16), kind = parseInt(bp[4], 16);
-            if (!inRange(address, 2, 0, 0x100000000) || (address & 1) || ![2, 4].includes(kind)) return "E01";
+            if (!inRange(address, 2, 0, 0x100000000) || (target.architecture !== "8051" && (address & 1)) || ![1, 2, 4].includes(kind)) return "E01";
             try {
                 if (bp[1] === "Z") await target.setBreakpoint(address, kind);
                 else await target.removeBreakpoint(address);

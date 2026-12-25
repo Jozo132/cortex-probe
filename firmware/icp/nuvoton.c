@@ -253,6 +253,40 @@ static bool ocd_execute(uint8_t opcode, uint8_t first, uint8_t second) {
     return ocd_run(0, true, true) == 0;
 }
 
+static void ocd_send_lsb(uint32_t value, unsigned count) {
+    uint32_t reversed = 0;
+    for (unsigned i = 0; i < count; ++i) reversed |= ((value >> i) & 1u) << (count - 1 - i);
+    ocd_send(reversed, count);
+}
+
+// Hardware breakpoint frames recovered from Nu-Link captures: 0x7a loads one slot
+// (1, slot, CODE address, 0000, 11) and 0x5a writes the 16-bit enable mask (1, mask, 11).
+static bool ocd_breakpoint_mask(uint16_t mask) {
+    ocd_prefix(0x5a, false);
+    ocd_send(1, 1);
+    ocd_send_lsb(mask, 16);
+    ocd_send(3, 2);
+    ocd_finish();
+    return ocd_run(0, true, true) == 0;
+}
+
+static bool ocd_breakpoint(unsigned slot, uint16_t address, uint16_t mask) {
+    ocd_prefix(0x7a, false);
+    ocd_send(1, 1);
+    ocd_send_lsb(slot, 4);
+    ocd_send_lsb(address, 16);
+    ocd_send(0, 4);
+    ocd_send(3, 2);
+    ocd_hold(true, 37);
+    ocd_send(0x5a, 8);
+    ocd_hold(true, 23);
+    ocd_send(1, 1);
+    ocd_send_lsb(mask, 16);
+    ocd_send(3, 2);
+    ocd_finish();
+    return ocd_run(0, true, true) == 0;
+}
+
 static bool ocd_get_acc(uint8_t *value) {
     uint32_t result = ocd_read(0x60, 8);
     if (result > UINT8_MAX) return false;
@@ -400,12 +434,14 @@ static uint16_t configure(const uint8_t *bytes) {
 
 static uint16_t ocd_state(uint8_t *reply, uint32_t *size) {
     uint32_t state = ocd_read(0x70, 5);
-    if (state != 0 && state != 0x10) return STATUS_ICP_NO_RESPONSE;
-    reply[0] = state == 0x10;
+    // Bit 4 reports halted. The remaining bits are returned raw as the stop cause.
+    if (state > 0x1f || (state && !(state & 0x10))) return STATUS_ICP_NO_RESPONSE;
+    reply[0] = (state & 0x10) != 0;
     uint32_t pc = reply[0] ? ocd_read(0x50, 20) : 0;
     if (pc > 0xffff) return STATUS_ICP_NO_RESPONSE;
     probe_put16(reply + 1, (uint16_t)pc);
-    *size = 3;
+    reply[3] = (uint8_t)state;
+    *size = 4;
     return 0;
 }
 
@@ -438,7 +474,7 @@ static uint16_t ocd_registers(uint8_t *reply, uint32_t *size, uint16_t pc) {
     return 0;
 }
 
-enum { OCD_DATA, OCD_IDATA, OCD_XDATA, OCD_RAM_MAX = 16 };
+enum { OCD_DATA, OCD_IDATA, OCD_XDATA, OCD_SFR0, OCD_SFR1, OCD_RAM_MAX = 16 };
 
 static uint16_t ocd_ram(const probe_packet *request, uint8_t *reply, uint32_t *size) {
     const uint8_t *p = request->payload;
@@ -446,13 +482,32 @@ static uint16_t ocd_ram(const probe_packet *request, uint8_t *reply, uint32_t *s
     unsigned space = p[0];
     unsigned address = probe_get16(p + 1);
     unsigned count = p[3];
-    if (space > OCD_XDATA || !count || count > OCD_RAM_MAX || request->size != 4 + (write ? count : 0))
+    if (space > OCD_SFR1 || !count || count > OCD_RAM_MAX || request->size != 4 + (write ? count : 0))
         return STATUS_INVALID;
-    const unsigned limits[] = {128, 256, 768};
+    const unsigned limits[] = {128, 256, 768, 128, 128};
     if (address + count > limits[space]) return STATUS_INVALID;
 
     uint8_t acc, saved_r0 = 0, dpl = 0, dph = 0;
     if (!ocd_get_acc(&acc)) return STATUS_ICP_NO_RESPONSE;
+    if (space >= OCD_SFR0) {
+        // SFR access through direct addressing. ACC is substituted from the saved value, and
+        // SFRS (0x91) is selected and restored around page 1 accesses.
+        uint8_t sfrs = 0;
+        bool ok = true;
+        const bool paged = space == OCD_SFR1;
+        if (paged) ok = ocd_get_direct(0x91, &sfrs) && ocd_execute(0x75, 0x91, 1);
+        for (unsigned i = 0; ok && i < count; ++i) {
+            uint8_t sfr = (uint8_t)(0x80 + address + i);
+            if (sfr == 0xe0 && !paged) {
+                if (write) acc = p[4 + i];
+                else reply[i] = acc;
+            } else ok = write ? ocd_execute(0x75, sfr, p[4 + i]) : ocd_get_direct(sfr, &reply[i]);
+        }
+        if (paged) ok = ocd_execute(0x75, 0x91, sfrs) && ok;
+        if (!ocd_execute(0x74, acc, 0) || !ok) return STATUS_ICP_NO_RESPONSE;
+        *size = write ? 0 : count;
+        return 0;
+    }
     bool indirect = space == OCD_IDATA && address + count > 128;
     bool external = space == OCD_XDATA;
     bool save_indirect = !indirect || (ocd_execute(0xe8, 0, 0) && ocd_get_acc(&saved_r0));
@@ -480,12 +535,50 @@ static uint16_t ocd_ram(const probe_packet *request, uint8_t *reply, uint32_t *s
     return 0;
 }
 
+static uint16_t ocd_extra_command(const probe_packet *request, uint8_t *reply, uint32_t *size, uint16_t pc) {
+    const uint8_t *p = request->payload;
+    switch (request->command) {
+        case CMD_OCD_BP_MASK:
+            if (request->size != 2) return STATUS_INVALID;
+            return ocd_breakpoint_mask(probe_get16(p)) ? 0 : STATUS_ICP_NO_RESPONSE;
+        case CMD_OCD_BREAKPOINT:
+            if (request->size != 6 || p[0] > 7 || probe_get16(p + 1) >= FLASH_SIZE) return STATUS_INVALID;
+            return ocd_breakpoint(p[0], probe_get16(p + 1), probe_get16(p + 3)) ? 0 : STATUS_ICP_NO_RESPONSE;
+        case CMD_OCD_SET_PC:
+            if (request->size != 2 || probe_get16(p) >= FLASH_SIZE) return STATUS_INVALID;
+            return ocd_execute(0x02, p[1], p[0]) ? 0 : STATUS_ICP_NO_RESPONSE;
+        default: break;
+    }
+    // CODE read: MOVC A,@A+DPTR with ACC, DPL and DPH saved and restored.
+    unsigned address = probe_get16(p), count = probe_get16(p + 2);
+    if (request->size != 4 || !count || count > OCD_RAM_MAX || address + count > FLASH_SIZE) return STATUS_INVALID;
+    uint8_t acc, dpl, dph;
+    if (!ocd_get_acc(&acc) || !ocd_get_direct(0x82, &dpl) || !ocd_get_direct(0x83, &dph)) return STATUS_ICP_NO_RESPONSE;
+    bool ok = true;
+    for (unsigned i = 0; ok && i < count; ++i) {
+        unsigned location = address + i;
+        ok = ocd_execute(0x90, (uint8_t)(location >> 8), (uint8_t)location) && ocd_execute(0xe4, 0, 0) &&
+             ocd_execute(0x93, 0, 0) && ocd_get_acc(&reply[i]);
+    }
+    ok = ocd_execute(0x90, dph, dpl) && ok;
+    if (!ocd_execute(0x74, acc, 0) || !ok) return STATUS_ICP_NO_RESPONSE;
+    *size = count;
+    return 0;
+}
+
 static uint16_t ocd_data_command(const probe_packet *request, uint8_t *reply, uint32_t *size) {
+    if (request->command >= CMD_OCD_READ_CODE) {
+        uint8_t current[4];
+        uint32_t current_size;
+        uint16_t status = ocd_state(current, &current_size);
+        if (status || !current[0]) return status ? status : STATUS_DENIED;
+        return ocd_extra_command(request, reply, size, probe_get16(current + 1));
+    }
     unsigned min_size = request->command == CMD_OCD_READ_REGS ? 0 :
                         request->command == CMD_OCD_WRITE_REG ? 2 : 4;
     if (request->size < min_size || (request->command != CMD_OCD_WRITE_RAM && request->size != min_size))
         return STATUS_INVALID;
-    uint8_t current[3];
+    uint8_t current[4];
     uint32_t current_size;
     uint16_t status = ocd_state(current, &current_size);
     if (status || !current[0]) return status ? status : STATUS_DENIED;
@@ -536,7 +629,7 @@ uint16_t probe_nuvoton_icp_command(probe_session *session, uint8_t data, uint8_t
         return status;
     }
     if (!icp.active || !icp.entered) return STATUS_DENIED;
-    if (request->command >= CMD_OCD_STATE && request->command <= CMD_OCD_WRITE_REG) {
+    if (request->command >= CMD_OCD_STATE && request->command <= CMD_OCD_SET_PC) {
         if (!icp.ocd) return STATUS_DENIED;
         if (request->command >= CMD_OCD_READ_REGS) return ocd_data_command(request, reply, size);
         if (request->size) return STATUS_INVALID;
@@ -558,7 +651,15 @@ uint16_t probe_nuvoton_icp_command(probe_session *session, uint8_t data, uint8_t
             }
             case CMD_OCD_RESUME:
                 if (!ocd_control(0x053)) return STATUS_ICP_NO_RESPONSE;
-                return ocd_wait_for(false, reply, size);
+                // A hardware breakpoint can halt the target before the first state poll.
+                busy_wait_us_32(250);
+                for (unsigned attempt = 0; attempt < 40; ++attempt) {
+                    uint16_t status = ocd_state(reply, size);
+                    if (!status) return 0;
+                    busy_wait_us_32(250);
+                }
+                *size = 0;
+                return STATUS_ICP_NO_RESPONSE;
         }
     }
     if (icp.ocd) return STATUS_DENIED;

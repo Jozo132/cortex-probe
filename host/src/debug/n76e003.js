@@ -112,16 +112,17 @@ export class N76e003Icp {
 }
 
 function decodeOcdState(data) {
-    if (data.length !== 3 || data[0] > 1 || (!data[0] && data.readUInt16LE(1) !== 0)) {
+    if ((data.length !== 3 && data.length !== 4) || data[0] > 1 || (!data[0] && data.readUInt16LE(1) !== 0)) {
         throw new Error("Invalid N76E003 OCD state");
     }
-    return data[0] ? { state: "halted", pc: data.readUInt16LE(1) } : { state: "running" };
+    const cause = data.length === 4 ? data[3] : undefined;
+    return data[0] ? { state: "halted", pc: data.readUInt16LE(1), ...(cause === undefined ? {} : { cause }) } : { state: "running" };
 }
 
 const OCD_BYTE_REGISTERS = ["psw", "sp", "b", "acc", "dpl", "dph",
     "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"];
-const OCD_RAM_SPACES = ["DATA", "IDATA", "XDATA"];
-const OCD_RAM_LIMITS = [128, 256, 768];
+const OCD_RAM_SPACES = ["DATA", "IDATA", "XDATA", "SFR", "SFR1"];
+const OCD_RAM_LIMITS = [128, 256, 768, 128, 128];
 
 export async function openN76e003Ocd(probe, { watchdogMs = 5000 } = {}) {
     if (!Number.isInteger(watchdogMs) || watchdogMs < 500 || watchdogMs > 30000) {
@@ -141,6 +142,9 @@ export async function openN76e003Ocd(probe, { watchdogMs = 5000 } = {}) {
     }
 
     let active = true;
+    // Breakpoint enables persist in the target across OCD sessions: always start disarmed.
+    const clear = Buffer.alloc(2);
+    await probe.request(0x0441, clear);
     async function request(opcode, payload) {
         if (!active) throw new Error("N76E003 OCD session released");
         return probe.request(opcode, payload);
@@ -153,10 +157,12 @@ export async function openN76e003Ocd(probe, { watchdogMs = 5000 } = {}) {
     async function ram(space, address, count, input) {
         const index = OCD_RAM_SPACES.indexOf(space);
         if (index < 0 || !Number.isInteger(address) || !Number.isInteger(count) ||
-            address < 0 || count < 1 || address + count > OCD_RAM_LIMITS[index]) {
+            address < (index >= 3 ? 0x80 : 0) || count < 1 ||
+            address + count > OCD_RAM_LIMITS[index] + (index >= 3 ? 0x80 : 0)) {
             throw new RangeError("Invalid N76E003 OCD RAM range");
         }
         const data = input ? undefined : Buffer.alloc(count);
+        if (index >= 3) address -= 0x80;
         for (let offset = 0; offset < count; offset += 16) {
             const chunk = Math.min(16, count - offset);
             const header = Buffer.of(index, 0, 0, chunk);
@@ -189,6 +195,43 @@ export async function openN76e003Ocd(probe, { watchdogMs = 5000 } = {}) {
             if ((await request(0x043e, Buffer.of(index, value))).length) {
                 throw new Error("Invalid N76E003 register write reply");
             }
+        },
+        async readCode(address, count) {
+            if (!Number.isInteger(address) || !Number.isInteger(count) || address < 0 || count < 1 || address + count > SIZE) {
+                throw new RangeError("Invalid N76E003 CODE range");
+            }
+            const data = Buffer.alloc(count);
+            for (let offset = 0; offset < count; offset += 16) {
+                const chunk = Math.min(16, count - offset);
+                const payload = Buffer.alloc(4);
+                payload.writeUInt16LE(address + offset);
+                payload.writeUInt16LE(chunk, 2);
+                const reply = await request(0x043f, payload);
+                if (reply.length !== chunk) throw new Error("Invalid N76E003 OCD CODE reply");
+                reply.copy(data, offset);
+            }
+            return data;
+        },
+        async installBreakpoint(slot, address, mask) {
+            if (!Number.isInteger(slot) || slot < 0 || slot > 7 || !Number.isInteger(address) || address < 0 || address >= SIZE ||
+                !Number.isInteger(mask) || mask < 0 || mask > 0xff) throw new RangeError("Invalid N76E003 breakpoint");
+            const payload = Buffer.alloc(6);
+            payload[0] = slot;
+            payload.writeUInt16LE(address, 1);
+            payload.writeUInt16LE(mask, 3);
+            if ((await request(0x0440, payload)).length) throw new Error("Invalid N76E003 breakpoint reply");
+        },
+        async setBreakpointMask(mask) {
+            if (!Number.isInteger(mask) || mask < 0 || mask > 0xff) throw new RangeError("Invalid N76E003 breakpoint mask");
+            const payload = Buffer.alloc(2);
+            payload.writeUInt16LE(mask);
+            if ((await request(0x0441, payload)).length) throw new Error("Invalid N76E003 breakpoint mask reply");
+        },
+        async setPc(address) {
+            if (!Number.isInteger(address) || address < 0 || address >= SIZE) throw new RangeError("Invalid N76E003 PC");
+            const payload = Buffer.alloc(2);
+            payload.writeUInt16LE(address);
+            if ((await request(0x0442, payload)).length) throw new Error("Invalid N76E003 PC write reply");
         },
         readMemory: (space, address, count) => ram(space, address, count),
         async writeMemory(space, address, bytes) {
@@ -228,6 +271,7 @@ export class N76e003Debug {
     canDebug = true;
     #ocd = null;
     #open = true;
+    #slots = new Array(8);
 
     static async open(probe) {
         const icp = await N76e003Icp.open(probe);
@@ -268,6 +312,8 @@ export class N76e003Debug {
         if (!this.#ocd) return;
         const ocd = this.#ocd;
         this.#ocd = null;
+        // Hardware breakpoints do not persist across an OCD session or reset.
+        this.#slots = new Array(8);
         await ocd.close();
     }
 
@@ -286,9 +332,128 @@ export class N76e003Debug {
         return (await (await this.#ensureOcd()).state()).state === "halted";
     }
 
+    async keepalive() {
+        this.#checkOpen();
+        await this.probe.safety.keepalive();
+    }
+
     async halt() { await (await this.#ensureOcd()).halt(); }
-    async step() { await (await this.#ensureOcd()).step(); }
-    async resume() { await (await this.#ensureOcd()).resume(); }
+
+    async #pc() {
+        const state = await (await this.#ensureOcd()).state();
+        if (state.state !== "halted") throw new Error("N76E003 must be halted");
+        return state.pc;
+    }
+
+    async #applyBreakpoints(suspend = false) {
+        const ocd = await this.#ensureOcd();
+        let mask = 0;
+        this.#slots.forEach((slot, index) => { if (slot?.enabled && !suspend) mask |= 1 << index; });
+        await ocd.setBreakpointMask(mask);
+    }
+
+    /** Executes one instruction without triggering a breakpoint at the current PC. */
+    async step() {
+        const ocd = await this.#ensureOcd();
+        if (this.#slots.some(slot => slot?.enabled)) await this.#applyBreakpoints(true);
+        try { return await ocd.step(); }
+        finally { if (this.#slots.some(slot => slot?.enabled)) await this.#applyBreakpoints(); }
+    }
+
+    /** Resumes. A breakpoint at the current PC is stepped over first so it does not retrigger. */
+    async resume() {
+        const ocd = await this.#ensureOcd();
+        const pc = await this.#pc();
+        if (this.#slots.some(slot => slot?.enabled && slot.address === pc)) await this.step();
+        return ocd.resume();
+    }
+
+    async waitForHalt(timeoutMs = 5000) {
+        const ocd = await this.#ensureOcd();
+        const deadline = Date.now() + timeoutMs;
+        for (;;) {
+            const state = await ocd.state();
+            if (state.state === "halted") return this.stopReason(state.pc);
+            if (Date.now() > deadline) return { reason: "timeout" };
+            await this.keepalive();
+            await new Promise(resolve => setTimeout(resolve, 5));
+        }
+    }
+
+    stopReason(pc) {
+        const slot = this.#slots.findIndex(entry => entry?.enabled && entry.address === pc);
+        return slot >= 0 ? { reason: "breakpoint", slot, pc } : { reason: "halt", pc };
+    }
+
+    // Hardware breakpoints use the eight native slots. No software breakpoint is ever substituted.
+    async setBreakpoint(address, kind = 2, { temporary = false } = {}) {
+        if (!Number.isInteger(address) || address < 0 || address >= this.flash.length) throw new RangeError("Invalid N76E003 breakpoint address");
+        const ocd = await this.#ensureOcd();
+        await this.#pc();
+        let index = this.#slots.findIndex(slot => slot?.address === address);
+        if (index < 0) {
+            index = this.#slots.findIndex(slot => !slot);
+            if (index < 0) throw new RangeError("All eight N76E003 hardware breakpoint slots are in use");
+            this.#slots[index] = { address, enabled: true, temporary };
+            try { await ocd.installBreakpoint(index, address, this.#mask()); }
+            catch (error) { this.#slots[index] = undefined; throw error; }
+        } else {
+            this.#slots[index].enabled = true;
+            await this.#applyBreakpoints();
+        }
+        return index;
+    }
+
+    #mask() { return this.#slots.reduce((mask, slot, index) => mask | (slot?.enabled ? 1 << index : 0), 0); }
+
+    async removeBreakpoint(address) {
+        const index = this.#slots.findIndex(slot => slot?.address === address);
+        if (index < 0) return;
+        this.#slots[index] = undefined;
+        await this.#applyBreakpoints();
+    }
+
+    async setBreakpointEnabled(address, enabled) {
+        const slot = this.#slots.find(entry => entry?.address === address);
+        if (!slot) throw new RangeError("No N76E003 breakpoint at that address");
+        slot.enabled = Boolean(enabled);
+        await this.#applyBreakpoints();
+    }
+
+    breakpoints() { return this.#slots.map((slot, index) => slot && { slot: index, ...slot }).filter(Boolean); }
+
+    async runTo(address, timeoutMs = 5000) {
+        const existing = this.#slots.some(slot => slot?.address === address);
+        await this.setBreakpoint(address, 2, { temporary: !existing });
+        try {
+            await this.resume();
+            return await this.waitForHalt(timeoutMs);
+        } finally {
+            if (!existing) await this.removeBreakpoint(address);
+        }
+    }
+
+    async #instruction() {
+        const pc = await this.#pc();
+        const [opcode] = await (await this.#ensureOcd()).readCode(pc, 1);
+        return { pc, opcode };
+    }
+
+    async stepOver() {
+        const { pc, opcode } = await this.#instruction();
+        const length = opcode === 0x12 ? 3 : (opcode & 0x1f) === 0x11 ? 2 : 0;
+        if (!length) return { ...(await this.step()), reason: "step" };
+        return this.runTo(pc + length);
+    }
+
+    async stepOut(maxSteps = 10000) {
+        for (let count = 0; count < maxSteps; count++) {
+            const { opcode } = await this.#instruction();
+            if (opcode === 0x22 || opcode === 0x32) { await this.step(); return this.stopReason(await this.#pc()); }
+            await this.stepOver();
+        }
+        throw new Error("N76E003 step-out limit reached");
+    }
 
     async readRegister(index) {
         const reg = this.registers[index];
@@ -299,16 +464,31 @@ export class N76e003Debug {
 
     async writeRegister(index, value) {
         const reg = this.registers[index];
-        if (!reg || reg.name === "pc") throw new RangeError("N76E003 OCD cannot write PC directly");
-        await (await this.#ensureOcd()).writeRegister(reg.name, value);
+        if (!reg) throw new RangeError("Unknown N76E003 register");
+        if (!Number.isInteger(value) || value < 0 || value >= 2 ** reg.size) throw new RangeError("Invalid N76E003 register value");
+        const ocd = await this.#ensureOcd();
+        if (reg.name === "pc") {
+            if (value >= this.flash.length) throw new RangeError("Invalid N76E003 PC");
+            await ocd.setPc(value);
+        } else await ocd.writeRegister(reg.name, value);
+    }
+
+    /** Applies a complete register image atomically: every value is validated before any write, PSW first, PC last. */
+    async writeRegisters(values) {
+        const entries = Object.entries(values);
+        for (const [name, value] of entries) {
+            const reg = this.registers.find(entry => entry.name === name);
+            if (!reg || !Number.isInteger(value) || value < 0 || value >= 2 ** reg.size || (name === "pc" && value >= this.flash.length)) {
+                throw new RangeError("Invalid N76E003 register write for " + name);
+            }
+        }
+        const order = ["psw", "sp", "b", "acc", "dpl", "dph", "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "pc"];
+        for (const name of order) if (name in values) await this.writeRegister(this.registers.findIndex(entry => entry.name === name), values[name]);
     }
 
     async readMemory(address, count) {
-        if (inRange(address, count, 0, SIZE)) {
-            // OCD CODE reads are not yet decoded. Never leave OCD for an ordinary
-            // inspection: the ICP switch resets the target. Use readFlashIcp().
-            throw new Error("N76E003 non-destructive CODE read via OCD is unresolved; use readFlashIcp() to read flash explicitly");
-        }
+        if (inRange(address, count, 0, this.flash.length)) return (await this.#ensureOcd()).readCode(address, count);
+        if (inRange(address, count, 0, SIZE)) throw new RangeError("N76E003 LDROM and Data Flash are not mapped into OCD CODE space; use readFlashIcp()");
         for (const region of N76E003_RAM_REGIONS) {
             if (inRange(address, count, region.start, region.length)) {
                 return (await this.#ensureOcd()).readMemory(region.space, address - region.start, count);
@@ -321,9 +501,31 @@ export class N76e003Debug {
         return this.#withIcp(icp => icp.readMemory(address, count));
     }
 
-    async keepalive() {
-        this.#checkOpen();
-        await this.probe.safety.keepalive();
+    async readSfr(address, { page = 0 } = {}) {
+        return (await (await this.#ensureOcd()).readMemory(page ? "SFR1" : "SFR", address, 1))[0];
+    }
+
+    async writeSfr(address, value, { page = 0 } = {}) {
+        await (await this.#ensureOcd()).writeMemory(page ? "SFR1" : "SFR", address, Buffer.of(value));
+    }
+
+    /** Bit-addressable DATA 0x20–0x2F and SFR bits (byte address divisible by eight). */
+    async #bitLocation(bit) {
+        if (!Number.isInteger(bit) || bit < 0 || bit > 0xff) throw new RangeError("Invalid N76E003 bit address");
+        return bit < 0x80 ? { space: "DATA", address: 0x20 + (bit >> 3), mask: 1 << (bit & 7) }
+                          : { space: "SFR", address: bit & 0xf8, mask: 1 << (bit & 7) };
+    }
+
+    async readBit(bit) {
+        const { space, address, mask } = await this.#bitLocation(bit);
+        return Boolean(((await (await this.#ensureOcd()).readMemory(space, address, 1))[0]) & mask);
+    }
+
+    async writeBit(bit, value) {
+        const { space, address, mask } = await this.#bitLocation(bit);
+        const ocd = await this.#ensureOcd();
+        const [current] = await ocd.readMemory(space, address, 1);
+        await ocd.writeMemory(space, address, Buffer.of(value ? current | mask : current & ~mask));
     }
 
     async writeMemory(address, bytes) {
@@ -350,7 +552,12 @@ export class N76e003Debug {
 
     async reset({ halt = false } = {}) {
         await this.#releaseOcd();
-        await this.probe.system.openDrainReset();
+        await this.probe.safety.observe(5000);
+        try {
+            await this.probe.gpio.resetNuvoton();
+        } finally {
+            await this.probe.safety.release();
+        }
         if (halt) await this.#ensureOcd();
     }
 

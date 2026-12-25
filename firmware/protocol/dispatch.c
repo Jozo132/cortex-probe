@@ -798,7 +798,11 @@ void PROBE_TIME_CRITICAL(probe_dispatch)(probe_state *state, const probe_packet 
             case CMD_OCD_READ_REGS:
             case CMD_OCD_READ_RAM:
             case CMD_OCD_WRITE_RAM:
-            case CMD_OCD_WRITE_REG: {
+            case CMD_OCD_WRITE_REG:
+            case CMD_OCD_READ_CODE:
+            case CMD_OCD_BREAKPOINT:
+            case CMD_OCD_BP_MASK:
+            case CMD_OCD_SET_PC: {
                 bool ocd_begin = request->command == CMD_OCD_BEGIN;
                 if (!state->icp_command || state->debug_protocol != PROBE_DEBUG_NUVOTON_ICP) {
                     status = STATUS_UNSUPPORTED;

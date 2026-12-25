@@ -140,7 +140,7 @@ test("native N76E003 run control uses OCD commands and releases its session", as
     await target.close();
     await target.close();
     await assert.rejects(target.step(), /session released/);
-    assert.deepEqual(calls, [0x0436, 0x0437, 0x0439, 0x043a, 0x0438, "release"]);
+    assert.deepEqual(calls, [0x0436, 0x0441, 0x0437, 0x0439, 0x043a, 0x0438, "release"]);
 });
 
 test("Cortex-M register and run control use the SWD memory adapter", async () => {
@@ -427,19 +427,31 @@ test("openDebugTarget autoSwap delegates natively to the RP2350 kernel flag", as
     await assert.rejects(openDebugTarget(probe, { autoSwap: true }), /native RP2350 kernel auto-swap/);
 });
 
-test("N76E003 debug target keeps the lease alive and never leaves OCD for CODE reads", async () => {
+test("N76E003 debug target keeps the lease alive, reads CODE through OCD and allocates eight breakpoints", async () => {
     const requests = [];
     let keepalives = 0;
     const probe = {
-        request: async opcode => { requests.push(opcode); return Buffer.alloc(0); },
+        system: { capabilities: async () => ({ nuvotonOcd: true }) },
+        request: async (opcode, payload) => {
+            requests.push(opcode);
+            if (opcode === 0x0436 || opcode === 0x0437) return Buffer.of(1, 0x34, 0x12);
+            if (opcode === 0x043f) return Buffer.alloc(payload.readUInt16LE(2), 0xa5);
+            return Buffer.alloc(0);
+        },
         safety: { keepalive: async () => { keepalives++; }, release: async () => {} },
     };
     const target = new N76e003Debug(probe, { part: 0x3650, company: 0xda, configuration: Buffer.alloc(5, 0xff),
         locked: false, ocdEnabled: true, flash: { start: 0, length: 17408, blockSize: 128 }, regions: {}, memoryMap: [] });
     await target.keepalive();
     assert.equal(keepalives, 1);
-    await assert.rejects(target.readMemory(0, 4), /unresolved/);
-    assert.deepEqual(requests, []);
+    assert.deepEqual([...await target.readMemory(0, 4)], [0xa5, 0xa5, 0xa5, 0xa5]);
+    assert.ok(!requests.includes(0x0430), "CODE inspection must not enter ICP");
+    await assert.rejects(target.readMemory(17408, 4), /use readFlashIcp/);
+    for (let address = 0x10; address < 0x10 + 8; address++) await target.setBreakpoint(address);
+    await assert.rejects(target.setBreakpoint(0x100), /in use/);
+    await target.removeBreakpoint(0x12);
+    assert.equal(await target.setBreakpoint(0x100), 2);
+    await assert.rejects(target.writeRegisters({ acc: 1, pc: 0xffff }), RangeError);
     await target.close();
     await assert.rejects(target.keepalive(), /released/);
 });
