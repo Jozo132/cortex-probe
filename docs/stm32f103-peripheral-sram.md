@@ -11,7 +11,7 @@ and runs the linked ELF in the pinned emulator.
 node --test host/tests/f103-peripheral-sram.test.js
 ```
 
-Check for one passing test and zero skips. Other compiler versions require a
+Check for three passing tests and zero skips. Other compiler versions require a
 new image digest and review of each loop header against the disassembly.
 
 ## Physical procedure
@@ -55,10 +55,10 @@ in 32 bits and include software polling overhead.
 
 | Routine | Calls | Maximum emulated routine cycles | Conditional bound per call |
 | --- | ---: | ---: | ---: |
-| SPI2 frame | 16 | 338 | 4341 |
-| SPI2 DMA | 1 | 366 | 4638 |
-| ADC2 sample | 8 | 561 | 4207 |
-| ADC pair | 1 | 1112 | 35651 |
+| SPI2 frame | 16 | 351 | 4341 |
+| SPI2 DMA | 1 | 395 | 4638 |
+| ADC2 sample | 8 | 576 | 4207 |
+| ADC pair | 1 | 1150 | 35651 |
 | Flash test | 1 | 320699 | 3163945 |
 
 WCET includes the documented poll limits. The RTA regression groups calls
@@ -68,6 +68,27 @@ common period is 3,307,346 cycles. This synthetic boundary excludes startup,
 interrupts, external blocking and scheduler overhead. Real task release
 periods, deadlines and interference are unknown. No deployed schedule or
 absolute peripheral timing is qualified.
+
+## Separate timing validation
+
+[Latency image](../targets/stm32f103c8/experiments/peripheral-latency.c) and
+[observations](../evidence/stm32f103/peripheral-latency-20261225.json)
+use the same linker and startup procedure. Apply the recorded CFGR before
+resuming from reset catch. Flash is untouched. Build with and without
+`-DHELD_OUT`. Each setting has three independent reset runs. A pair of
+values in the evidence is the inclusive range over those runs. Each record
+starting at word 4 gives elapsed cycles, poll count and final status.
+Words 4 through 15 are fixed-loop controls. Words 16 through 39 cover ADC2
+and words 40 through 57 cover SPI2 DMA at BR codes 0 through 5.
+
+The original APB1 /2 validation failed and was used for calibration.
+A new image with reversed sample order and mode 2 LSB-first transfers
+passed 96 ADC2 and 72 DMA windows across twelve held-out runs. The test
+includes a DWT tick of resolution in the 22 and 20 cycle limits. The
+fixed-count baseline slope agrees, with an eight-cycle startup difference.
+The new two-group RTA scenario has a conditional common-period boundary
+of 120,338 cycles (eight conversions and six transfers). It excludes
+setup, idle and actual preemption costs.
 
 ## Next captures before wiring changes
 

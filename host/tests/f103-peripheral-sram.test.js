@@ -19,21 +19,30 @@ const loopBounds = {
     "0x20000372": 2048, "0x200003b6": 100000,
 };
 
-test("F103 SRAM peripheral silicon replay and conditional WCET/RTA", async t => {
+function build(t, name, digest, flags = []) {
     const gcc = spawnSync("arm-none-eabi-gcc", ["-dumpfullversion"], { encoding: "utf8" });
-    if (gcc.stdout?.trim() !== evidence.gcc) return t.skip("Recorded image requires Arm GCC " + evidence.gcc);
+    if (gcc.stdout?.trim() !== evidence.gcc) {
+        t.skip("Recorded image requires Arm GCC " + evidence.gcc);
+        return null;
+    }
     const dir = mkdtempSync(join(tmpdir(), "f103-sram-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const elf = join(dir, "agent.elf"), bin = join(dir, "agent.bin");
-    const source = "targets/stm32f103c8/experiments/peripheral-sram";
-    execFileSync("arm-none-eabi-gcc", ["-mcpu=cortex-m3", "-mthumb", "-Os", "-g0", "-Wall", "-Wextra", "-Werror",
-        "-ffreestanding", "-nostdlib", "-T", source + ".ld", source + ".c", "-o", elf], { cwd: root });
+    const source = "targets/stm32f103c8/experiments/" + name;
+    execFileSync("arm-none-eabi-gcc", [...flags, "-mcpu=cortex-m3", "-mthumb", "-Os", "-g0", "-Wall", "-Wextra", "-Werror",
+        "-ffreestanding", "-nostdlib", "-T", "targets/stm32f103c8/experiments/peripheral-sram.ld", source + ".c", "-o", elf], { cwd: root });
     execFileSync("arm-none-eabi-objcopy", ["-O", "binary", elf, bin]);
-    assert.equal(createHash("sha256").update(readFileSync(bin)).digest("hex"), evidence.binarySha256);
+    assert.equal(createHash("sha256").update(readFileSync(bin)).digest("hex"), digest);
 
+    return readFileSync(elf);
+}
+
+test("F103 SRAM peripheral silicon replay and conditional WCET/RTA", async t => {
+    const firmware = build(t, "peripheral-sram", evidence.binarySha256);
+    if (!firmware) return;
     let words;
     const report = await wcet.analyzeFirmware({
-        mcu: "stm32f103c8", firmware: readFileSync(elf), clockHz: 8000000, cycles: 400000, tickIntervalCycles: 400000,
+        mcu: "stm32f103c8", firmware, clockHz: 8000000, cycles: 400000, tickIntervalCycles: 400000,
         loopBounds,
         beforeRun(api, handle) {
             api.cortex_emu_write32(handle, 0x2000300c, Number(evidence.flash.page));
@@ -56,6 +65,9 @@ test("F103 SRAM peripheral silicon replay and conditional WCET/RTA", async t => 
     stable.forEach((value, i) => bytes.writeUInt32LE(value, 4 * i));
     assert.equal(createHash("sha256").update(bytes).digest("hex"), evidence.functional85WordsLeSha256);
 
+    assert.ok(Math.abs(words[111] - evidence.dma.cycles) + 1 <= 20);
+    assert.ok(Math.abs(words[119] - evidence.dual.cycles) + 1 <= 22);
+    evidence.adc.cyclesBySampleTime.forEach((elapsed, i) => assert.ok(Math.abs(words[69 + 4*i] - elapsed) + 1 <= 22));
     const tasks = [];
     function check(name, calls, observed, modeled) {
         const routine = report.routines.find(r => r.name === name);
@@ -103,3 +115,53 @@ test("F103 SRAM peripheral silicon replay and conditional WCET/RTA", async t => 
         assert.equal(boundary.schedulable, true);
     }
 });
+
+const latency = JSON.parse(readFileSync(join(root, "evidence/stm32f103/peripheral-latency-20261225.json")));
+for (const image of latency.images) {
+    test("F103 peripheral completion windows " + (image.heldOut ? "held out" : "calibration"), async t => {
+        const firmware = build(t, "peripheral-latency", image.sha256, image.heldOut ? ["-DHELD_OUT"] : []);
+        if (!firmware) return;
+        for (const { cfgr, cycles, polls } of image.settings) {
+            let words;
+            const report = await wcet.analyzeFirmware({
+                mcu: "stm32f103c8", firmware, clockHz: 8000000, cycles: 60000, tickIntervalCycles: 60000,
+                loopBounds: { "0x2000010a": 256 }, // observe() maximum, including timeouts
+                beforeRun(api, handle) { api.cortex_emu_write32(handle, 0x40021004, cfgr); },
+                onTick(api, handle) {
+                    words = Array.from({ length: 58 }, (_, i) => api.cortex_emu_read32(handle, 0x20003000 + i * 4) >>> 0);
+                },
+            });
+            assert.equal(report.faults, 0);
+            assert.deepEqual(words.slice(0, 2), [0xf103a203, cfgr]);
+            const tasks = [];
+            for (const [index, name] of ["convert", "transfer"].entries()) {
+                const routine = report.routines.find(r => r.name === name);
+                assert.equal(routine.calls, index ? 6 : 8);
+                assert.equal(routine.wcetClassification, "conditional-bound");
+                assert.ok(routine.hybridWcetCycles >= routine.measuredWcetCycles);
+                const base = 4 + 6 * index;
+                const period = (latency.baselineCycles[2*index + 1] - latency.baselineCycles[2*index]) / 32;
+                assert.equal(words[base + 3] - words[base], 32 * period);
+                for (let i = index ? 8 : 0; i < (index ? 14 : 8); i++) {
+                    const offset = 16 + 3*i;
+                    assert.equal(words[offset + 2], index ? 0x77000 : 18);
+                    for (const n of [polls[i]].flat()) assert.ok(Math.abs(n - words[offset + 1]) <= 1);
+                    for (const n of [cycles[i]].flat()) {
+                        assert.ok(Math.abs(n - words[offset]) + latency.resolutionCycles <= period,
+                            name + " CFGR=" + cfgr + " sample " + i + " silicon=" + n + " modeled=" + words[offset]);
+                        assert.ok(n <= routine.hybridWcetCycles);
+                    }
+                }
+                tasks.push({ id: name, priority: index, wcetCycles: routine.calls * routine.hybridWcetCycles,
+                    wcetClassification: routine.wcetClassification });
+            }
+            const total = tasks[0].wcetCycles + tasks[1].wcetCycles;
+            const analyze = periodCycles => wcet.computeResponseTimeAnalysis(tasks.map(task => ({ ...task, periodCycles })));
+            const batch = analyze(total);
+            assert.equal(batch[1].responseCycles, total);
+            assert.ok(batch.every(item => item.rtaStatus === "conditional" && item.schedulable));
+            assert.equal(analyze(total - 1)[1].schedulable, false);
+            t.diagnostic(JSON.stringify({ cfgr, total, tasks }));
+        }
+    });
+}
