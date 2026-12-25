@@ -48,7 +48,7 @@ const CONTROL_BODY = {
     "001010011": "resume",
 };
 
-function decodeRunControl(bits) {
+export function decodeRunControl(bits) {
     if (!bits.startsWith(PREFIX)) return null;
     const selector = bits.slice(32, 41);
     const body = bits.slice(41);
@@ -60,6 +60,13 @@ function decodeRunControl(bits) {
     if (selector === "010100001" && body.length === 22 && body.endsWith("000011")) {
         const pc = Number.parseInt([...body.slice(0, 16)].reverse().join(""), 2);
         return { operation: "stopped-pc", pc };
+    }
+    if (bits.length === 94 && bits.slice(32, 40) === "01111010" && bits[40] === "1") {
+        const lsb = text => Number.parseInt([...text].reverse().join(""), 2);
+        return { operation: "breakpoint-set", slot: lsb(bits.slice(41, 45)) + 1, address: lsb(bits.slice(45, 61)) };
+    }
+    if (bits.length === 59 && bits.slice(32, 40) === "01011010" && /^[01]+11$/.test(bits.slice(40))) {
+        return { operation: "breakpoint-clear-all" };
     }
     return null;
 }
