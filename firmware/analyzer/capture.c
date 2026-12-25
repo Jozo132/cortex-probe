@@ -68,7 +68,7 @@ void probe_capture_cancel_finite(probe_resources *resources) {
     capture.armed = 0;
 }
 
-void probe_capture_service(probe_resources *resources) {
+void PROBE_TIME_CRITICAL(probe_capture_service)(probe_resources *resources) {
     if (stream.state == CAP_RUNNING && stream_overrun()) stream_stop(resources, CAP_OVERFLOW);
     if (capture.state != CAP_RUNNING) return;
     uint32_t stall = UINT32_C(1) << (PIO_FDEBUG_RXSTALL_LSB + capture.lease.sms[0]);

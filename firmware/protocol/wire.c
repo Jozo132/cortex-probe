@@ -20,7 +20,7 @@ void probe_put32(uint8_t *data, uint32_t value) {
     probe_put16(data + 2, (uint16_t)(value >> 16));
 }
 
-uint32_t probe_crc32_extend(uint32_t previous, const uint8_t *data, size_t size) {
+uint32_t PROBE_TIME_CRITICAL(probe_crc32_extend)(uint32_t previous, const uint8_t *data, size_t size) {
     static const uint32_t nibbles[] = {0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac,
         0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c, 0xedb88320, 0xf00f9344,
         0xd6d6a3e8, 0xcb61b38c, 0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c};
@@ -33,11 +33,11 @@ uint32_t probe_crc32_extend(uint32_t previous, const uint8_t *data, size_t size)
     return ~crc;
 }
 
-uint32_t probe_crc32(const uint8_t *data, size_t size) {
+uint32_t PROBE_TIME_CRITICAL(probe_crc32)(const uint8_t *data, size_t size) {
     return probe_crc32_extend(0, data, size);
 }
 
-size_t probe_encode(const probe_packet *packet, uint8_t frame[PROBE_MAX_FRAME]) {
+size_t PROBE_TIME_CRITICAL(probe_encode)(const probe_packet *packet, uint8_t frame[PROBE_MAX_FRAME]) {
     if (packet->size > PROBE_MAX_PAYLOAD || (packet->size && !packet->payload)) {
         return 0;
     }
@@ -70,7 +70,7 @@ size_t probe_encode(const probe_packet *packet, uint8_t frame[PROBE_MAX_FRAME]) 
     return used;
 }
 
-static size_t decode(probe_rx *rx, size_t length) {
+static size_t PROBE_TIME_CRITICAL(decode)(probe_rx *rx, size_t length) {
     size_t offset = 0, used = 0;
     while (offset < length) {
         uint8_t code = rx->bytes[offset++];
@@ -91,7 +91,7 @@ static size_t decode(probe_rx *rx, size_t length) {
     return used;
 }
 
-probe_rx_result probe_receive(probe_rx *rx, uint8_t byte, probe_packet *packet) {
+probe_rx_result PROBE_TIME_CRITICAL(probe_receive)(probe_rx *rx, uint8_t byte, probe_packet *packet) {
     if (byte) {
         if (!rx->discard) {
             if (rx->used == sizeof(rx->bytes)) {

@@ -398,7 +398,7 @@ static uint32_t route_environment(const probe_state *s, uint8_t *out) {
     return (uint32_t)(receiver_offset + s->receiver_policy_size);
 }
 
-void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply *reply,
+void PROBE_TIME_CRITICAL(probe_dispatch)(probe_state *state, const probe_packet *request, probe_reply *reply,
                     uint64_t now) {
     _Static_assert(sizeof(info) - 1 <= PROBE_MAX_PAYLOAD, "info exceeds protocol payload");
     _Static_assert(sizeof(capabilities) - 1 <= PROBE_MAX_PAYLOAD, "capabilities exceed protocol payload");

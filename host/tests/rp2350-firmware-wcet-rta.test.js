@@ -160,13 +160,14 @@ test("RP2350A WCET/RTA calibration: default cortex-probe firmware (no modules) a
         const elfRange = { start: 0x20000000, end: elfStub + 4 };
 
         const coreSpec = [
-            { name: "probe_receive", silKey: "wire_receive_64b", priority: 1, periodMs: 2, loopCap: 80 },
-            { name: "probe_dispatch", silKey: "dispatch_cmd_capabilities", priority: 2, periodMs: 2, loopCap: 18 },
-            { name: "probe_encode", silKey: "wire_encode_64b", priority: 3, periodMs: 2, loopCap: 80 },
-            { name: "probe_crc32", silKey: "wire_crc32_256b", priority: 4, periodMs: 2, loopCap: 256 },
+            { name: "probe_receive", silKey: "wire_receive_64b", stressKey: "receive", priority: 1, periodUs: 1200, loopCap: 80 },
+            { name: "probe_dispatch", silKey: "dispatch_cmd_capabilities", stressKey: "dispatch", priority: 2, periodUs: 1200, loopCap: 18 },
+            { name: "probe_encode", silKey: "wire_encode_64b", stressKey: "encode", priority: 3, periodUs: 1200, loopCap: 80 },
+            { name: "probe_crc32", silKey: "wire_crc32_256b", stressKey: "crc32", priority: 4, periodUs: 1200, loopCap: 256 },
         ];
 
         const defaultTasks = [];
+        const stress = calibration.dualCoreStress150MHz;
         for (const item of coreSpec) {
             const sym = parsed.symbols.find((s) => s.name === item.name);
             assert.ok(sym, `Missing symbol ${item.name}`);
@@ -174,20 +175,25 @@ test("RP2350A WCET/RTA calibration: default cortex-probe firmware (no modules) a
                 readElf16, sym.addr & ~1, elfRange, sramTiming, parsed.symbols, item.loopCap, elfStub,
             );
             const silCyc = calibration.defaultFirmwareSiliconCycles[item.silKey];
+            const stressMax = Math.max(
+                stress.motor.core0MaxCycles[item.stressKey],
+                stress.mirror.core0MaxCycles[item.stressKey],
+            );
             assert.ok(
                 Number.isFinite(solved.wcetCycles),
                 `${item.name} WCET must be finite (reasons: ${JSON.stringify(solved.unresolvedReasons)})`,
             );
             assert.ok(
-                solved.wcetCycles >= silCyc,
-                `${item.name} WCET underestimation: wcet=${solved.wcetCycles} < silicon=${silCyc}`,
+                solved.wcetCycles >= silCyc && solved.wcetCycles >= stressMax,
+                `${item.name} WCET underestimation: wcet=${solved.wcetCycles} < max(solo=${silCyc}, dualStress=${stressMax})`,
             );
+            const periodCycles = item.periodUs * (CLOCK_HZ / 1_000_000);
             defaultTasks.push({
                 id: item.name,
                 priority: item.priority,
                 wcetCycles: solved.wcetCycles,
-                periodCycles: item.periodMs * CYCLES_PER_MS,
-                deadlineCycles: item.periodMs * CYCLES_PER_MS,
+                periodCycles,
+                deadlineCycles: periodCycles,
             });
         }
 
@@ -195,11 +201,13 @@ test("RP2350A WCET/RTA calibration: default cortex-probe firmware (no modules) a
         const defaultUtilPct = defaultRta.at(-1).utilizationPct;
         assert.ok(defaultRta.length === defaultTasks.length);
         for (const task of defaultRta) {
-            assert.equal(task.schedulable, true, `Default task ${task.id} missed deadline (${task.responseCycles} > ${task.deadlineCycles})`);
+            assert.equal(task.schedulable, true, `Default task ${task.id} missed tightened 1.2 ms deadline (${task.responseCycles} > ${task.deadlineCycles})`);
             assert.equal(task.rtaStatus, "verified", `Default task ${task.id} RTA not verified`);
             assert.ok(task.responseCycles <= task.deadlineCycles);
         }
-        assert.ok(defaultUtilPct < 100, `Default utilization >= 100%: ${defaultUtilPct}%`);
+        const core0MaxStressFull = Math.max(stress.motor.core0MaxCycles.fullCycle, stress.mirror.core0MaxCycles.fullCycle);
+        assert.ok(defaultRta.at(-1).responseCycles >= core0MaxStressFull, "Core 0 RTA must bound live dual-core full cycle");
+        assert.ok(defaultUtilPct < 80, `Tightened Core 0 utilization >= 80%: ${defaultUtilPct}%`);
 
         // 2. All 16 HIL modules: build, replay in cortex-emu WASM, verify silicon-calibrated WCET, and run RTA
         const exampleNames = fs.readdirSync(EXAMPLES_DIR)
@@ -235,9 +243,10 @@ test("RP2350A WCET/RTA calibration: default cortex-probe firmware (no modules) a
             const sil = calibration.modulesSiliconCycles[name];
             assert.ok(sil, `Missing silicon calibration record for module ${name}`);
             assert.ok(Number.isFinite(solved.wcetCycles), `Module ${name} WCET must be finite`);
+            const dualModMax = stress[name]?.core1MaxCycles?.moduleStep ?? 0;
             assert.ok(
-                solved.wcetCycles >= sil.maxStepCycles,
-                `Module ${name} WCET underestimation: wcet=${solved.wcetCycles} < silicon=${sil.maxStepCycles}`,
+                solved.wcetCycles >= sil.maxStepCycles && solved.wcetCycles >= dualModMax,
+                `Module ${name} WCET underestimation: wcet=${solved.wcetCycles} < max(solo=${sil.maxStepCycles}, dualStress=${dualModMax})`,
             );
 
             // Replay 4 ticks in cortex-emu WASM to verify zero faults and deterministic execution
@@ -256,51 +265,58 @@ test("RP2350A WCET/RTA calibration: default cortex-probe firmware (no modules) a
             });
             assert.equal(replay.frames.length, 4, `Module ${name} replay did not complete 4 ticks`);
 
-            // Individual RTA (single-core Rate-Monotonic): real-time HIL module tick (priority 0)
-            // preempts 2 ms USB protocol tasks (priority 1..4).
-            const periodUs = Math.max(schema.minPeriodUs || 1000, solved.wcetCycles > 50_000 ? 2000 : 1000);
-            const periodCycles = periodUs * (CLOCK_HZ / 1_000_000);
-            const modTask = {
-                id: `module:${name}`,
-                priority: periodUs <= 1000 ? 0 : 5,
-                wcetCycles: solved.wcetCycles,
-                periodCycles,
-                deadlineCycles: periodCycles,
-            };
-            const singleModRta = wcet.computeResponseTimeAnalysis([...defaultTasks, modTask]);
-            for (const task of singleModRta) {
+            // Individual Core 1 RTA: core_worker_wakeup + this module at tightened Core 1 period
+            // (50 us / 20 kHz for fast modules, 1 ms / 1 kHz for heavy multi-loop modules).
+            const singlePeriodUs = solved.wcetCycles > 10_000 ? 1000 : 50;
+            const periodCycles = singlePeriodUs * (CLOCK_HZ / 1_000_000);
+            const core1SingleRta = wcet.computeResponseTimeAnalysis([
+                { id: "core_worker_wakeup", priority: 1, wcetCycles: 306, periodCycles, deadlineCycles: periodCycles },
+                { id: `module:${name}`, priority: 2, wcetCycles: solved.wcetCycles, periodCycles, deadlineCycles: periodCycles },
+            ]);
+            for (const task of core1SingleRta) {
                 assert.equal(
                     task.schedulable,
                     true,
-                    `Default firmware + module:${name} failed RTA on ${task.id} (wcet=${solved.wcetCycles}, resp=${task.responseCycles}, deadline=${task.deadlineCycles})`,
+                    `Core 1 core_worker + module:${name} failed RTA on ${task.id} (wcet=${solved.wcetCycles}, resp=${task.responseCycles}, deadline=${task.deadlineCycles})`,
                 );
             }
 
-            // Combined all-16-modules multi-rate stress schedule alongside default cortex-probe firmware
-            const combinedPeriodMs = solved.wcetCycles > 10_000 ? 100 : 5;
+            // Tightened Core 1 partitioned multi-rate schedule (all 16 modules concurrent):
+            // 200 us (5 kHz) for fast modules, 4 ms (250 Hz) for heavy multi-loop modules.
+            const core1PeriodUs = solved.wcetCycles > 10_000 ? 4000 : 200;
             moduleTasks.push({
                 id: `module:${name}`,
-                priority: 10 + idx,
+                priority: core1PeriodUs === 200 ? idx + 2 : 20 + idx,
                 wcetCycles: solved.wcetCycles,
-                periodCycles: combinedPeriodMs * CYCLES_PER_MS,
-                deadlineCycles: combinedPeriodMs * CYCLES_PER_MS,
+                periodCycles: core1PeriodUs * (CLOCK_HZ / 1_000_000),
+                deadlineCycles: core1PeriodUs * (CLOCK_HZ / 1_000_000),
             });
         }
 
-        // 3. Combined RTA: default cortex-probe firmware + ALL 16 HIL modules included together
-        const combinedRta = wcet.computeResponseTimeAnalysis([...defaultTasks, ...moduleTasks]);
-        const combinedUtilPct = combinedRta.at(-1).utilizationPct;
-        assert.equal(combinedRta.length, defaultTasks.length + 16);
-        for (const task of combinedRta) {
+        // 3. Partitioned Core 1 RTA at tightened 200 us (5 kHz) fast-module / 4 ms heavy-module periods
+        const core1Tasks = [
+            {
+                id: "core_worker_wakeup",
+                priority: 1,
+                wcetCycles: 306,
+                periodCycles: 200 * (CLOCK_HZ / 1_000_000),
+                deadlineCycles: 200 * (CLOCK_HZ / 1_000_000),
+            },
+            ...moduleTasks,
+        ];
+        const core1Rta = wcet.computeResponseTimeAnalysis(core1Tasks);
+        const core1UtilPct = core1Rta.at(-1).utilizationPct;
+        assert.equal(core1Rta.length, 17);
+        for (const task of core1Rta) {
             assert.equal(
                 task.schedulable,
                 true,
-                `Combined task ${task.id} missed deadline (resp=${task.responseCycles}, deadline=${task.deadlineCycles}, util=${combinedUtilPct.toFixed(1)}%)`,
+                `Core 1 task ${task.id} missed tightened deadline (resp=${task.responseCycles}, deadline=${task.deadlineCycles}, util=${core1UtilPct.toFixed(1)}%)`,
             );
             assert.equal(task.rtaStatus, "verified");
             assert.ok(task.responseCycles <= task.deadlineCycles);
         }
-        assert.ok(combinedUtilPct < 100, `Combined utilization >= 100%: ${combinedUtilPct.toFixed(1)}%`);
+        assert.ok(core1UtilPct < 100, `Core 1 tightened utilization >= 100%: ${core1UtilPct.toFixed(1)}%`);
     } finally {
         fs.rmSync(workDir, { recursive: true, force: true });
     }

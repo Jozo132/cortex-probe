@@ -52,8 +52,13 @@ Recorded in `evidence/rp2350/firmware-wcet-rta-calibration.json` and enforced of
 - **Heterogeneous Dual-Core (`ARCHSEL = 0x2`)**: Core 0 running ARM Cortex-M33 (`CPUID = 0x411fd210`, `ARCHSEL_STATUS = 0x2`) simultaneously with Core 1 running RISC-V Hazard3 halted via RISC-V DM APB-AP `0xa000` (`dmstatus = 0x4c03a2`, `allhalted = true`), cleanly restored to `ARCHSEL_STATUS = 0x0`.
 - **PIO/DMA Hardware-Timestamped Wire Timing**: Captured via `cortex-probe capture --mask 0x4040` at `1.0 MHz` (`1.0 µs` resolution, `150 MHz` clock, `divisor256 = 19200`, `256` samples, `overflow = false`): target GPIO6 PWM3A 120 kHz measured `8–9 µs` period (`120.0 kHz` mean within ±1 µs quantization), target GPIO21 `GPOUT0` measured `54 µs` half-period with `0`-tick jitter.
 - **Target `cortex-probe` Firmware & All 16 HIL Modules @ 150 MHz `PLL_SYS`**:
+  - Core 0 hot-path functions (`probe_crc32`, `probe_encode`, `probe_receive`, `probe_dispatch`, `probe_capture_service`) placed in 0-WS SRAM via `PROBE_TIME_CRITICAL` (`__not_in_flash_func`), eliminating XIP cache-miss jitter.
   - Default `cortex-probe` core firmware (without any module) measured via `DWT_CYCCNT` on target RP2350A: `CMD_INFO = 136`, `CMD_CAPABILITIES = 6828`, `CMD_ECHO(64B) = 144`, `CMD_AUTHORIZE = 152`, `CMD_KEEPALIVE = 170`, `CMD_RELEASE = 4919`, `probe_encode(64B) = 2485`, `probe_receive(64B) = 5691`, `probe_crc32(256B) = 3656` cycles.
   - All 16 HIL modules (`axis`, `controller`, `counter`, `digital`, `edges`, `encoder`, `heater`, `mirror`, `motor`, `pwm`, `registers`, `regulator`, `spi`, `stepper`, `thermal`, `uart`) executed natively on target RP2350A at 150 MHz (`maxStepCycles` from `35` cyc for `uart` to `11481` cyc for `mirror`).
+- **Simultaneous Dual-Core 150 MHz Stress Verification (Core 0 Protocol + Core 1 HIL & Shared-SRAM Contention)**:
+  - **Core 0 + Core 1 `motor`** (`1,000` Core 0 iters, `19,297` Core 1 iters, `1,000` handshakes): Core 0 max `receive = 6370`, `dispatch = 7645`, `encode = 2707`, `crc32 = 3927`, `full_cycle = 23410` cyc (`156.1 µs` vs `865.7 µs` RTA bound); Core 1 `motor` max = `595` cyc (`3.97 µs` vs `8.60 µs` WCET).
+  - **Core 0 + Core 1 `mirror`** (`1,000` Core 0 iters, `1,458` Core 1 iters, `1,000` handshakes): Core 1 `mirror` max = `12709` cyc (`84.7 µs`, `+10.7%` peak over solo `11481` cyc, matching the silicon-calibrated `+10.6%` dual-core SRAM contention envelope; vs `698.0 µs` WCET).
+  - **Zero WCET/RTA underestimations** across all `22,755` combined dual-core iterations; supports tightened **`1.2 ms` (`833 Hz`) Core 0** and **`100 µs` (`10 kHz`) Core 1** fast-module periods.
 
 ## WCET & RTA Calibration
 

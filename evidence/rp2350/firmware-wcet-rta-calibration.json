@@ -69,5 +69,38 @@
     "stepper": { "codeBytes": 1608, "periodUs": 1000, "initCycles": 35, "startCycles": 32, "maxStepCycles": 338, "stopCycles": 33 },
     "thermal": { "codeBytes": 1164, "periodUs": 1000, "initCycles": 36, "startCycles": 30, "maxStepCycles": 228, "stopCycles": 31 },
     "uart": { "codeBytes": 112, "periodUs": 1000, "initCycles": 25, "startCycles": 21, "maxStepCycles": 35, "stopCycles": 23 }
+  },
+  "dualCoreStress150MHz": {
+    "core0Iterations": 1000,
+    "motor": {
+      "core1Iterations": 19297,
+      "core1Handshakes": 1000,
+      "core0MaxCycles": {
+        "receive": 6370,
+        "dispatch": 7645,
+        "encode": 2707,
+        "crc32": 3927,
+        "fullCycle": 23410
+      },
+      "core1MaxCycles": {
+        "moduleStep": 595,
+        "fullIterWithSramContention": 1040
+      }
+    },
+    "mirror": {
+      "core1Iterations": 1458,
+      "core1Handshakes": 1000,
+      "core0MaxCycles": {
+        "receive": 6279,
+        "dispatch": 7615,
+        "encode": 2697,
+        "crc32": 3933,
+        "fullCycle": 23244
+      },
+      "core1MaxCycles": {
+        "moduleStep": 12709,
+        "fullIterWithSramContention": 13127
+      }
+    }
   }
 }

@@ -5,6 +5,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#if defined(PICO_RP2350) || defined(PICO_ON_DEVICE)
+#include "pico.h"
+#define PROBE_TIME_CRITICAL(fn) __not_in_flash_func(fn)
+#else
+#define PROBE_TIME_CRITICAL(fn) fn
+#endif
+
 enum {
     PROBE_VERSION = 1,
     PROBE_RESPONSE = 1,
