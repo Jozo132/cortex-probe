@@ -153,7 +153,7 @@ static uint32_t pinout_mask(const uint8_t *data) {
     return mask;
 }
 
-static size_t fixture_snapshot(const probe_state *state, uint8_t *data) {
+static size_t PROBE_TIME_CRITICAL(fixture_snapshot)(const probe_state *state, uint8_t *data) {
     data[0] = 2;
     data[1] = state->debug_protocol;
     data[2] = state->debug_interfaces;
@@ -182,7 +182,7 @@ static bool configure_fixture_routes(probe_state *state, const uint8_t *data, si
         probe_get32(data + 8), icp ? NULL : pinout + PINOUT_NAME_BYTES);
 }
 
-static uint16_t apply_fixture(probe_state *state, const uint8_t *data, size_t size, bool persist) {
+static uint16_t PROBE_TIME_CRITICAL(apply_fixture)(probe_state *state, const uint8_t *data, size_t size, bool persist) {
     if (!state->runtime_pinout || !state->pinout_routes) return STATUS_UNSUPPORTED;
     if (!data || size < PROBE_FIXTURE_V1_HEADER_BYTES) return STATUS_INVALID;
     static uint8_t upgraded[PROBE_FIXTURE_MAX_BYTES];
@@ -310,7 +310,7 @@ static void put_time(uint8_t *data, uint64_t time) {
     probe_put32(data + 4, (uint32_t)(time >> 32));
 }
 
-void probe_release_state(probe_state *state) {
+void PROBE_TIME_CRITICAL(probe_release_state)(probe_state *state) {
     if (state->cnc_cancel) state->cnc_cancel();
     if (state->stimulus_cancel) state->stimulus_cancel();
     if (state->gpio_lease.session) probe_gpio_release(&state->gpio_lease);
@@ -327,7 +327,7 @@ bool probe_expire_state(probe_state *state, uint64_t now) {
     return true;
 }
 
-void probe_emergency(probe_state *state) {
+void PROBE_TIME_CRITICAL(probe_emergency)(probe_state *state) {
     if (!state->session.stopped) {
         ++state->stops;
     }

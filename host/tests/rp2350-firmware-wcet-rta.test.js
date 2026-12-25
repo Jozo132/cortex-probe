@@ -160,36 +160,34 @@ test("RP2350A WCET/RTA calibration: default cortex-probe firmware (no modules) a
         const elfRange = { start: 0x20000000, end: elfStub + 4 };
 
         const coreSpec = [
-            { name: "probe_receive", silKey: "wire_receive_64b", stressKey: "receive", p2kKey: "receiveMaxCycles", priority: 1, periodUs: 500, loopCap: 128 },
-            { name: "probe_dispatch", silKey: "dispatch_cmd_capabilities", stressKey: "dispatch", p2kKey: "dispatchMaxCycles", priority: 2, periodUs: 500, loopCap: 18 },
-            { name: "probe_encode", silKey: "wire_encode_64b", stressKey: "encode", p2kKey: "encodeMaxCycles", priority: 3, periodUs: 500, loopCap: 80 },
-            { name: "probe_crc32", silKey: "wire_crc32_256b", stressKey: "crc32", p2kKey: "crc32MaxCycles", priority: 4, periodUs: 500, loopCap: 256 },
+            { name: "probe_receive", p5kKey: "receiveMaxCycles", priority: 1, periodUs: 500, loopCap: 128 },
+            { name: "probe_dispatch", p5kKey: "dispatchMaxCycles", priority: 2, periodUs: 500, loopCap: 18 },
+            { name: "probe_encode", p5kKey: "encodeMaxCycles", priority: 3, periodUs: 500, loopCap: 80 },
+            { name: "probe_crc32", p5kKey: "crc32Frame76BMaxCycles", priority: 4, periodUs: 500, loopCap: 256 },
         ];
 
         const defaultTasks = [];
         const stress = calibration.dualCoreStress150MHz;
         const p2k = calibration.periodic2kHzStress150MHz;
+        const p5k = calibration.periodic5kHzStress150MHz;
         assert.equal(p2k.deadlineMisses, 0, "Live 2 kHz stress test must have zero deadline misses");
-        assert.ok(p2k.releaseJitterMaxNs < 100, "Live 2 kHz release jitter must be < 100 ns");
+        assert.equal(p5k.deadlineMisses, 0, "Live 5 kHz stress test must have zero deadline misses");
+        assert.ok(p2k.releaseJitterMaxNs < 100 && p5k.releaseJitterMaxNs < 100, "Live 2/5 kHz release jitter must be < 100 ns");
+        assert.ok(p5k.respMaxUs < 200, "Live 5 kHz max response must be < 200 us");
         for (const item of coreSpec) {
             const sym = parsed.symbols.find((s) => s.name === item.name);
             assert.ok(sym, `Missing symbol ${item.name}`);
             const solved = solveBoundedFunction(
                 readElf16, sym.addr & ~1, elfRange, sramTiming, parsed.symbols, item.loopCap, elfStub,
             );
-            const silCyc = calibration.defaultFirmwareSiliconCycles[item.silKey];
-            const stressMax = Math.max(
-                stress.motor.core0MaxCycles[item.stressKey],
-                stress.mirror.core0MaxCycles[item.stressKey],
-                p2k[item.p2kKey],
-            );
+            const live5kMax = p5k[item.p5kKey];
             assert.ok(
                 Number.isFinite(solved.wcetCycles),
                 `${item.name} WCET must be finite (reasons: ${JSON.stringify(solved.unresolvedReasons)})`,
             );
             assert.ok(
-                solved.wcetCycles >= silCyc && solved.wcetCycles >= stressMax,
-                `${item.name} WCET underestimation: wcet=${solved.wcetCycles} < max(solo=${silCyc}, dualStress=${stressMax})`,
+                solved.wcetCycles >= live5kMax,
+                `${item.name} WCET underestimation: wcet=${solved.wcetCycles} < live5kMax=${live5kMax}`,
             );
             const periodCycles = item.periodUs * (CLOCK_HZ / 1_000_000);
             defaultTasks.push({

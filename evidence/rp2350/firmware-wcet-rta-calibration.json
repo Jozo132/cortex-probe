@@ -119,5 +119,23 @@
     "core1Iters": 5769,
     "core1MirrorStepMaxCycles": 12753,
     "core1Handshakes": 1000
+  },
+  "periodic5kHzStress150MHz": {
+    "ticks": 2500,
+    "periodUs": 200,
+    "frequencyHz": 5000,
+    "deadlineMisses": 0,
+    "releaseJitterMaxCycles": 10,
+    "releaseJitterMaxNs": 66.7,
+    "execMaxCycles": 17993,
+    "respMaxCycles": 17999,
+    "respMaxUs": 119.99,
+    "receiveMaxCycles": 5436,
+    "dispatchMaxCycles": 7648,
+    "encodeMaxCycles": 1916,
+    "crc32Frame76BMaxCycles": 811,
+    "core1Iters": 5928,
+    "core1MirrorStepMaxCycles": 13018,
+    "core1Handshakes": 2500
   }
 }
