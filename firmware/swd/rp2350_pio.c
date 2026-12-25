@@ -129,11 +129,9 @@ static void release(void *context) {
     (void)context;
     if (!swd.engine.pio) return;
     gpio_set_oeover(swd.dio, GPIO_OVERRIDE_LOW);
-    gpio_set_oeover(swd.clock, GPIO_OVERRIDE_LOW);
     pio_sm_set_enabled(swd.engine.pio, swd.engine.sms[0], false);
     swd.target_drives = false;
     swd.data_output = false;
-    swd.clock_output = false;
 }
 
 bool probe_swd_pio_begin(probe_session *session, uint8_t dio, uint8_t clock, uint32_t hz,
@@ -174,6 +172,7 @@ bool probe_swd_pio_begin(probe_session *session, uint8_t dio, uint8_t clock, uin
 void probe_swd_pio_end(void) {
     if (!swd.engine.pio) return;
     release(NULL);
+    swd.clock_output = false;
     gpio_init(swd.dio);
     gpio_init(swd.clock);
     gpio_set_oeover(swd.dio, GPIO_OVERRIDE_LOW);

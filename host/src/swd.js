@@ -3,6 +3,8 @@
 
 const WORD_CSW = 0x23000052;
 const HALFWORD_CSW = 0x23000051;
+const ADIV6_WORD_CSW = 0x22000012;
+const ADIV6_HALFWORD_CSW = 0x22000011;
 
 class SwdTransferError extends Error {
     /** @param {string} message @param {number} status */
@@ -25,13 +27,27 @@ export class SwdMemory {
         this.debugPortId = undefined;
         this.accessPortId = undefined;
         this.swapped = false;
+        this.swdV2 = false;
+        this.targetsel = 0;
+        this.adiv6 = false;
+        this.apBase = 0;
+        this.apSelectBase = 0;
+        this.wordCsw = WORD_CSW;
+        this.halfwordCsw = HALFWORD_CSW;
     }
 
-    /** @param {{halfPeriodUs?: number, clockHz?: number, autoSwap?: boolean}} [options] */
-    async open({ halfPeriodUs, clockHz, autoSwap = false } = {}) {
+    /** @param {{halfPeriodUs?: number, clockHz?: number, autoSwap?: boolean, swdV2?: boolean, targetsel?: number, apBase?: number}} [options] */
+    async open({ halfPeriodUs, clockHz, autoSwap = false, swdV2 = false, targetsel = 0, apBase } = {}) {
         this.debugPortId = undefined;
         this.accessPortId = undefined;
         this.swapped = false;
+        this.swdV2 = Boolean(swdV2 || targetsel);
+        this.targetsel = targetsel >>> 0;
+        this.adiv6 = false;
+        this.apBase = 0;
+        this.apSelectBase = 0;
+        this.wordCsw = WORD_CSW;
+        this.halfwordCsw = HALFWORD_CSW;
         const info = await this.probe.system.info();
         const capabilities = await this.probe.system.capabilities();
         if (!["blackpill-bluepill-profile-a", "blackpill-connected"].includes(info.profile) || capabilities.swd !== true) {
@@ -63,8 +79,7 @@ export class SwdMemory {
         this.opened = true;
         try {
             this.lastKeepalive = performance.now();
-            const selected = await this.probe.request(0x0401);
-            if (selected.length !== 5 || selected[0]) throw new Error("SWD line selection failed");
+            await this.selectLine();
             for (let attempt = 0; attempt < 2; attempt++) {
                 let id;
                 try { id = await this.rawTransfer(false, true, 0); }
@@ -80,7 +95,14 @@ export class SwdMemory {
                 const status = await this.probe.system.getAutoSwap();
                 this.swapped = status.swapped;
             }
+            const dpVersion = (this.debugPortId >>> 12) & 0xf;
+            this.adiv6 = dpVersion === 3;
+            this.apBase = this.adiv6 ? ((apBase ?? 0x2000) >>> 0) : 0;
+            this.apSelectBase = this.adiv6 ? ((this.apBase | 0xd00) >>> 0) : 0;
+            this.wordCsw = this.adiv6 ? ADIV6_WORD_CSW : WORD_CSW;
+            this.halfwordCsw = this.adiv6 ? ADIV6_HALFWORD_CSW : HALFWORD_CSW;
             await this.transfer(false, false, 0, 0x1e);
+            if (this.adiv6) await this.transfer(false, false, 8, 0);
             await this.transfer(false, false, 4, 0x50000000);
             let powered = false;
             for (let attempt = 0; attempt < 20; attempt++) {
@@ -90,17 +112,30 @@ export class SwdMemory {
                 }
             }
             if (!powered) throw new Error("SWD debug power-up did not complete");
-            await this.transfer(false, false, 8, 0xf0);
+            await this.transfer(false, false, 8, this.adiv6 ? ((this.apBase | 0xdf0) >>> 0) : 0xf0);
             await this.transfer(true, true, 12);
             this.accessPortId = await this.transfer(false, true, 12);
-            if (!this.accessPortId || this.accessPortId === 0xffffffff || (this.accessPortId & 15) !== 1)
+            const apType = this.accessPortId & 15;
+            if (!this.accessPortId || this.accessPortId === 0xffffffff || (apType !== 1 && !(this.adiv6 && apType === 8)))
                 throw new Error("Unsupported memory access port ID");
-            await this.transfer(false, false, 8, 0);
+            await this.transfer(false, false, 8, this.apSelectBase);
         } catch (error) {
             try { await this.close(); }
             catch (cleanup) { throw new AggregateError([error, cleanup], "SWD open and release failed"); }
             throw error;
         }
+    }
+
+    async selectLine() {
+        if (this.swdV2) {
+            const payload = Buffer.alloc(4);
+            payload.writeUInt32LE(this.targetsel >>> 0, 0);
+            const selected = await this.probe.request(0x0401, payload);
+            if (selected.length !== 5 || selected[0]) throw new Error("SWD v2 line selection failed");
+            return;
+        }
+        const selected = await this.probe.request(0x0401);
+        if (selected.length !== 5 || selected[0]) throw new Error("SWD line selection failed");
     }
 
     /** @param {boolean} ap @param {boolean} read @param {number} address @param {number} [value] */
@@ -148,8 +183,7 @@ export class SwdMemory {
                 this.clockHz = nextHz;
                 this.clockReductions++;
             }
-            const selected = await this.probe.request(0x0401);
-            if (selected.length !== 5 || selected[0]) throw new Error("SWD resynchronization failed");
+            await this.selectLine();
             try {
                 const id = await this.rawTransfer(false, true, 0);
                 if (!id || id === 0xffffffff || !(id & 1) || (this.debugPortId !== undefined && id !== this.debugPortId))
@@ -161,8 +195,9 @@ export class SwdMemory {
             }
         }
         await this.rawTransfer(false, false, 0, 0x1e);
+        if (this.adiv6) await this.rawTransfer(false, false, 8, 0);
         await this.rawTransfer(false, false, 4, 0x50000000);
-        await this.rawTransfer(false, false, 8, 0);
+        await this.rawTransfer(false, false, 8, this.apSelectBase);
     }
 
     async stats() {
@@ -231,7 +266,7 @@ export class SwdMemory {
                 (address + offset === 0x4002200c && count === 4);
             for (let attempt = 0;; attempt++) {
                 try {
-                    await this.setCsw(WORD_CSW);
+                    await this.setCsw(this.wordCsw);
                     if (this.batchEnabled) {
                         const setAddress = needsAddress || attempt > 0;
                         const operations = [];
@@ -268,7 +303,7 @@ export class SwdMemory {
     async write32(address, value) {
         if (!Number.isInteger(address) || address < 0 || address > 0xfffffffc || address % 4 ||
             !Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new RangeError("Invalid aligned word write");
-        await this.setCsw(WORD_CSW);
+        await this.setCsw(this.wordCsw);
         await this.transfer(true, false, 4, address);
         await this.transfer(true, false, 12, value);
         await this.transfer(false, true, 12);
@@ -276,9 +311,10 @@ export class SwdMemory {
 
     /** @param {number} address @param {Buffer} data @param {{verify?:boolean}} [options] */
     async write32Block(address, data, { verify = true } = {}) {
+        const sramEnd = this.adiv6 ? 0x20082000 : 0x20005000;
         if (!Buffer.isBuffer(data) || !Number.isInteger(address) || address < 0x20000000 ||
             address % 4 || data.length < 4 || data.length % 4 ||
-            address + data.length > 0x20005000) {
+            address + data.length > sramEnd) {
             throw new RangeError("Expected an aligned bounded SRAM block write");
         }
         const words = data.length / 4;
@@ -288,7 +324,7 @@ export class SwdMemory {
                 const setAddress = offset === 0 || ((address + offset) & 1023) === 0;
                 const count = Math.min((data.length - offset) / 4, setAddress ? 14 : 15,
                     (1024 - ((address + offset) & 1023)) / 4);
-                await this.setCsw(WORD_CSW);
+                await this.setCsw(this.wordCsw);
                 const operations = [];
                 if (setAddress) operations.push({ ap: true, read: false, address: 4, value: address + offset });
                 for (let index = 0; index < count; index++) {

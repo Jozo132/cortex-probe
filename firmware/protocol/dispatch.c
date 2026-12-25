@@ -894,7 +894,8 @@ void probe_dispatch(probe_state *state, const probe_packet *request, probe_reply
             case CMD_SWD_STATS:
             case CMD_SWD_BATCH:
             case CMD_SWD_CLOCK:
-                if (((request->command == CMD_SWD_SELECT || request->command == CMD_SWD_STATS) && request->size != 0) ||
+                if ((request->command == CMD_SWD_SELECT && request->size != 0 && request->size != 4) ||
+                    (request->command == CMD_SWD_STATS && request->size != 0) ||
                     (request->command == CMD_SWD_TRANSFER &&
                      (request->size != 7 || request->payload[0] > 1 || request->payload[1] > 1 ||
                       (request->payload[2] & (uint8_t)~12u))) ||

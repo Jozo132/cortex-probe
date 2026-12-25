@@ -17,7 +17,7 @@ static probe_rx_result receive_frame(probe_rx *rx, const uint8_t *frame, size_t 
 }
 
 typedef struct {
-    bool input[108], output[160], directions[8];
+    bool input[108], output[512], directions[8];
     unsigned input_count, input_index, output_count, turn_count, releases;
     bool fail_read;
 } swd_mock;
@@ -145,6 +145,16 @@ static void check_swd(bool bulk) {
     for (unsigned index = 0; index < 64; ++index) assert(mock.output[index] && mock.output[80 + index]);
     for (unsigned index = 0; index < 16; ++index) assert(mock.output[64 + index] == (((UINT16_C(0xe79e) >> index) & 1u) != 0));
     for (unsigned index = 144; index < 152; ++index) assert(!mock.output[index]);
+
+    memset(&mock, 0, sizeof(mock));
+    assert(probe_swd_select_v2(&backend, 0) == PROBE_SWD_OK && mock.output_count == 380 && mock.releases == 1);
+    for (unsigned index = 0; index < 16; ++index) assert(mock.output[64 + index] == (((UINT16_C(0xe7bc) >> index) & 1u) != 0));
+    for (unsigned index = 0; index < 16; ++index) assert(mock.output[144 + index] == (((UINT16_C(0xe3bc) >> index) & 1u) != 0));
+    for (unsigned index = 372; index < 380; ++index) assert(!mock.output[index]);
+
+    memset(&mock, 0, sizeof(mock));
+    mock.input_count = 3;
+    assert(probe_swd_select_v2(&backend, 0x00040927u) == PROBE_SWD_OK && mock.output_count == 429 && mock.turn_count == 2 && mock.releases == 1);
 
     memset(&mock, 0, sizeof(mock));
     mock.input[1] = true; mock.input[4] = true; mock.input[6] = true; mock.input_count = 42;

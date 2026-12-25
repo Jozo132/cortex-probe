@@ -116,3 +116,38 @@ done:
     backend->release(backend->context);
     return result;
 }
+
+probe_swd_result probe_swd_select_v2(const probe_swd_backend *backend, uint32_t targetsel) {
+    if (!backend || !backend->write_bit || !backend->release) return PROBE_SWD_INVALID;
+    if (targetsel && (!backend->read_bit || !backend->turnaround)) return PROBE_SWD_INVALID;
+    probe_swd_result result = PROBE_SWD_IO;
+    // Arm ADIv5.2/v6: force Dormant from JTAG/SWD, then Dormant-to-SWD selection alert.
+    for (unsigned index = 0; index < SWD_RESET_CLOCKS / 32; ++index)
+        if (!write_bits(backend, UINT32_MAX, 32)) goto done;
+    if (!write_bits(backend, UINT16_C(0xe7bcu), 16)) goto done;
+    for (unsigned index = 0; index < SWD_RESET_CLOCKS / 32; ++index)
+        if (!write_bits(backend, UINT32_MAX, 32)) goto done;
+    if (!write_bits(backend, UINT16_C(0xe3bcu), 16)) goto done;
+    if (!write_bits(backend, 0xffu, 8)) goto done;
+    static const uint32_t alert[4] = {0x6209f392u, 0x86852d95u, 0xe3ddafe9u, 0x19bc0ea2u};
+    for (unsigned index = 0; index < 4; ++index)
+        if (!write_bits(backend, alert[index], 32)) goto done;
+    if (!write_bits(backend, 0x1a0u, 12)) goto done;
+    for (unsigned index = 0; index < SWD_RESET_CLOCKS / 32; ++index)
+        if (!write_bits(backend, UINT32_MAX, 32)) goto done;
+    if (!idle_before_stop(backend)) goto done;
+    if (targetsel) {
+        uint32_t ignored = 0;
+        // DP.TARGETSEL write (AP=0, RnW=0, A=0x0C -> 0x99): target does not drive ACK.
+        if (!write_bits(backend, 0x99u, 8)) goto done;
+        if (!backend->turnaround(backend->context, true)) goto done;
+        if (!read_bits(backend, &ignored, 3)) goto done;
+        if (!backend->turnaround(backend->context, false)) goto done;
+        if (!write_bits(backend, targetsel, 32) || !write_bits(backend, parity32(targetsel), 1)) goto done;
+        if (!idle_before_stop(backend)) goto done;
+    }
+    result = PROBE_SWD_OK;
+done:
+    backend->release(backend->context);
+    return result;
+}

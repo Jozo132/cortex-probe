@@ -32,6 +32,10 @@ probe_swd_result probe_swd_controller_select(probe_swd_controller *controller, p
     return owns(controller, owner) ? probe_swd_select(controller->backend) : PROBE_SWD_DENIED;
 }
 
+probe_swd_result probe_swd_controller_select_v2(probe_swd_controller *controller, probe_swd_owner owner, uint32_t targetsel) {
+    return owns(controller, owner) ? probe_swd_select_v2(controller->backend, targetsel) : PROBE_SWD_DENIED;
+}
+
 probe_swd_result probe_swd_controller_transfer(probe_swd_controller *controller, probe_swd_owner owner,
                                                bool ap, bool read, uint8_t address, uint32_t *value, unsigned attempts) {
     return owns(controller, owner) ? probe_swd_transfer_retry(controller->backend, ap, read, address, value, attempts) : PROBE_SWD_DENIED;

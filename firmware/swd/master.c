@@ -388,7 +388,9 @@ uint16_t probe_swd_master_command(probe_session *session, const probe_packet *re
         return 0;
     }
     if (request->command == CMD_SWD_SELECT) {
-        result = probe_swd_controller_select(&controller, PROBE_SWD_OWNER_MASTER);
+        result = request->size == 4
+            ? probe_swd_controller_select_v2(&controller, PROBE_SWD_OWNER_MASTER, probe_get32(request->payload))
+            : probe_swd_controller_select(&controller, PROBE_SWD_OWNER_MASTER);
     } else if (request->command == CMD_SWD_TRANSFER) {
         value = probe_get32(request->payload + 3);
         result = transfer(request->payload, &value);
