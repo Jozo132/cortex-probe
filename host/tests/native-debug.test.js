@@ -426,3 +426,20 @@ test("openDebugTarget autoSwap delegates natively to the RP2350 kernel flag", as
     hasCapability = false;
     await assert.rejects(openDebugTarget(probe, { autoSwap: true }), /native RP2350 kernel auto-swap/);
 });
+
+test("N76E003 debug target keeps the lease alive and never leaves OCD for CODE reads", async () => {
+    const requests = [];
+    let keepalives = 0;
+    const probe = {
+        request: async opcode => { requests.push(opcode); return Buffer.alloc(0); },
+        safety: { keepalive: async () => { keepalives++; }, release: async () => {} },
+    };
+    const target = new N76e003Debug(probe, { part: 0x3650, company: 0xda, configuration: Buffer.alloc(5, 0xff),
+        locked: false, ocdEnabled: true, flash: { start: 0, length: 17408, blockSize: 128 }, regions: {}, memoryMap: [] });
+    await target.keepalive();
+    assert.equal(keepalives, 1);
+    await assert.rejects(target.readMemory(0, 4), /unresolved/);
+    assert.deepEqual(requests, []);
+    await target.close();
+    await assert.rejects(target.keepalive(), /released/);
+});

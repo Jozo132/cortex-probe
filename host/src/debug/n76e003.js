@@ -305,7 +305,9 @@ export class N76e003Debug {
 
     async readMemory(address, count) {
         if (inRange(address, count, 0, SIZE)) {
-            return this.#withIcp(icp => icp.readMemory(address, count));
+            // OCD CODE reads are not yet decoded. Never leave OCD for an ordinary
+            // inspection: the ICP switch resets the target. Use readFlashIcp().
+            throw new Error("N76E003 non-destructive CODE read via OCD is unresolved; use readFlashIcp() to read flash explicitly");
         }
         for (const region of N76E003_RAM_REGIONS) {
             if (inRange(address, count, region.start, region.length)) {
@@ -313,6 +315,15 @@ export class N76e003Debug {
             }
         }
         throw new RangeError("Invalid N76E003 memory range");
+    }
+
+    async readFlashIcp(address, count) {
+        return this.#withIcp(icp => icp.readMemory(address, count));
+    }
+
+    async keepalive() {
+        this.#checkOpen();
+        await this.probe.safety.keepalive();
     }
 
     async writeMemory(address, bytes) {
