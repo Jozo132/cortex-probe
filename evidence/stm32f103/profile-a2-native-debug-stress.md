@@ -152,3 +152,61 @@ The pinned emulator's `npm run test:skip-build` and
 `npm run test:differential:skip-build` passed using LLVM 21.1.8.
 The generated inventory covers 18 profiles across 3 architectures.
 Five existing STM32F401 hardware comparison cases remained marked TODO.
+
+## 2026-12-25 full silicon calibration, wireTiming, and matrix fuzz
+
+Probe `06CA3118C2203560` was upgraded from `a2-native-7604b88` to
+`96f4bcb047e1ecc9f31f3262` (`blackpill-connected`, commit `a2618b2`)
+via `host/cli/install.js` with verified flash readback, CDC interfaces,
+CMSIS-DAP identification, and passive startup GPIO. The Profile A2
+runtime fixture (`host/targets/stm32f103-profile-a2-runtime.json`) was
+re-applied and target identity confirmed (`CPUID 0x411fc231`,
+`DBGMCU_IDCODE 0x20036410`).
+
+### Hardware-timestamped wireTiming
+
+An SRAM-resident STM32F103C8 payload clocked from the 8 MHz HSE crystal
+drove `TIM2_CH1` on `PA0` (`GP0/D0`) at 50.0 kHz (50% duty, 20.0 µs
+period, 10.0 µs high) and `TIM3_CH4` on `PB1` (`GP11/D11`) at 25.0 kHz
+(25% duty, 40.0 µs period, 10.0 µs high), with `PA10` (`GP10/D10`) held
+low as a negative control. PIO/DMA hardware-timestamped capture (`mask
+0x0C01`) ran at 1.0 MHz (512 samples, 1.0 µs resolution), 4.0 MHz (1,024
+samples, 0.25 µs resolution), and 10.0 MHz (2,048 samples, 0.1 µs
+resolution) with zero overflows:
+
+- **10.0 MHz (`0.1 µs` resolution, ±0.1 µs quantization)**: `PA0/GP0`
+  measured `200–200` ticks (`20.000 µs`) period and `100–100` ticks
+  (`10.000 µs`) high (0-tick jitter); `PB1/GP11` measured `400–400`
+  ticks (`40.000 µs`) period and `100–100` ticks (`10.000 µs`) high
+  (0-tick jitter); `PA10/GP10` recorded `0` edges across all rates.
+
+### Seeded DWT_CYCCNT timing qualification (204 observations)
+
+`tools/cortex-emu/scripts/capture_stm32f103_timing_qual.mjs` compiled
+`tools/cortex-emu/tests/hardware/stm32f103_timing_qual.c` (3,684 B SRAM
+image, SHA-256 `700cfed7ab29...`, preserving Flash) and executed 3
+calibration seeds (`0x11112222`, `0x33334444`, `0x55556666`) plus 3
+held-out seeds (`0x9E3779B9`, `0xDEADBEEF`, `0x2468ACE0`) across 34
+observations each (204 raw observations) at 8 MHz (0-WS), 32 MHz (1-WS),
+and 64 MHz (2-WS):
+
+- Covered CPU `ADDS`/`MULS`/`UMULL`/`UDIV`/branch/call, SRAM
+  `LDR`/`STR`/mixed, 64-bit Flash sequential & strided data reads
+  (`PRFTBE=0/1`), APB2 `TIM1`/`GPIOA` (`/1`) and APB1 `TIM2` (`/2`,
+  `/4`) reads/writes/isolated writes, NVIC single/tail-chained/nested/
+  masked interrupts, DMA1 32/16/8-bit SRAM contention, and a seeded
+  concurrent TIM2+DMA1 workload.
+- All 6 seeds matched the deterministic checksum (`0x7602`) identically
+  between silicon and `cortex-emu` WASM, and `stm32f103c8` was promoted
+  from `partial-silicon-calibration` to `silicon-calibrated` in
+  `tools/cortex-emu/scripts/wcet.cjs`. Target recovered cleanly
+  (`VTOR=0x0`).
+
+### Seeded Profile A2 matrix fuzz
+
+The ABI 3 `transitions` counter was rebuilt for the upgraded firmware's
+module slot (`0x2000B400`) and executed via `host/tools/matrix-suite.mjs`
+with seed `2917185653` across 4 feature families (`short`, `medium`,
+`long`, `boundaries`, 150 iterations each): `600/600` observations
+completed with `535,860` samples processed on `D11/PB1` and `D10/PA10`
+and zero errors or timeouts.

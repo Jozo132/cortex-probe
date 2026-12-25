@@ -162,19 +162,20 @@
         {
           "id": "profile-a-f103",
           "target": "stm32f103c8",
-          "fixture": "Profile A, 470 Ω series harness",
-          "build": "27daef79898597979a16d3a5",
-          "date": "2026-12-05",
-          "report": "docs/profile-a-resident-20261205.md",
+          "fixture": "Profile A / A2, 470 Ω series harness",
+          "build": "96f4bcb047e1ecc9f31f3262",
+          "date": "2026-12-25",
+          "report": "evidence/stm32f103/profile-a2-native-debug-stress.md",
           "results": {
-            "attach": ["observed", "DP and MCU identity"],
+            "attach": ["observed", "DP and MCU identity (CPUID 0x411fc231, DBGMCU_IDCODE 0x20036410)"],
             "transfer": ["observed", "Observer sweep and posted SRAM reads"],
             "runControl": ["limited", "Halt and resume during SRAM agent operation"],
             "registers": ["limited", "Registers used by the SRAM agent"],
-            "memory": ["observed", "SRAM write and independent readback"],
+            "memory": ["observed", "SRAM write/readback and 6-seed (204-observation) DWT timing qualification"],
             "flash": ["limited", "Verified STM32F103 flash rewrite"],
             "reset": ["limited", "AIRCR software reset with vector catch"],
-            "release": ["observed", "Running observer and all probe pins passive"]
+            "release": ["observed", "Running observer and all probe pins passive"],
+            "wireTiming": ["observed", "PIO/DMA hardware-timestamped capture at 1.0, 4.0, and 10.0 MHz (0.1 us resolution, 0 overflow): 8 MHz HSE TIM2_CH1 PA0/GP0 50 kHz (20.000 us period, 10.000 us high, 0-tick jitter), TIM3_CH4 PB1/GP11 25 kHz (40.000 us period, 10.000 us high, 0-tick jitter), and quiet PA10/GP10 (0 edges)"]
           }
         },
         {
