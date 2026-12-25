@@ -455,3 +455,71 @@ test("N76E003 debug target keeps the lease alive, reads CODE through OCD and all
     await target.close();
     await assert.rejects(target.keepalive(), /released/);
 });
+
+test("GDB/RSP handles 8051 8-bit/16-bit P and atomic G register writes and odd-address hardware breakpoints", async () => {
+    const regs = { pc: 0x0003, psw: 0, sp: 7, b: 0, acc: 0, dpl: 0, dph: 0, r0: 0, r1: 0, r2: 0, r3: 0, r4: 0, r5: 0, r6: 0, r7: 0 };
+    const bps = new Set();
+    let keepalives = 0;
+    const probe = {
+        system: { capabilities: async () => ({ nuvotonOcd: true }) },
+        request: async (opcode, payload) => {
+            if (opcode === 0x0436 || opcode === 0x0437 || opcode === 0x0438) return Buffer.of(1, regs.pc & 0xff, regs.pc >> 8, 0x10);
+            if (opcode === 0x043a) return Buffer.of(0, 0, 0);
+            if (opcode === 0x043b) {
+                const order = ["psw", "sp", "b", "acc", "dpl", "dph", "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"];
+                return Buffer.from([regs.pc & 0xff, regs.pc >> 8, ...order.map(k => regs[k])]);
+            }
+            if (opcode === 0x043e) {
+                const order = ["psw", "sp", "b", "acc", "dpl", "dph", "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"];
+                regs[order[payload[0]]] = payload[1];
+                return Buffer.alloc(0);
+            }
+            if (opcode === 0x0442) { regs.pc = payload.readUInt16LE(0); return Buffer.alloc(0); }
+            if (opcode === 0x0440) { bps.add(payload.readUInt16LE(1)); return Buffer.alloc(0); }
+            if (opcode === 0x0441) return Buffer.alloc(0);
+            return Buffer.alloc(0);
+        },
+        safety: { keepalive: async () => { keepalives++; }, release: async () => {} },
+    };
+    const target = new N76e003Debug(probe, { part: 0x3650, company: 0xda, configuration: Buffer.alloc(5, 0xff),
+        locked: false, ocdEnabled: true, flash: { start: 0, length: 17408, blockSize: 128 }, regions: {}, memoryMap: [] });
+    const { startGdbServer } = await import("../src/debug/rsp.js");
+    const net = await import("node:net");
+    const server = await startGdbServer(async () => ({ target, close: () => target.close() }), { port: 0 });
+    const send = (sock, body) => new Promise(resolve => {
+        let buf = "";
+        const onData = chunk => {
+            buf += chunk.toString("latin1");
+            const m = /\$([^#]*)#[\da-f]{2}/i.exec(buf);
+            if (m) { sock.off("data", onData); resolve(m[1]); }
+        };
+        sock.on("data", onData);
+        const csum = ([...Buffer.from(body)].reduce((a, b) => a + b, 0) & 255).toString(16).padStart(2, "0");
+        sock.write(`$${body}#${csum}`);
+    });
+    const sock = net.createConnection({ host: "127.0.0.1", port: server.port });
+    await new Promise(r => sock.once("connect", r));
+    try {
+        assert.match(await send(sock, "qSupported"), /hwbreak\+/);
+        assert.equal(await send(sock, "P0=1201"), "OK");
+        assert.equal(regs.pc, 0x0112);
+        assert.equal(await send(sock, "P4=5a"), "OK");
+        assert.equal(regs.acc, 0x5a);
+        assert.equal(await send(sock, "P4=1234"), "E01"); // wrong size for 8-bit register
+        // Atomic G write with invalid PC (0xffff) must not modify ACC
+        assert.equal(await send(sock, "Gffff" + "11".repeat(14)), "E01");
+        assert.equal(regs.acc, 0x5a);
+        // Valid G write
+        assert.equal(await send(sock, "G3400" + "080700aa11220102030405060708"), "OK");
+        assert.equal(regs.pc, 0x0034);
+        assert.equal(regs.psw, 0x08);
+        assert.equal(regs.acc, 0xaa);
+        // Odd-address 1-byte hardware breakpoint
+        assert.equal(await send(sock, "Z1,3,1"), "OK");
+        assert.equal(await send(sock, "z1,3,1"), "OK");
+        assert.equal(await send(sock, "D"), "OK");
+    } finally {
+        sock.destroy();
+        await server.close();
+    }
+});

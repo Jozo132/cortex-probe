@@ -153,12 +153,41 @@ class DebugSession {
             const index = this.numbers.get(parseInt(packet.slice(1), 16));
             return index === undefined ? "E01" : registerHex(target.registers[index], await target.readRegister(index));
         }
-        const regWrite = /^P([\da-f]+)=([\da-f]{8})$/i.exec(packet);
+        const regWrite = /^P([\da-f]+)=([\da-f]+)$/i.exec(packet);
         if (regWrite) {
             const index = this.numbers.get(parseInt(regWrite[1], 16));
             if (index === undefined) return "E01";
-            await target.writeRegister(index, Buffer.from(regWrite[2], "hex").readUInt32LE());
-            return "OK";
+            const register = target.registers[index];
+            if (regWrite[2].length !== register.size / 4) return "E01";
+            try {
+                await target.writeRegister(index, Buffer.from(regWrite[2], "hex").readUIntLE(0, register.size / 8));
+                return "OK";
+            } catch {
+                return "E01";
+            }
+        }
+        if (packet[0] === "G") {
+            const payload = packet.slice(1);
+            const expectedLen = target.registers.reduce((total, reg) => total + reg.size / 4, 0);
+            if (payload.length !== expectedLen || (expectedLen && !hex.test(payload))) return "E01";
+            const parsed = [];
+            let offset = 0;
+            for (const register of target.registers) {
+                const chars = register.size / 4;
+                const value = Buffer.from(payload.slice(offset, offset + chars), "hex").readUIntLE(0, register.size / 8);
+                parsed.push([register.name, value]);
+                offset += chars;
+            }
+            try {
+                if (typeof target.writeRegisters === "function") {
+                    await target.writeRegisters(Object.fromEntries(parsed));
+                } else {
+                    for (const [index, [, value]] of parsed.entries()) await target.writeRegister(index, value);
+                }
+                return "OK";
+            } catch {
+                return "E01";
+            }
         }
         const memory = /^([mMX])([\da-f]+),([\da-f]+)(?::([\s\S]*))?$/i.exec(packet);
         if (memory) {

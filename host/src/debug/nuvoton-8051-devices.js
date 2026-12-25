@@ -1,0 +1,92 @@
+/**
+ * Reusable Nuvoton 1T 8051 device descriptors.
+ * Separates device geometry, SFR paging, and breakpoint resources from the OCD/ICP transport.
+ * Only devices marked `qualifiedOnSilicon: true` have been physically tested on hardware.
+ */
+
+export const NUVOTON_8051_DEVICES = {
+    n76e003: {
+        id: "n76e003",
+        name: "N76E003",
+        companyId: 0xda,
+        deviceId: 0x3650,
+        flashBytes: 18 * 1024,
+        pageSize: 128,
+        dataRamBytes: 128,
+        idataRamBytes: 256,
+        xdataRamBytes: 768,
+        sfrPages: 2,
+        sfrsRegister: 0x91,
+        auxr1Register: 0xa2,
+        hardwareBreakpoints: 8,
+        qualifiedOnSilicon: true,
+    },
+    n76e616: {
+        id: "n76e616",
+        name: "N76E616",
+        companyId: 0xda,
+        deviceId: 0x2f50,
+        flashBytes: 18 * 1024,
+        pageSize: 128,
+        dataRamBytes: 128,
+        idataRamBytes: 256,
+        xdataRamBytes: 256,
+        sfrPages: 2,
+        sfrsRegister: 0x91,
+        auxr1Register: 0xa2,
+        hardwareBreakpoints: 8,
+        qualifiedOnSilicon: false,
+    },
+    n76e885: {
+        id: "n76e885",
+        name: "N76E885",
+        companyId: 0xda,
+        deviceId: 0x2150,
+        flashBytes: 18 * 1024,
+        pageSize: 128,
+        dataRamBytes: 128,
+        idataRamBytes: 256,
+        xdataRamBytes: 256,
+        sfrPages: 2,
+        sfrsRegister: 0x91,
+        auxr1Register: 0xa2,
+        hardwareBreakpoints: 8,
+        qualifiedOnSilicon: false,
+    },
+    ms51fb9ae: {
+        id: "ms51fb9ae",
+        name: "MS51FB9AE",
+        companyId: 0xda,
+        deviceId: 0x4b21,
+        flashBytes: 16 * 1024,
+        pageSize: 128,
+        dataRamBytes: 128,
+        idataRamBytes: 256,
+        xdataRamBytes: 1024,
+        sfrPages: 2,
+        sfrsRegister: 0x91,
+        auxr1Register: 0xa2,
+        hardwareBreakpoints: 8,
+        qualifiedOnSilicon: false,
+    },
+    ml51pc0ae: {
+        id: "ml51pc0ae",
+        name: "ML51PC0AE",
+        companyId: 0xda,
+        deviceId: 0x4832,
+        flashBytes: 32 * 1024,
+        pageSize: 128,
+        dataRamBytes: 128,
+        idataRamBytes: 256,
+        xdataRamBytes: 2048,
+        sfrPages: 3,
+        sfrsRegister: 0x91,
+        auxr1Register: 0xa2,
+        hardwareBreakpoints: 8,
+        qualifiedOnSilicon: false,
+    },
+};
+
+export function findNuvoton8051Device(deviceId) {
+    return Object.values(NUVOTON_8051_DEVICES).find(device => device.deviceId === deviceId) ?? null;
+}

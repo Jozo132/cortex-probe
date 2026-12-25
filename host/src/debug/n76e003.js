@@ -364,7 +364,10 @@ export class N76e003Debug {
     async resume() {
         const ocd = await this.#ensureOcd();
         const pc = await this.#pc();
-        if (this.#slots.some(slot => slot?.enabled && slot.address === pc)) await this.step();
+        if (this.#slots.some(slot => slot?.enabled && slot.address === pc)) {
+            const stepped = await this.step();
+            if (this.#slots.some(slot => slot?.enabled && slot.address === stepped.pc)) return stepped;
+        }
         return ocd.resume();
     }
 
@@ -411,6 +414,11 @@ export class N76e003Debug {
         if (index < 0) return;
         this.#slots[index] = undefined;
         await this.#applyBreakpoints();
+    }
+
+    async clearBreakpoints() {
+        this.#slots = new Array(8);
+        if (this.#ocd) await this.#applyBreakpoints();
     }
 
     async setBreakpointEnabled(address, enabled) {
