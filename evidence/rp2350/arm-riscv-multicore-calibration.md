@@ -41,9 +41,23 @@ Fixture: `tools/cortex-emu/tests/hardware/rp2350-rv-timing-qualification.json` (
 | Multicore (Hart 0 + Hart 1) | `mhartid=1`/`CPUID=1` & SIO FIFO XOR: PASS; Cross-hart `MSIP`: PASS; Spinlock 7: 400/400; Dual-core `AMOADD.W`: 400/400; SRAM solo 310 vs contention 337 cyc (+8.7%) | Full dual-core replay in Cortex-emu |
 | DMA & Peripherals | 256 B SRAM DMA: 120 cyc; All 12/12 peripheral groups (`0xfff`) | 100% pass on silicon & Cortex-emu |
 
+## Extended Silicon Calibration (150 MHz `PLL_SYS`, XIP, RCP, Heterogeneous Dual-Core, Wire Timing & `cortex-probe` Firmware)
+
+Recorded in `evidence/rp2350/firmware-wcet-rta-calibration.json` and enforced offline in `host/tests/rp2350-firmware-wcet-rta.test.js`:
+
+- **XIP QSPI Flash (cached vs uncached)**:
+  - 12 MHz XOSC: 8× cached XIP = `11` cyc (0-WS), 8× uncached (`0x14000000`) = `289` cyc (~36 cyc/word), 8× SRAM = `12` cyc.
+  - 150 MHz `PLL_SYS` (QMI `clkdiv=2`): 8× cached XIP = `11` cyc (0-WS), 8× uncached (`0x14000000`) = `203` cyc (**25 cyc/word** `cacheMissPenalty` in `tools/cortex-emu/scripts/wcet.cjs`), 8× SRAM = `12` cyc.
+- **ARMv8-M Redundancy Coprocessor (RCP / CP7)**: Enabled via `CPACR |= (3 << 14)`; `rcp_salt_core0_nodelay` = `3` cyc, `rcp_canary_get_nodelay(0x12)` = `3` cyc (deterministic canary `0x26b66a00` across repeated reads), `rcp_canary_get(0x12)` (random delay) = `20` cyc.
+- **Heterogeneous Dual-Core (`ARCHSEL = 0x2`)**: Core 0 running ARM Cortex-M33 (`CPUID = 0x411fd210`, `ARCHSEL_STATUS = 0x2`) simultaneously with Core 1 running RISC-V Hazard3 halted via RISC-V DM APB-AP `0xa000` (`dmstatus = 0x4c03a2`, `allhalted = true`), cleanly restored to `ARCHSEL_STATUS = 0x0`.
+- **PIO/DMA Hardware-Timestamped Wire Timing**: Captured via `cortex-probe capture --mask 0x4040` at `1.0 MHz` (`1.0 µs` resolution, `150 MHz` clock, `divisor256 = 19200`, `256` samples, `overflow = false`): target GPIO6 PWM3A 120 kHz measured `8–9 µs` period (`120.0 kHz` mean within ±1 µs quantization), target GPIO21 `GPOUT0` measured `54 µs` half-period with `0`-tick jitter.
+- **Target `cortex-probe` Firmware & All 16 HIL Modules @ 150 MHz `PLL_SYS`**:
+  - Default `cortex-probe` core firmware (without any module) measured via `DWT_CYCCNT` on target RP2350A: `CMD_INFO = 136`, `CMD_CAPABILITIES = 6828`, `CMD_ECHO(64B) = 144`, `CMD_AUTHORIZE = 152`, `CMD_KEEPALIVE = 170`, `CMD_RELEASE = 4919`, `probe_encode(64B) = 2485`, `probe_receive(64B) = 5691`, `probe_crc32(256B) = 3656` cycles.
+  - All 16 HIL modules (`axis`, `controller`, `counter`, `digital`, `edges`, `encoder`, `heater`, `mirror`, `motor`, `pwm`, `registers`, `regulator`, `spi`, `stepper`, `thermal`, `uart`) executed natively on target RP2350A at 150 MHz (`maxStepCycles` from `35` cyc for `uart` to `11481` cyc for `mirror`).
+
 ## WCET & RTA Calibration
 
-Both `rp2350a` (Cortex-M33) and `rp2350-rv` (Hazard3) in `tools/cortex-emu/scripts/wcet.cjs` are promoted from `datasheet-estimated` to `silicon-calibrated` with their measured SRAM/APB wait states, branch/call penalties, interrupt entry/exit latencies, and dual-core SRAM bus contention envelopes (`0.11` ARM / `0.09` Hazard3).
+Both `rp2350a` (Cortex-M33) and `rp2350-rv` (Hazard3) in `tools/cortex-emu/scripts/wcet.cjs` are `silicon-calibrated` with their measured SRAM/APB wait states, XIP QSPI cache-miss penalty (`25` cyc/word at 150 MHz), branch/call penalties, interrupt entry/exit latencies, and dual-core SRAM bus contention envelopes (`0.11` ARM / `0.09` Hazard3). `host/tests/rp2350-firmware-wcet-rta.test.js` verifies zero WCET underestimation (`wcetCycles >= siliconCycles`) and fixed-priority RTA schedulability for both default `cortex-probe` firmware (without any module) and with all 16 HIL modules included.
 
 ## Restoration & Cleanup
 

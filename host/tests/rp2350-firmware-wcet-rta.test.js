@@ -1,0 +1,307 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { parseMacroV3 } from "../src/macro-v3.js";
+import { replayModule } from "../src/module-emu.js";
+import { buildModule } from "../tools/build-module.mjs";
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, "../..");
+const WASM_PATH = path.join(ROOT, "tools/cortex-emu/wasm/dist/cortex_emu.wasm");
+const CALIBRATION_PATH = path.join(ROOT, "evidence/rp2350/firmware-wcet-rta-calibration.json");
+const EXAMPLES_DIR = path.join(ROOT, "modules/examples");
+const wcet = require(path.join(ROOT, "tools/cortex-emu/scripts/wcet.cjs"));
+
+const CLOCK_HZ = 150_000_000;
+const CYCLES_PER_MS = CLOCK_HZ / 1000; // 150,000 cycles/ms
+const MODULE_LOAD_ADDR = 0x20008400;
+
+function hasToolchainAndWasm() {
+    if (!fs.existsSync(WASM_PATH)) return "cortex_emu.wasm not built";
+    const gcc = spawnSync("arm-none-eabi-gcc", ["--version"]);
+    if (gcc.error?.code === "ENOENT" || gcc.status !== 0) return "arm-none-eabi-gcc not installed";
+    return null;
+}
+
+function buildCoreFirmwareElf(workDir) {
+    const ldPath = path.join(workDir, "core.ld");
+    const entryPath = path.join(workDir, "entry.c");
+    const buildIdDir = path.join(workDir, "gen");
+    const elfPath = path.join(workDir, "cortex_probe_core.elf");
+    fs.mkdirSync(buildIdDir, { recursive: true });
+    fs.writeFileSync(path.join(buildIdDir, "build_id.h"), '#define PROBE_BUILD_ID "wcet-rta-test"\n');
+    fs.writeFileSync(ldPath, [
+        "MEMORY { RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 64K }",
+        "ENTRY(_start)",
+        "SECTIONS {",
+        "  .text : { *(.text*) *(.rodata*) } > RAM",
+        "  .data : { *(.data*) } > RAM",
+        "  .bss (NOLOAD) : { *(.bss*) *(COMMON) } > RAM",
+        "}",
+    ].join("\n"));
+    fs.writeFileSync(entryPath, [
+        "#include <stddef.h>",
+        "#include <stdint.h>",
+        '#include "protocol/wire.h"',
+        '#include "protocol/dispatch.h"',
+        '#include "macro/module.h"',
+        "void *memset(void *d, int c, size_t n){uint8_t *p=d;while(n--)*p++=(uint8_t)c;return d;}",
+        "void *memcpy(void *d, const void *s, size_t n){uint8_t *a=d;const uint8_t *b=s;while(n--)*a++=*b++;return d;}",
+        "int memcmp(const void *a, const void *b, size_t n){const uint8_t *p=a,*q=b;while(n--){if(*p!=*q)return *p-*q;p++;q++;}return 0;}",
+        "static probe_state st; static probe_reply rep; static probe_rx rx; static uint8_t fr[PROBE_MAX_FRAME];",
+        "void _start(void){",
+        "  probe_packet req = {PROBE_VERSION, 0, CMD_INFO, 1, 0, NULL};",
+        "  probe_dispatch(&st, &req, &rep, 1000);",
+        "  size_t n = probe_encode(&req, fr);",
+        "  for (size_t i = 0; i < n; ++i) probe_receive(&rx, fr[i], &req);",
+        "  (void)probe_crc32(fr, n);",
+        "  (void)probe_macro_validate(fr, n, 0x20008400u);",
+        "}",
+    ].join("\n"));
+
+    const sources = [
+        entryPath,
+        path.join(ROOT, "firmware/protocol/wire.c"),
+        path.join(ROOT, "firmware/protocol/dispatch.c"),
+        path.join(ROOT, "firmware/resource/manager.c"),
+        path.join(ROOT, "firmware/board/gpio_lease.c"),
+        path.join(ROOT, "firmware/safety/session.c"),
+        path.join(ROOT, "firmware/scheduler/timing.c"),
+        path.join(ROOT, "firmware/macro/module.c"),
+    ];
+    const res = spawnSync("arm-none-eabi-gcc", [
+        "-mcpu=cortex-m33", "-mthumb", "-O1", "-fno-jump-tables", "-fno-optimize-sibling-calls", "-ffreestanding", "-nostdlib",
+        `-I${path.join(ROOT, "firmware")}`,
+        `-I${buildIdDir}`,
+        "-DPROBE_PROFILE_CONNECTED=1",
+        "-DPROBE_RUNTIME_PINOUT=1",
+        '-DPROBE_PROFILE_NAME="blackpill-connected"',
+        "-DPROBE_CAPTURE_WORDS=4096",
+        ...sources,
+        "-T", ldPath,
+        "-lgcc",
+        "-o", elfPath,
+    ], { encoding: "utf8" });
+    assert.equal(res.status, 0, `arm-none-eabi-gcc failed:\n${res.stderr}`);
+    return elfPath;
+}
+
+function solveBoundedFunction(read16, entryPc, range, timing, symbols, defaultLoopBound, stubAddr) {
+    const readWithStub = (addr) => (addr === stubAddr ? 0x4770 : read16(addr));
+    const loopBounds = {};
+    const indirectTargets = {};
+    let result;
+    for (let pass = 0; pass < 8; pass++) {
+        result = wcet.solveHybridFunctionWcet(readWithStub, entryPc, {
+            range,
+            dynamicEdges: [],
+            measuredLoops: new Map(),
+            calleeIsrs: new Map(),
+            activeExc: 0,
+            loopBounds,
+            indirectTargets,
+            timing,
+            symbols,
+            cache: new Map(),
+            cfgByEntry: new Map(),
+            maxInsns: 16384,
+        });
+        let changed = false;
+        for (const u of result.unboundedLoops || []) {
+            if (!(u.headerPc in loopBounds)) {
+                loopBounds[u.headerPc] = defaultLoopBound;
+                changed = true;
+            }
+        }
+        for (const r of result.unresolvedReasons || []) {
+            if (r.kind === "unresolved-indirect-call" && r.pc && !(r.pc in indirectTargets)) {
+                indirectTargets[r.pc] = [stubAddr];
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    return result;
+}
+
+test("RP2350A WCET/RTA calibration: default cortex-probe firmware (no modules) and all 16 HIL modules", async (t) => {
+    const skipReason = hasToolchainAndWasm();
+    if (skipReason) return t.skip(skipReason);
+
+    const calibration = JSON.parse(fs.readFileSync(CALIBRATION_PATH, "utf8"));
+    const rp2350Timing = wcet.getTimingModel("rp2350a");
+    assert.equal(rp2350Timing.calibration, "silicon-calibrated");
+    assert.equal(rp2350Timing.cacheMissPenalty, calibration.timingCalibration.xipFlash150MHz.cacheMissPenaltyPerWordCycles);
+    assert.equal(rp2350Timing.mmioWaitStates, 2);
+
+    // SRAM-resident execution on RP2350A (0-WS SRAM, silicon-calibrated APB/bus contention)
+    const sramTiming = { ...rp2350Timing, cacheMode: "none", cacheMissPenalty: 0 };
+
+    const workDir = fs.mkdtempSync(path.join(tmpdir(), "cortex-probe-rp2350-wcet-"));
+    try {
+        // 1. Default cortex-probe firmware (without any module)
+        const elfPath = buildCoreFirmwareElf(workDir);
+        const parsed = wcet.parseElf32(fs.readFileSync(elfPath));
+        const readElf16 = (addr) => {
+            for (const seg of parsed.segments) {
+                if (addr >= seg.addr && addr + 2 <= seg.addr + seg.data.length) {
+                    return seg.data.readUInt16LE(addr - seg.addr);
+                }
+            }
+            return null;
+        };
+        const textEnd = Math.max(...parsed.segments.map((s) => s.addr + s.data.length));
+        const elfStub = (textEnd + 3) & ~3;
+        const elfRange = { start: 0x20000000, end: elfStub + 4 };
+
+        const coreSpec = [
+            { name: "probe_receive", silKey: "wire_receive_64b", priority: 1, periodMs: 2, loopCap: 80 },
+            { name: "probe_dispatch", silKey: "dispatch_cmd_capabilities", priority: 2, periodMs: 2, loopCap: 18 },
+            { name: "probe_encode", silKey: "wire_encode_64b", priority: 3, periodMs: 2, loopCap: 80 },
+            { name: "probe_crc32", silKey: "wire_crc32_256b", priority: 4, periodMs: 2, loopCap: 256 },
+        ];
+
+        const defaultTasks = [];
+        for (const item of coreSpec) {
+            const sym = parsed.symbols.find((s) => s.name === item.name);
+            assert.ok(sym, `Missing symbol ${item.name}`);
+            const solved = solveBoundedFunction(
+                readElf16, sym.addr & ~1, elfRange, sramTiming, parsed.symbols, item.loopCap, elfStub,
+            );
+            const silCyc = calibration.defaultFirmwareSiliconCycles[item.silKey];
+            assert.ok(
+                Number.isFinite(solved.wcetCycles),
+                `${item.name} WCET must be finite (reasons: ${JSON.stringify(solved.unresolvedReasons)})`,
+            );
+            assert.ok(
+                solved.wcetCycles >= silCyc,
+                `${item.name} WCET underestimation: wcet=${solved.wcetCycles} < silicon=${silCyc}`,
+            );
+            defaultTasks.push({
+                id: item.name,
+                priority: item.priority,
+                wcetCycles: solved.wcetCycles,
+                periodCycles: item.periodMs * CYCLES_PER_MS,
+                deadlineCycles: item.periodMs * CYCLES_PER_MS,
+            });
+        }
+
+        const defaultRta = wcet.computeResponseTimeAnalysis(defaultTasks);
+        const defaultUtilPct = defaultRta.at(-1).utilizationPct;
+        assert.ok(defaultRta.length === defaultTasks.length);
+        for (const task of defaultRta) {
+            assert.equal(task.schedulable, true, `Default task ${task.id} missed deadline (${task.responseCycles} > ${task.deadlineCycles})`);
+            assert.equal(task.rtaStatus, "verified", `Default task ${task.id} RTA not verified`);
+            assert.ok(task.responseCycles <= task.deadlineCycles);
+        }
+        assert.ok(defaultUtilPct < 100, `Default utilization >= 100%: ${defaultUtilPct}%`);
+
+        // 2. All 16 HIL modules: build, replay in cortex-emu WASM, verify silicon-calibrated WCET, and run RTA
+        const exampleNames = fs.readdirSync(EXAMPLES_DIR)
+            .filter((f) => f.endsWith(".json"))
+            .map((f) => f.replace(/\.json$/, ""))
+            .sort();
+        assert.equal(exampleNames.length, 16, "Expected all 16 example HIL modules");
+
+        const wasm = fs.readFileSync(WASM_PATH);
+        const moduleTasks = [];
+        // Tight per-loop upper bounds for multi-loop modules (e.g. controller/mirror inner channel loops)
+        const loopCapByModule = { controller: 8, mirror: 8, edges: 16, registers: 16, uart: 16 };
+
+        for (let idx = 0; idx < exampleNames.length; idx++) {
+            const name = exampleNames[idx];
+            const configPath = path.join(EXAMPLES_DIR, `${name}.json`);
+            const outPath = path.join(workDir, `${name}.bin`);
+            buildModule(configPath, outPath, MODULE_LOAD_ADDR);
+
+            const image = fs.readFileSync(outPath);
+            const schema = parseMacroV3(image);
+            const header = image.readUInt32LE(60);
+            const code = image.subarray(header, header + schema.codeBytes);
+            const base = schema.loadAddress;
+            const stubAddr = (base + code.length + 3) & ~3;
+            const readMod16 = (addr) =>
+                addr >= base && addr + 2 <= base + code.length ? code.readUInt16LE(addr - base) : null;
+
+            const loopCap = loopCapByModule[name] ?? 32;
+            const solved = solveBoundedFunction(
+                readMod16, base, { start: base, end: stubAddr + 4 }, sramTiming, [], loopCap, stubAddr,
+            );
+            const sil = calibration.modulesSiliconCycles[name];
+            assert.ok(sil, `Missing silicon calibration record for module ${name}`);
+            assert.ok(Number.isFinite(solved.wcetCycles), `Module ${name} WCET must be finite`);
+            assert.ok(
+                solved.wcetCycles >= sil.maxStepCycles,
+                `Module ${name} WCET underestimation: wcet=${solved.wcetCycles} < silicon=${sil.maxStepCycles}`,
+            );
+
+            // Replay 4 ticks in cortex-emu WASM to verify zero faults and deterministic execution
+            const inputMask = schema.endpointDirections.reduce(
+                (mask, dir, i) => mask | (dir === "input" ? 1 << i : 0),
+                0,
+            );
+            const trace = Array.from({ length: 4 }, (_, step) => ({ inputs: step & 1 ? inputMask : 0 }));
+            const parameters = Object.fromEntries(schema.parameters.map((p) => [p.name, p.default ?? p.min ?? 0]));
+            const replay = await replayModule({
+                wasm,
+                image,
+                periodUs: schema.minPeriodUs || 1000,
+                parameters,
+                trace,
+            });
+            assert.equal(replay.frames.length, 4, `Module ${name} replay did not complete 4 ticks`);
+
+            // Individual RTA (single-core Rate-Monotonic): real-time HIL module tick (priority 0)
+            // preempts 2 ms USB protocol tasks (priority 1..4).
+            const periodUs = Math.max(schema.minPeriodUs || 1000, solved.wcetCycles > 50_000 ? 2000 : 1000);
+            const periodCycles = periodUs * (CLOCK_HZ / 1_000_000);
+            const modTask = {
+                id: `module:${name}`,
+                priority: periodUs <= 1000 ? 0 : 5,
+                wcetCycles: solved.wcetCycles,
+                periodCycles,
+                deadlineCycles: periodCycles,
+            };
+            const singleModRta = wcet.computeResponseTimeAnalysis([...defaultTasks, modTask]);
+            for (const task of singleModRta) {
+                assert.equal(
+                    task.schedulable,
+                    true,
+                    `Default firmware + module:${name} failed RTA on ${task.id} (wcet=${solved.wcetCycles}, resp=${task.responseCycles}, deadline=${task.deadlineCycles})`,
+                );
+            }
+
+            // Combined all-16-modules multi-rate stress schedule alongside default cortex-probe firmware
+            const combinedPeriodMs = solved.wcetCycles > 10_000 ? 100 : 5;
+            moduleTasks.push({
+                id: `module:${name}`,
+                priority: 10 + idx,
+                wcetCycles: solved.wcetCycles,
+                periodCycles: combinedPeriodMs * CYCLES_PER_MS,
+                deadlineCycles: combinedPeriodMs * CYCLES_PER_MS,
+            });
+        }
+
+        // 3. Combined RTA: default cortex-probe firmware + ALL 16 HIL modules included together
+        const combinedRta = wcet.computeResponseTimeAnalysis([...defaultTasks, ...moduleTasks]);
+        const combinedUtilPct = combinedRta.at(-1).utilizationPct;
+        assert.equal(combinedRta.length, defaultTasks.length + 16);
+        for (const task of combinedRta) {
+            assert.equal(
+                task.schedulable,
+                true,
+                `Combined task ${task.id} missed deadline (resp=${task.responseCycles}, deadline=${task.deadlineCycles}, util=${combinedUtilPct.toFixed(1)}%)`,
+            );
+            assert.equal(task.rtaStatus, "verified");
+            assert.ok(task.responseCycles <= task.deadlineCycles);
+        }
+        assert.ok(combinedUtilPct < 100, `Combined utilization >= 100%: ${combinedUtilPct.toFixed(1)}%`);
+    } finally {
+        fs.rmSync(workDir, { recursive: true, force: true });
+    }
+});

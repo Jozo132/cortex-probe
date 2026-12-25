@@ -204,9 +204,10 @@
             "transfer": ["observed", "SWD v2 Dormant-to-SWD line selection and AHB5-AP block transfers"],
             "runControl": ["observed", "Dual-core halt/resume on ARM Core 0+1 (DHCSR/DCRSR)"],
             "registers": ["observed", "ARM Core 0/1 SP/PC/xPSR/CONTROL, MSPLIM, MSP_NS, SAU, and PMSAv8 MPU"],
-            "memory": ["observed", "Verified SRAM upload and 186 calibration/held-out ARM observations plus TrustZone/PLL/AF checks"],
-            "reset": ["observed", "Core 0 VC_CORERESET+SYSRESETREQ and Core 1 PSM.FRCE_OFF"],
-            "release": ["observed", "Verified passive probe pins (outputs: 0) and released SWD lease"]
+            "memory": ["observed", "Verified SRAM/XIP QSPI (12/150 MHz) and 186 calibration/held-out ARM observations plus TrustZone/RCP/PLL/AF and cortex-probe + 16-module 150 MHz silicon benchmarks"],
+            "reset": ["observed", "Core 0 VC_CORERESET+SYSRESETREQ, Core 1 PSM.FRCE_OFF, and heterogeneous ARCHSEL=0x2 (Core 0 ARM + Core 1 Hazard3)"],
+            "release": ["observed", "Verified passive probe pins (outputs: 0) and released SWD lease"],
+            "wireTiming": ["observed", "PIO/DMA hardware-timestamped capture at 1.0 MHz (1.0 us resolution, 0 overflow): target PWM3A 120 kHz (8-9 us period) and GPOUT0 (54 us half-period, 0-tick jitter)"]
           }
         },
         {

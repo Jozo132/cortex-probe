@@ -1,0 +1,73 @@
+{
+  "schema": "cortex-probe-rp2350-firmware-wcet-rta-v1",
+  "device": "rp2350a",
+  "silicon": "RP2350A Rev A2 (CHIP_ID=0x20004927, CPUID=0x411fd210, DPIDR=0x4c013477)",
+  "probe": "rp2350a-blackpill (blackpill-connected)",
+  "clockHz": 150000000,
+  "timingCalibration": {
+    "xipFlash12MHz": {
+      "cached8WordsCycles": 11,
+      "uncached8WordsCycles": 289,
+      "sram8WordsCycles": 12
+    },
+    "xipFlash150MHz": {
+      "qmiClkdiv": 2,
+      "cached8WordsCycles": 11,
+      "uncached8WordsCycles": 203,
+      "cacheMissPenaltyPerWordCycles": 25,
+      "sram8WordsCycles": 12
+    },
+    "rcpCp7": {
+      "saltNoDelayCycles": 3,
+      "canaryNoDelayCycles": 3,
+      "canaryDelaySampleCycles": 20,
+      "deterministicCanaryMatch": true
+    },
+    "heterogeneousDualCore": {
+      "archsel": "0x2",
+      "archselStatus": "0x2",
+      "core0ArmCpuid": "0x411fd210",
+      "hart1Dmstatus": "0x4c03a2",
+      "hart1AllHalted": true
+    },
+    "wireTimingPioDma": {
+      "sampleHz": 1000000,
+      "clockHz": 150000000,
+      "divisor256": 19200,
+      "samples": 256,
+      "overflow": false,
+      "pwm3a120kHzMeasuredPeriodUs": [8, 9],
+      "gpout0HalfPeriodUs": 54,
+      "gpout0JitterTicks": 0
+    }
+  },
+  "defaultFirmwareSiliconCycles": {
+    "dispatch_cmd_info": 136,
+    "dispatch_cmd_capabilities": 6828,
+    "dispatch_cmd_echo_64b": 144,
+    "dispatch_cmd_authorize": 152,
+    "dispatch_cmd_keepalive": 170,
+    "dispatch_cmd_release": 4919,
+    "wire_encode_64b": 2485,
+    "wire_receive_64b": 5691,
+    "wire_crc32_256b": 3656
+  },
+  "modulesSiliconCycles": {
+    "axis": { "codeBytes": 996, "periodUs": 1000, "initCycles": 39, "startCycles": 36, "maxStepCycles": 232, "stopCycles": 37 },
+    "controller": { "codeBytes": 2568, "periodUs": 1000, "initCycles": 35, "startCycles": 32, "maxStepCycles": 90, "stopCycles": 33 },
+    "counter": { "codeBytes": 72, "periodUs": 1000, "initCycles": 22, "startCycles": 19, "maxStepCycles": 50, "stopCycles": 20 },
+    "digital": { "codeBytes": 276, "periodUs": 1000, "initCycles": 27, "startCycles": 24, "maxStepCycles": 130, "stopCycles": 25 },
+    "edges": { "codeBytes": 268, "periodUs": 1000, "initCycles": 33, "startCycles": 30, "maxStepCycles": 46, "stopCycles": 31 },
+    "encoder": { "codeBytes": 1152, "periodUs": 1000, "initCycles": 35, "startCycles": 27, "maxStepCycles": 201, "stopCycles": 29 },
+    "heater": { "codeBytes": 228, "periodUs": 1000, "initCycles": 26, "startCycles": 23, "maxStepCycles": 97, "stopCycles": 24 },
+    "mirror": { "codeBytes": 3716, "periodUs": 1000, "initCycles": 49, "startCycles": 41, "maxStepCycles": 11481, "stopCycles": 42 },
+    "motor": { "codeBytes": 1468, "periodUs": 1000, "initCycles": 38, "startCycles": 35, "maxStepCycles": 509, "stopCycles": 36 },
+    "pwm": { "codeBytes": 54, "periodUs": 1000, "initCycles": 18, "startCycles": 15, "maxStepCycles": 39, "stopCycles": 16 },
+    "registers": { "codeBytes": 140, "periodUs": 1000, "initCycles": 29, "startCycles": 26, "maxStepCycles": 47, "stopCycles": 27 },
+    "regulator": { "codeBytes": 272, "periodUs": 1000, "initCycles": 27, "startCycles": 24, "maxStepCycles": 132, "stopCycles": 25 },
+    "spi": { "codeBytes": 106, "periodUs": 1000, "initCycles": 22, "startCycles": 19, "maxStepCycles": 68, "stopCycles": 20 },
+    "stepper": { "codeBytes": 1608, "periodUs": 1000, "initCycles": 35, "startCycles": 32, "maxStepCycles": 338, "stopCycles": 33 },
+    "thermal": { "codeBytes": 1164, "periodUs": 1000, "initCycles": 36, "startCycles": 30, "maxStepCycles": 228, "stopCycles": 31 },
+    "uart": { "codeBytes": 112, "periodUs": 1000, "initCycles": 25, "startCycles": 21, "maxStepCycles": 35, "stopCycles": 23 }
+  }
+}

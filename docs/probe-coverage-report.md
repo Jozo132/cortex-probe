@@ -20,7 +20,7 @@ Requested clock rates and host latency belong in functional results. Electrical 
 | [N76E003AT20 · Native Nuvoton OCD via Master CDC](#master-nuvoton-ocd-n76e003at20-expanded) | Observed | Observed | Observed | Observed | Limited | N/E | N/E | Open | Observed | Limited |
 | [STM32F103C8 · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-profile-a-f103) | Observed | Observed | Limited | Limited | Observed | N/E | Limited | Limited | Observed | Open |
 | [MM32F0010 · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-isolated-mm32) | Observed | Limited | Limited | Open | Observed | N/E | Limited | Limited | Open | Open |
-| [RP2350A · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-rp2350a-arm-riscv) | Observed | Observed | Observed | Observed | Observed | N/E | Open | Observed | Observed | Open |
+| [RP2350A · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-rp2350a-arm-riscv) | Observed | Observed | Observed | Observed | Observed | N/E | Open | Observed | Observed | Observed |
 | [RP2350 (Hazard3) · Arm SWD via Master CDC and host SWD memory/programmer](#master-swd-rp2350-rv-hazard3) | Observed | Observed | Observed | Observed | Observed | N/E | Open | Observed | Observed | Open |
 | [STM32F103C8 · Arm SWD via CMSIS-DAP v2 with OpenOCD and GDB](#dap-swd-profile-a-f103) | Observed | Observed | Observed | Observed | Observed | Observed | Limited | Limited | Observed | Open |
 | [STM32F103C8 · JTAG via Master CDC raw TAP scans](#master-jtag-profile-a2-f103) | Limited | Limited | N/E | N/E | N/E | N/E | N/E | N/E | Observed | Open |
@@ -163,9 +163,10 @@ Mocked DP/AP transfers, retry and lease checks, host memory writes and programme
 - **Protocol transfers or TAP scans** · Observed. SWD v2 Dormant-to-SWD line selection and AHB5-AP block transfers
 - **Halt, resume and step** · Observed. Dual-core halt/resume on ARM Core 0+1 (DHCSR/DCRSR)
 - **Core registers** · Observed. ARM Core 0/1 SP/PC/xPSR/CONTROL, MSPLIM, MSP_NS, SAU, and PMSAv8 MPU
-- **Target memory** · Observed. Verified SRAM upload and 186 calibration/held-out ARM observations plus TrustZone/PLL/AF checks
-- **Target reset** · Observed. Core 0 VC_CORERESET+SYSRESETREQ and Core 1 PSM.FRCE_OFF
+- **Target memory** · Observed. Verified SRAM/XIP QSPI (12/150 MHz) and 186 calibration/held-out ARM observations plus TrustZone/RCP/PLL/AF and cortex-probe + 16-module 150 MHz silicon benchmarks
+- **Target reset** · Observed. Core 0 VC_CORERESET+SYSRESETREQ, Core 1 PSM.FRCE_OFF, and heterogeneous ARCHSEL=0x2 (Core 0 ARM + Core 1 Hazard3)
 - **Release and reconnect** · Observed. Verified passive probe pins (outputs: 0) and released SWD lease
+- **Electrical timing** · Observed. PIO/DMA hardware-timestamped capture at 1.0 MHz (1.0 us resolution, 0 overflow): target PWM3A 120 kHz (8-9 us period) and GPOUT0 (54 us half-period, 0-tick jitter)
 
 <a id="master-swd-rp2350-rv-hazard3"></a>
 #### RP2350 (Hazard3) · RP2350A Rev A2 target in Hazard3 RISC-V mode (ARCHSEL=0x3), ADIv6 APB-AP 0xa000 on GP16/GP17
