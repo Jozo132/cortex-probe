@@ -1,0 +1,90 @@
+# STM32F103C8 SRAM peripheral campaign
+
+Profile A2, 2026-12-25. [Physical observations](../evidence/stm32f103/peripheral-sram-20261225.json)
+and [offline test](../host/tests/f103-peripheral-sram.test.js). The test builds
+[the SRAM image](../targets/stm32f103c8/experiments/peripheral-sram.c)
+with Arm GCC 13.2.1, verifies the binary digest before using PC annotations,
+and runs the linked ELF in the pinned emulator.
+
+```sh
+(cd tools/cortex-emu && CLANG=/usr/bin/clang WASM_LD=/usr/bin/wasm-ld node scripts/build.js)
+node --test host/tests/f103-peripheral-sram.test.js
+```
+
+Check for one passing test and zero skips. Other compiler versions require a
+new image digest and review of each loop header against the disassembly.
+
+## Physical procedure
+
+Follow the [bench runbook](hardware-testing-runbook.md). Use Master SWD on
+GP16/17, unchanged A2 runtime policy, passive probe data pins and the UID
+in the evidence. The target reported 128 KiB. Only the first 64 KiB was
+used. No backup or firmware restoration was performed.
+
+1. Reset under vector catch, clear catch, verify reset clock settings and
+   load the word-aligned SRAM binary at `0x20000000` with readback.
+2. Zero 512 bytes at `0x20003000`. Smoke with this mailbox first. For the
+   programming case only, verify all 1024 bytes at `0x0800fc00` are erased
+   and write that page address to mailbox word 3. This authorizes one
+   halfword program followed by a page erase. Never use a populated page.
+3. Set VTOR to the SRAM base, load SP and PC from the vectors, set Thumb
+   state and resume. The target enables no GPIO outputs. Wait 10 ms for
+   smoke or 60 ms for the programming case, then poll word 0 for
+   `0xf103a203` up to 20 times at 5 ms intervals. Halt on timeout.
+4. Read the mailbox and verify the full erased page and controller lock
+   after programming. Check passive data pins, release SWD and leave the
+   target executing the SRAM idle loop. The next reset boots installed Flash.
+
+Words 4–67 contain 16 frames ordered by CPHA, CPOL, LSBFIRST and DFF
+from low to high mode bits. Words 68–99 cover ADC2 sample time codes 0–7.
+Each group contains status, elapsed cycles, data and status after reading.
+Words 100–106 cover Flash, 108–112 SPI2 DMA, and 116–122 simultaneous ADC.
+The digest covers 85 little-endian words after excluding DWT deltas and
+uncontrolled analog codes. Check ADC2 against the upper half of ADC1 DR
+separately. Floating MISO read zero in this campaign. No serial bit value
+or voltage accuracy is qualified.
+
+## Results and limits
+
+Six runs (three initial and three held out) had identical status and DWT
+windows. A separate smoke and programming confirmation reproduced the
+applicable checks. Native and WASM agreed on all 123 words using identical
+synthetic inputs. [Timing comparison](../tools/cortex-emu/docs/stm32f103-timing.md)
+records the differences. No pin stream was captured. The DWT windows fit
+in 32 bits and include software polling overhead.
+
+| Routine | Calls | Maximum emulated routine cycles | Conditional bound per call |
+| --- | ---: | ---: | ---: |
+| SPI2 frame | 16 | 338 | 4341 |
+| SPI2 DMA | 1 | 366 | 4638 |
+| ADC2 sample | 8 | 561 | 4207 |
+| ADC pair | 1 | 1112 | 35651 |
+| Flash test | 1 | 320699 | 3163945 |
+
+WCET includes the documented poll limits. The RTA regression groups calls
+by routine, releases the five groups synchronously at an assumed common
+period and uses fixed priorities in table order. Its conditional minimum
+common period is 3,307,346 cycles. This synthetic boundary excludes startup,
+interrupts, external blocking and scheduler overhead. Real task release
+periods, deadlines and interference are unknown. No deployed schedule or
+absolute peripheral timing is qualified.
+
+## Next captures before wiring changes
+
+Keep the pin map fixed. Use isolated SRAM cases and fresh held-out inputs.
+Retain only compact observations tied to the exact image and conditions.
+
+| Case | Stimulus | Required observation |
+| --- | --- | --- |
+| SPI2 | Sweep APB1 /1, /2, /4 and BR, queue two frames, with and without DMA contention | Timestamp TXE, RXNE, BSY, IRQ36, DMA TC and DR/SR overrun clearing separately |
+| ADC2 | Vary ADCPRE, scan lengths, TIM3 trigger and simultaneous mode | Capture calibration latency, EOC, IRQ18, DMA publication and trigger-to-completion intervals |
+| Flash | Repeat scratch-page operations from SRAM with HSI enabled at qualified HCLK settings | Bracket BSY with last-busy and first-ready DWT samples, check EOP and IRQ4. Retain datasheet limits |
+| Thumb-2 | Seeded instruction families missing from the decoder inventory | Compare registers, flags, memory, faults and DWT deltas with an independent oracle |
+| IWDG and WWDG | Separate refresh-window runs with retained reset markers | Record counter, early interrupt and RCC reset cause. Run reset cases separately from Flash |
+| PWR and CAN1 | Sleep and internal CAN loopback without enabling output pins | Capture wake source and latency, mailbox, FIFO, filtering and IRQ state. Defer standby and external bus tests |
+
+Require bounded completion, measured uncertainty and no unexplained
+underestimates in the intended timing envelope before changing wiring.
+Classify intervals crossing an acceptance threshold as inconclusive.
+Recheck WCET and fixed-priority RTA against the intended workload with
+explicit release, blocking and deadline assumptions.
