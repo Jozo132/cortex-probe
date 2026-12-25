@@ -116,8 +116,12 @@ export class SwdMemory {
             await this.transfer(true, true, 12);
             this.accessPortId = await this.transfer(false, true, 12);
             const apType = this.accessPortId & 15;
-            if (!this.accessPortId || this.accessPortId === 0xffffffff || (apType !== 1 && !(this.adiv6 && apType === 8)))
+            if (!this.accessPortId || this.accessPortId === 0xffffffff || (apType !== 1 && !(this.adiv6 && (apType === 8 || apType === 6))))
                 throw new Error("Unsupported memory access port ID");
+            if (this.adiv6 && apType === 6) {
+                this.wordCsw = 0x80000002;
+                this.halfwordCsw = 0x80000001;
+            }
             await this.transfer(false, false, 8, this.apSelectBase);
         } catch (error) {
             try { await this.close(); }

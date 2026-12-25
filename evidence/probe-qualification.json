@@ -191,6 +191,40 @@
             "flash": ["limited", "Scratch-page program and erase observed"],
             "reset": ["limited", "SWD recovery from software lockup"]
           }
+        },
+        {
+          "id": "rp2350a-arm-riscv",
+          "target": "rp2350a",
+          "fixture": "RP2350A Rev A2 target, ADIv6 SWD v2 on GP16/GP17, passive 16-pad GPIO map",
+          "build": "runtime-ci",
+          "date": "2026-12-25",
+          "report": "evidence/rp2350/arm-riscv-multicore-calibration.md",
+          "results": {
+            "attach": ["observed", "ADIv6 DPv3 DPIDR 0x4c013477; Core 0/1 AHB5-AP 0x34770008 (CPUID 0x411fd210)"],
+            "transfer": ["observed", "SWD v2 Dormant-to-SWD line selection and AHB5-AP block transfers"],
+            "runControl": ["observed", "Dual-core halt/resume on ARM Core 0+1 (DHCSR/DCRSR)"],
+            "registers": ["observed", "ARM Core 0/1 SP/PC/xPSR/CONTROL, MSPLIM, MSP_NS, SAU, and PMSAv8 MPU"],
+            "memory": ["observed", "Verified SRAM upload and 186 calibration/held-out ARM observations plus TrustZone/PLL/AF checks"],
+            "reset": ["observed", "Core 0 VC_CORERESET+SYSRESETREQ and Core 1 PSM.FRCE_OFF"],
+            "release": ["observed", "Verified passive probe pins (outputs: 0) and released SWD lease"]
+          }
+        },
+        {
+          "id": "rp2350-rv-hazard3",
+          "target": "rp2350-rv",
+          "fixture": "RP2350A Rev A2 target in Hazard3 RISC-V mode (ARCHSEL=0x3), ADIv6 APB-AP 0xa000 on GP16/GP17",
+          "build": "runtime-ci",
+          "date": "2026-12-25",
+          "report": "evidence/rp2350/arm-riscv-multicore-calibration.md",
+          "results": {
+            "attach": ["observed", "ADIv6 DPv3 DPIDR 0x4c013477; RISC-V DM APB-AP 0x24770006 (Hazard3 misa 0x40901105, marchid 0x1b, mimpid 0x86fc4e3f)"],
+            "transfer": ["observed", "RISC-V DM System Bus Access (sbcs 0x20000407) auto-increment block transfers and progbuf CSR access"],
+            "runControl": ["observed", "Dual-core halt/resume on Hazard3 Hart 0+1 (dmcontrol/setresethaltreq)"],
+            "registers": ["observed", "Hazard3 Hart 0/1 CSRs (misa/marchid/mimpid/mhartid/dpc/mstatus/mie/mcycle)"],
+            "memory": ["observed", "Verified SRAM upload and 192 calibration/held-out Hazard3 dual-core observations"],
+            "reset": ["observed", "OTP.ARCHSEL (0x40120158) + WATCHDOG PROC_COLD ARM<->RISC-V dual-core switch and restoration"],
+            "release": ["observed", "Restored ARM dual-core mode, verified passive probe pins (outputs: 0) and released SWD lease"]
+          }
         }
       ]
     },

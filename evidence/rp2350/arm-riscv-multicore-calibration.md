@@ -1,0 +1,51 @@
+# RP2350A ARM Cortex-M33 & RISC-V Hazard3 Dual-Core Calibration Record
+
+## Bench setup
+
+- **Probe**: `rp2350a-blackpill` (`blackpill-connected`, serial `CF6088FCDF03D1A3`), fixture policy `host/targets/rp2350-target-gpio.json` (`protocol: "arm"`, `dataPin: 16`, `clockPin: 17`, `outputs: 0`, `pinout: "rp2350a-qfn60-gpio"`).
+- **Target**: RP2350A Rev A2 (`SYSINFO.CHIP_ID = 0x20004927`, `DPIDR = 0x4c013477`).
+- **Debug Access Ports (ADIv6 DPv3)**:
+  - `0x2000` (`APIDR = 0x34770008`): Cortex-M33 Core 0 AHB5-AP (`CPUID = 0x411fd210`)
+  - `0x4000` (`APIDR = 0x34770008`): Cortex-M33 Core 1 AHB5-AP (`CPUID = 0x411fd210`)
+  - `0xa000` (`APIDR = 0x24770006`): APB-AP for RISC-V Debug Module (`sbcs = 0x20000407`, System Bus Access + Hart 0/1 progbuf; Hazard3 `misa = 0x40901105`, `marchid = 0x1b`, `mimpid = 0x86fc4e3f`)
+- **Architecture switching**: Runtime `OTP.ARCHSEL` (`0x40120158`) + `PSM.WDSEL = PROC_COLD|PROC0|PROC1` (`0x01c00000`) + `WATCHDOG.CTRL.TRIGGER` (`0x80000000`), with RISC-V DM `setresethaltreq` to halt both Hazard3 harts prior to Bootrom auto-arch selection, and clean restoration to ARM dual-core (`ARCHSEL = 0x0`).
+- **Clock**: 12.000 MHz XOSC (`CLK_REF = XOSC`, `CLK_SYS = CLK_REF`, `CLK_PERI = clk_sys`, `CLK_HSTX = clk_sys`, `CLK_ADC = XOSC`).
+
+## ARM Cortex-M33 Dual-Core Qualification (186 observations, 3 cal + 3 held-out seeds)
+
+Fixture: `tools/cortex-emu/tests/hardware/rp2350a-timing-qualification.json` (source: `rp2350a_timing_qual.c`, `arm-none-eabi-gcc 13.2.1 -mcpu=cortex-m33 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard -O2`).
+
+| Category | Silicon observation (seed `0x11112222`) | Notes |
+| --- | --- | --- |
+| CPU ALU / MUL / UDIV | 8x `ADDS`: 13 cyc; 8x `MULS`: 19 cyc; 8x `UDIV`: 83 cyc | 1 cyc/ALU, ~10 cyc/UDIV |
+| Branches & Calls | 8x taken `BEQ`: 24 cyc; 8x not-taken `BEQ`: 9 cyc; 8x `BL+BX LR`: 46 cyc | +1 cyc taken branch penalty |
+| DSP & FPv5-SP-D16 | 8x DSP (`SADD16/QADD/SSAT/USAD8/MLA`): 19 cyc (`0x255024b`); 8x `VADD/VMUL/VFMA`: 21 cyc (`0x427dc000`); 4x `VDIV`+4x `VSQRT`: 109 cyc | Exact IEEE-754 & DSP bit agreement |
+| Memory & Bus | 8x SRAM `LDR`: 13 cyc; 8x `STR`: 15 cyc; 8x SIO: 12 cyc; 8x APB (`TIMER0 TIMELR`): 28 cyc | 0-WS SRAM/SIO, +2 WS APB |
+| NVIC & Exceptions | Single `NVIC_STIR`: 40 cyc; tail-chained IRQ0->IRQ1: 62 cyc; nested IRQ0->IRQ1: 97 cyc; FP-active `EXC_RETURN`: 77 cyc | Hardware tail-chaining saves ~18 cyc; FP stacking +36 cyc |
+| M33 Protection | `MSPLIM` readback `0x20020000`; PMSAv8 MPU RO write -> `MemManage` fired (`0x10001`), protected word intact; TrustZone `SAU_TYPE = 8`, `TT` Secure (`0x4c0000`) vs NS (`0x3e0000`), `MSP_NS = 0x20020fc0`, `BLXNS` -> `ns_add_42(100) = 142` -> `FNC_RETURN` | Replayed identically in Cortex-emu |
+| Multicore (Core 0 + Core 1) | `SIO.CPUID` 0/1 & SIO FIFO XOR: PASS; Doorbell 0 IRQ26 on Core 1: PASS; Spinlock 7: 400/400; SRAM solo 310 vs contention 343 cyc (+10.6%) | Full dual-core replay in Cortex-emu |
+| DMA, PLLs, AFs & Peripherals | 256 B SRAM DMA: 127 cyc; `PLL_SYS` 150 MHz & `PLL_USB` 48 MHz lock (`0x3`); all 12/12 AF routes (`0xfff`); all 12/12 peripheral groups (`0xfff`): SHA256, TRNG, UART0/1, SPI0/1, I2C0/1, PWM, ADC, HSTX, PIO0–2, TIMER0/1, WDG+USB, SIO INTERP0 | 100% pass on silicon & Cortex-emu |
+
+## RISC-V Hazard3 Dual-Core Qualification (192 observations, 3 cal + 3 held-out seeds)
+
+Fixture: `tools/cortex-emu/tests/hardware/rp2350-rv-timing-qualification.json` (source: `rp2350_rv_timing_qual.c`, `clang --target=riscv32-unknown-elf -march=rv32imac_zicsr_zifencei_zba_zbb_zbs_zbkb_zcb_zcmp -mabi=ilp32 -O2`).
+
+| Category | Silicon observation (seed `0x11112222`) | Notes |
+| --- | --- | --- |
+| Identity & CSRs | `CHIP_ID = 0x20004927`, `misa = 0x40901105`, `marchid = 0x1b`, `mimpid = 0x86fc4e3f` | 0-delta match in Cortex-emu |
+| RV32I + M | 8x `add`: 9 cyc; 8x `mul`: 9 cyc; 8x `divu`: 153 cyc (all 6 seeds = constant 19 cyc/divu) | 0-cycle match in Cortex-emu |
+| Branches & Calls | 8x taken `beq`: 26 cyc; 8x not-taken `bne`: 9 cyc; 8x `jal+ret`: 42 cyc | +2 cyc taken branch penalty (3-stage pipeline) |
+| Bitmanip, Zcb, Atomics | 10x `Zba/Zbb/Zbs/Zbkb`: 13 cyc (`0x8d22239c`); 6x `Zcb`: 11 cyc (`0x8e41d876`); `A`-ext `AMOADD/AMOXOR/LR.W/SC.W`: 20 cyc (`0xf0a531`) | Exact bit & timing agreement |
+| Memory & Bus | 8x SRAM `lw`: 10 cyc; 8x `sw`: 11 cyc; 8x SIO: 10 cyc; 8x APB (`TIMER0 TIMELR`): 27 cyc | 0-WS SRAM/SIO, +2 WS APB |
+| Traps & Interrupts | `RISCV_SOFTIRQ` (MSIP): 85 cyc; `MTIME/MTIMECMP` (MTIP): 97 cyc; `Xh3irq` (`MEIEA`/`MEIFA`): 71 cyc; `ecall`: 68 cyc; summary `0x01010101` | All 4 trap sources verified |
+| Multicore (Hart 0 + Hart 1) | `mhartid=1`/`CPUID=1` & SIO FIFO XOR: PASS; Cross-hart `MSIP`: PASS; Spinlock 7: 400/400; Dual-core `AMOADD.W`: 400/400; SRAM solo 310 vs contention 337 cyc (+8.7%) | Full dual-core replay in Cortex-emu |
+| DMA & Peripherals | 256 B SRAM DMA: 120 cyc; All 12/12 peripheral groups (`0xfff`) | 100% pass on silicon & Cortex-emu |
+
+## WCET & RTA Calibration
+
+Both `rp2350a` (Cortex-M33) and `rp2350-rv` (Hazard3) in `tools/cortex-emu/scripts/wcet.cjs` are promoted from `datasheet-estimated` to `silicon-calibrated` with their measured SRAM/APB wait states, branch/call penalties, interrupt entry/exit latencies, and dual-core SRAM bus contention envelopes (`0.11` ARM / `0.09` Hazard3).
+
+## Restoration & Cleanup
+
+- Target restored to default ARM dual-core mode (`OTP.ARCHSEL = 0x0`, `CPUID = 0x411fd210` on Core 0 & Core 1).
+- Probe fixture remains `rp2350-target-gpio.json` with `outputs: 0` (passive capture pins) and SWD lease cleanly released.
