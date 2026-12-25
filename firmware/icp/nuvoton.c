@@ -434,8 +434,8 @@ static uint16_t configure(const uint8_t *bytes) {
 
 static uint16_t ocd_state(uint8_t *reply, uint32_t *size) {
     uint32_t state = ocd_read(0x70, 5);
-    // Bit 4 reports halted. The remaining bits are returned raw as the stop cause.
-    if (state > 0x1f || (state && !(state & 0x10))) return STATUS_ICP_NO_RESPONSE;
+    // Bit 4 reports halted. Lower bits report stop cause (halted) or low-power state (running).
+    if (state > 0x1f) return STATUS_ICP_NO_RESPONSE;
     reply[0] = (state & 0x10) != 0;
     uint32_t pc = reply[0] ? ocd_read(0x50, 20) : 0;
     if (pc > 0xffff) return STATUS_ICP_NO_RESPONSE;
