@@ -523,3 +523,24 @@ test("GDB/RSP handles 8051 8-bit/16-bit P and atomic G register writes and odd-a
         await server.close();
     }
 });
+
+test("parseSdccCdb resolves functions, global symbols, and C source lines", async () => {
+    const { parseSdccCdb } = await import("../src/debug/sdcc-cdb.js");
+    const sample = [
+        "M:main",
+        "S:G$g_counter$0_0$0({1}SC:U),E,0,0",
+        "S:G$x_buf$0_0$0({4}DA4d,SC:U),F,0,0",
+        "S:G$update_state$0_0$0({2}DF,SV:S),C,0,0",
+        "L:G$g_counter$0_0$0:8",
+        "L:G$x_buf$0_0$0:1",
+        "L:G$update_state$0$0:72",
+        "L:C$main.c$12$1_0$4:72",
+        "L:C$main.c$13$1_0$4:75",
+    ].join("\n");
+    const cdb = parseSdccCdb(sample);
+    assert.equal(cdb.functions.get("update_state"), 0x72);
+    assert.deepEqual(cdb.symbols.get("g_counter"), { name: "g_counter", size: 1, space: "DATA", address: 8 });
+    assert.deepEqual(cdb.symbols.get("x_buf"), { name: "x_buf", size: 4, space: "XDATA", address: 1 });
+    assert.equal(cdb.addressForLine("main.c", 13), 0x75);
+    assert.deepEqual(cdb.sourceForAddress(0x74), { file: "main.c", line: 12, address: 0x72 });
+});
