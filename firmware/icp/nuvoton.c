@@ -597,7 +597,12 @@ static uint16_t ocd_data_command(const probe_packet *request, uint8_t *reply, ui
 static uint16_t begin_ocd(probe_resources *resources, uint8_t config, uint8_t *reply, uint32_t *size) {
     if (!icp.unlocked || (config & 0x10)) return STATUS_DENIED;
     if (!claim_ocd_wire(resources)) return STATUS_CONFLICT;
-    ocd_prepare(0x76, 0, 8, true);
+    // Selector 0x76 is a host-driven setup write (1, 0x00, 11), matching Nu-Link bit-for-bit.
+    ocd_prefix(0x76, true);
+    ocd_send(1, 1);
+    ocd_send(0, 8);
+    ocd_send(3, 2);
+    ocd_finish();
     reset_level(true);
     if (!wait_reset_high()) return STATUS_ICP_NO_RESPONSE;
     busy_wait_us_32(7000);
@@ -608,9 +613,7 @@ static uint16_t begin_ocd(probe_resources *resources, uint8_t config, uint8_t *r
     send_bits(0x4dc303, 24, ENTRY_US);
     busy_wait_us_32(460);
     icp.ocd = true;
-    gpio_pull_down(icp.data);
-    // Qualify entry with a halted state and valid PC after the setup transaction.
-    if (ocd_run(8, false, true) == UINT32_MAX) return STATUS_ICP_NO_RESPONSE;
+    if (ocd_run(0, false, true) != 0) return STATUS_ICP_NO_RESPONSE;
     busy_wait_us_32(900);
     if (!ocd_control(0x033)) return STATUS_ICP_NO_RESPONSE;
     busy_wait_us_32(10);
