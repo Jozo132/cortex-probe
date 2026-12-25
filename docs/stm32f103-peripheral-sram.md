@@ -11,7 +11,7 @@ and runs the linked ELF in the pinned emulator.
 node --test host/tests/f103-peripheral-sram.test.js
 ```
 
-Check for three passing tests and zero skips. Other compiler versions require a
+Check for four passing tests and zero skips. Other compiler versions require a
 new image digest and review of each loop header against the disassembly.
 
 ## Physical procedure
@@ -109,3 +109,21 @@ underestimates in the intended timing envelope before changing wiring.
 Classify intervals crossing an acceptance threshold as inconclusive.
 Recheck WCET and fixed-priority RTA against the intended workload with
 explicit release, blocking and deadline assumptions.
+
+## CAN1 internal loopback
+
+The [CAN image](../targets/stm32f103c8/experiments/can-loopback.c) runs in
+silent loopback without GPIO routing. [Nine runs](../evidence/stm32f103/can-loopback-20261225.json)
+at APB1 /1, /2 and /4 matched all 64 non-timing words per run. These
+exercise three transmit mailboxes, standard and extended identifiers, a
+rejected ID, two 32-bit mask filters, both receive FIFOs, pending IRQs,
+overrun, release order and reset. List mode and locked FIFO are unit-tested.
+
+The original pre-transmission INAK wait timed out. An earlier APB1 /4 run
+also saw a transient count of two on the third send. The final image logs
+MSR, queues the first transmission, checks INAK again, and polls each FIFO
+count explicitly. Startup and precise FIFO publication timing remain open.
+The four DWT windows per run differ by up to 101 cycles. The conditional
+41,591-cycle frame routine bound covers those windows. The RTA test covers
+a single isolated frame job. No pin, external bus, error confinement or
+arbitration claims follow from internal loopback.

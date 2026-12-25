@@ -165,3 +165,34 @@ for (const image of latency.images) {
         }
     });
 }
+
+test("F103 silent CAN mailbox, filter, interrupt and FIFO silicon replay", async t => {
+    const can = JSON.parse(readFileSync(join(root, "evidence/stm32f103/can-loopback-20261225.json")));
+    const firmware = build(t, "can-loopback", can.sha256);
+    if (!firmware) return;
+    for (const { cfgr, cycles } of can.timing) {
+        let words;
+        const report = await wcet.analyzeFirmware({
+            mcu: "stm32f103c8", firmware, clockHz: 8000000, cycles: 100000, tickIntervalCycles: 100000,
+            loopBounds: { "0x2000010e": 2048 }, // wait_status
+            beforeRun(api, handle) { api.cortex_emu_write32(handle, 0x40021004, cfgr); },
+            onTick(api, handle) {
+                words = can.words.map((_, i) => api.cortex_emu_read32(handle, 0x20003000 + i * 4) >>> 0);
+            },
+        });
+        assert.equal(report.faults, 0);
+        const modeled = can.cycleIndices.map(i => words[i]);
+        for (const i of can.cycleIndices) words[i] = null;
+        assert.deepEqual(words, can.words);
+        const frame = report.routines.find(r => r.name === "frame");
+        assert.equal(frame.calls, 4);
+        assert.equal(frame.wcetClassification, "conditional-bound");
+        assert.ok(frame.hybridWcetCycles >= Math.max(...cycles, ...modeled, frame.measuredWcetCycles));
+        const task = { id: "frame", priority: 0, wcetCycles: frame.hybridWcetCycles,
+            wcetClassification: frame.wcetClassification, periodCycles: frame.hybridWcetCycles };
+        const [response] = wcet.computeResponseTimeAnalysis([task]);
+        assert.equal(response.rtaStatus, "conditional");
+        assert.equal(response.responseCycles, frame.hybridWcetCycles);
+        t.diagnostic(JSON.stringify({ cfgr, cycles, modeled, bound: frame.hybridWcetCycles }));
+    }
+});

@@ -1,0 +1,10 @@
+{
+  "fixtureRecord": "peripheral-sram-20261225.json",
+  "sha256": "4b7ad46f950613a5a68c50af182d6b2161ba0e3fda8cdfe52a09edc9d9c1b920",
+  "runsPerSetting": 3,
+  "timeouts": 0,
+  "diagnostics": ["Initial wait for INAK before the first TX timed out in three exploratory runs. The final image samples MSR then queues TX before waiting.", "An earlier APB1 /4 image read FIFO count 2 immediately after the third TX in all three runs. With explicit receive polling all four counts matched. Sub-poll publication order is unqualified."],
+  "cycleIndices": [9, 19, 29, 39],
+  "timing": [{"cfgr": 0, "cycles": [1442, 1624, 1358, 1372]}, {"cfgr": 1024, "cycles": [2923, 3243, 2699, 2731]}, {"cfgr": 1280, "cycles": [5871, 6431, 5371, 5411]}],
+  "words": [4043547139, 65538, 1034, 469762048, 1033, 1033, 9, 65538, 469762051, null, 1, 0, 1572864, 1679818752, 8, 1981044344, 309604880, 0, 469762816, null, 0, 1, 2621440, 152709948, 8, 456031556, 2135824684, 0, 469958656, null, 0, 0, 524288, 0, 0, 0, 0, 0, 469958656, null, 1, 0, 1572864, 1679818752, 8, 1981044344, 309604880, 0, 8, 469762051, 469762051, 469762051, 469762051, 1, 2, 11, 27, 1536, 1537, 1539, 18, 17, 16, 0, 1, 2, 11, 27]
+}
