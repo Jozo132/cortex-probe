@@ -51,6 +51,16 @@ bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint32_t outputs, const
         18, 19, 20, 0, 40, 41, 42, 43, 45, 46, 21, 22, 25, 26, 27, 28,
     };
     if (lease.controller || dio > 17 || clock > 17 || dio == clock || ((1u << dio | 1u << clock) & outputs)) return false;
+    if (!pads) {
+        for (unsigned channel = 0; channel < PINOUT_CHANNELS; ++channel) receiver_gpio[channel] = 0;
+        swdio_pin = dio;
+        swclk_pin = clock;
+        routed_outputs = outputs;
+        routed_policy = false;
+        open_harness_session = NULL;
+        open_harness_mask = 0;
+        return true;
+    }
     bool use_policy = receiver_policy_configured && !memcmp(pads, receiver_policy_pads, sizeof receiver_policy_pads);
     if (use_policy && (outputs & ~receiver_policy.channels)) return false;
     uint8_t resolved[PINOUT_CHANNELS] = {0};

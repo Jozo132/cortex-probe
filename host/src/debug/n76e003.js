@@ -202,3 +202,150 @@ export async function openN76e003Ocd(probe, { watchdogMs = 5000 } = {}) {
         },
     };
 }
+
+const N76E003_REGISTERS = [
+    { name: "pc", size: 16, type: "code_ptr" },
+    { name: "psw", size: 8 },
+    { name: "sp", size: 8, type: "data_ptr" },
+    { name: "b", size: 8 },
+    { name: "acc", size: 8 },
+    { name: "dpl", size: 8 },
+    { name: "dph", size: 8 },
+    ...Array.from({ length: 8 }, (_, index) => ({ name: `r${index}`, size: 8 })),
+];
+
+const N76E003_RAM_REGIONS = [
+    { space: "DATA", start: 0x10000, length: 128 },
+    { space: "IDATA", start: 0x10100, length: 256 },
+    { space: "XDATA", start: 0x20000, length: 768 },
+];
+
+export class N76e003Debug {
+    id = "n76e003";
+    architecture = "8051";
+    feature = "org.gnu.gdb.mcs51.cpu";
+    registers = N76E003_REGISTERS;
+    canDebug = true;
+    #ocd = null;
+    #open = true;
+
+    static async open(probe) {
+        const icp = await N76e003Icp.open(probe);
+        const target = new N76e003Debug(probe, icp);
+        await icp.close();
+        return target;
+    }
+
+    constructor(probe, icp) {
+        this.probe = probe;
+        this.part = icp.part;
+        this.company = icp.company;
+        this.configuration = Buffer.from(icp.configuration);
+        this.locked = icp.locked;
+        this.ocdEnabled = icp.ocdEnabled;
+        this.flash = icp.flash;
+        this.regions = icp.regions;
+        this.memoryMap = [
+            ...icp.memoryMap,
+            ...N76E003_RAM_REGIONS.map(({ start, length }) => ({ type: "ram", start, length })),
+        ];
+        this.memory = { readMemory: (address, count) => this.readMemory(address, count) };
+    }
+
+    #checkOpen() {
+        if (!this.#open) throw new Error("N76E003 debug session released");
+    }
+
+    async #ensureOcd() {
+        this.#checkOpen();
+        if (this.locked) throw new Error("N76E003 flash is locked");
+        if (!this.ocdEnabled) throw new Error("N76E003 OCD is disabled in CONFIG0");
+        if (!this.#ocd) this.#ocd = await openN76e003Ocd(this.probe, { watchdogMs: 30000 });
+        return this.#ocd;
+    }
+
+    async #releaseOcd() {
+        if (!this.#ocd) return;
+        const ocd = this.#ocd;
+        this.#ocd = null;
+        await ocd.close();
+    }
+
+    async #withIcp(fn) {
+        this.#checkOpen();
+        await this.#releaseOcd();
+        const icp = await N76e003Icp.open(this.probe);
+        try {
+            return await fn(icp);
+        } finally {
+            await icp.close();
+        }
+    }
+
+    async isHalted() {
+        return (await (await this.#ensureOcd()).state()).state === "halted";
+    }
+
+    async halt() { await (await this.#ensureOcd()).halt(); }
+    async step() { await (await this.#ensureOcd()).step(); }
+    async resume() { await (await this.#ensureOcd()).resume(); }
+
+    async readRegister(index) {
+        const reg = this.registers[index];
+        if (!reg) return null;
+        const regs = await (await this.#ensureOcd()).readRegisters();
+        return regs[reg.name];
+    }
+
+    async writeRegister(index, value) {
+        const reg = this.registers[index];
+        if (!reg || reg.name === "pc") throw new RangeError("N76E003 OCD cannot write PC directly");
+        await (await this.#ensureOcd()).writeRegister(reg.name, value);
+    }
+
+    async readMemory(address, count) {
+        if (inRange(address, count, 0, SIZE)) {
+            return this.#withIcp(icp => icp.readMemory(address, count));
+        }
+        for (const region of N76E003_RAM_REGIONS) {
+            if (inRange(address, count, region.start, region.length)) {
+                return (await this.#ensureOcd()).readMemory(region.space, address - region.start, count);
+            }
+        }
+        throw new RangeError("Invalid N76E003 memory range");
+    }
+
+    async writeMemory(address, bytes) {
+        for (const region of N76E003_RAM_REGIONS) {
+            if (inRange(address, bytes.length, region.start, region.length)) {
+                await (await this.#ensureOcd()).writeMemory(region.space, address - region.start, bytes);
+                return;
+            }
+        }
+        throw new RangeError("Invalid N76E003 writable RAM range");
+    }
+
+    async program(pages, options) {
+        await this.#withIcp(icp => icp.program(pages, options));
+    }
+
+    async configure(bytes) {
+        await this.#withIcp(icp => icp.configure(bytes));
+    }
+
+    async eraseAll() {
+        await this.#withIcp(icp => icp.eraseAll());
+    }
+
+    async reset({ halt = false } = {}) {
+        await this.#releaseOcd();
+        await this.probe.system.openDrainReset();
+        if (halt) await this.#ensureOcd();
+    }
+
+    async close() {
+        if (!this.#open) return;
+        this.#open = false;
+        await this.#releaseOcd();
+    }
+}

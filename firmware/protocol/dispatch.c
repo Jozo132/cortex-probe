@@ -170,6 +170,7 @@ static size_t fixture_snapshot(const probe_state *state, uint8_t *data) {
 
 static bool configure_fixture_routes(probe_state *state, const uint8_t *data, size_t size) {
     bool arm = data[1] == PROBE_DEBUG_ARM;
+    bool icp = data[1] == PROBE_DEBUG_NUVOTON_ICP;
     const uint8_t *pinout = data + 12;
     size_t policy_size = size - PROBE_FIXTURE_HEADER_BYTES;
     if (policy_size || state->set_receiver_policy) {
@@ -177,8 +178,8 @@ static bool configure_fixture_routes(probe_state *state, const uint8_t *data, si
             !state->set_receiver_policy(data + PROBE_FIXTURE_HEADER_BYTES, policy_size,
                                         pinout + PINOUT_NAME_BYTES)) return false;
     }
-    return state->pinout_routes(arm ? data[3] : 16, arm ? data[4] : 17,
-        probe_get32(data + 8), pinout + PINOUT_NAME_BYTES);
+    return state->pinout_routes(arm || icp ? data[3] : 16, arm || icp ? data[4] : 17,
+        probe_get32(data + 8), icp ? NULL : pinout + PINOUT_NAME_BYTES);
 }
 
 static uint16_t apply_fixture(probe_state *state, const uint8_t *data, size_t size, bool persist) {
@@ -226,7 +227,7 @@ static uint16_t apply_fixture(probe_state *state, const uint8_t *data, size_t si
             return STATUS_INVALID;
     } else if (protocol == PROBE_DEBUG_NUVOTON_ICP) {
         if (!state->icp_command || interfaces != PROBE_DEBUG_MASTER || dio > 17 || clock > 17 || reset > 17 || dio == clock ||
-            dio == reset || clock == reset || outputs || policy_size)
+            dio == reset || clock == reset || policy_size)
             return STATUS_INVALID;
     } else if (protocol != PROBE_DEBUG_NONE || interfaces || dio != PROBE_NO_PIN || clock != PROBE_NO_PIN || outputs || policy_size)
         return STATUS_INVALID;

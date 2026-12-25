@@ -54,13 +54,16 @@ export async function nativeDebugCommand(options, command, imagePath) {
         const target = await openDebugTarget(probe, { autoSwap });
         try {
             if (command === "debug-info") {
+                const isN76 = target.company !== undefined;
+                const canQueryHalt = target.canDebug !== false && (!isN76 || (!target.locked && target.ocdEnabled));
                 console.log(JSON.stringify({
                     target: target.id, part: `0x${target.part.toString(16)}`,
                     architecture: target.architecture,
                     ...(target.pinsSwapped ? { pinsSwapped: true } : {}),
-                    ...(target.canDebug === false ? { programmingMode: "ICP", company: `0x${target.company.toString(16)}`,
-                        configuration: target.configuration.toString("hex"), locked: target.locked, ocdEnabled: target.ocdEnabled } :
-                        { halted: await target.isHalted() }),
+                    ...(isN76 ? { programmingMode: "ICP", nativeOcd: target.canDebug !== false,
+                        company: `0x${target.company.toString(16)}`,
+                        configuration: target.configuration.toString("hex"), locked: target.locked, ocdEnabled: target.ocdEnabled } : {}),
+                    ...(canQueryHalt ? { halted: await target.isHalted() } : {}),
                     memory: target.memoryMap
                 }, null, 2));
                 return;
@@ -85,7 +88,7 @@ export async function nativeDebugCommand(options, command, imagePath) {
             process.once("SIGINT", cancel);
             process.once("SIGTERM", cancel);
             try {
-                if (target.canDebug !== false) await target.halt();
+                if (target.canDebug !== false && target.id !== "n76e003") await target.halt();
                 await target.program(pages, { signal: stop.signal });
                 stop.signal.throwIfAborted();
                 await target.reset();

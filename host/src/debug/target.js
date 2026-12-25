@@ -1,6 +1,6 @@
 import { Ch32v003Debug } from "./ch32v003.js";
 import { Stm32f103Debug } from "./stm32f103.js";
-import { N76e003Icp } from "./n76e003.js";
+import { N76e003Debug, N76e003Icp } from "./n76e003.js";
 import { ProbeError } from "../probe.js";
 
 export async function inspectDebugPolicy(probe) {
@@ -23,6 +23,7 @@ export async function inspectDebugPolicy(probe) {
             if (capabilities.swd) return { fixture, adapter: Stm32f103Debug };
             break;
         case "nuvoton-icp":
+            if (capabilities.nuvotonOcd) return { fixture, adapter: N76e003Debug };
             if (capabilities.nuvotonIcp) return { fixture, adapter: N76e003Icp, programmingOnly: true };
             break;
     }

@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { startGdbServer } from "../src/debug/rsp.js";
 import { inspectDebugPolicy, openDebugTarget } from "../src/debug/target.js";
 import { Stm32f103Debug } from "../src/debug/stm32f103.js";
-import { N76e003Icp, openN76e003Ocd } from "../src/debug/n76e003.js";
+import { N76e003Debug, N76e003Icp, openN76e003Ocd } from "../src/debug/n76e003.js";
 import { ProbeError } from "../src/probe.js";
 import { FLASH_BASE, FLASH_PAGE, imagePages, programFlash } from "../src/debug/flash.js";
 
@@ -82,6 +82,11 @@ test("native adapter selection follows Master fixture and runtime capabilities",
     const icp = await inspectDebugPolicy(probe);
     assert.equal(icp.adapter, N76e003Icp);
     assert.equal(icp.programmingOnly, true);
+    capabilities.nuvotonOcd = true;
+    const ocd = await inspectDebugPolicy(probe);
+    assert.equal(ocd.adapter, N76e003Debug);
+    assert.ok(!ocd.programmingOnly);
+    capabilities.nuvotonOcd = false;
     fixture.protocol = "arm";
     capabilities.swd = false;
     await assert.rejects(inspectDebugPolicy(probe), /No native debugger/);

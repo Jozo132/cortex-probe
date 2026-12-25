@@ -419,6 +419,19 @@ export class CortexProbe extends EventEmitter {
         setFixture: async fixture => {
             await this.request(0x0127, encodeFixture(fixture), { timeoutMs: 3000 });
         },
+        openHarnessGrant: async (mask, watchdogMs = 5000) => {
+            if (!Number.isInteger(mask) || mask < 1 || mask > 0x3ffff ||
+                !Number.isInteger(watchdogMs) || watchdogMs < 250 || watchdogMs > 30000) {
+                throw new RangeError("Invalid open-harness grant mask or watchdog");
+            }
+            const data = Buffer.alloc(8);
+            data.writeUInt32LE(mask, 0);
+            data.writeUInt32LE(watchdogMs, 4);
+            await this.request(0x012a, data);
+        },
+        releaseHarnessGrant: async () => {
+            await this.request(0x012a);
+        },
         getFixture: async () => decodeFixture(await this.request(0x0128)),
         /** @param {boolean} enabled @param {{ swapUart?: boolean }} [options] */
         setAutoSwap: async (enabled, { swapUart = false } = {}) => {
