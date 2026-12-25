@@ -47,8 +47,8 @@ size_t PROBE_TIME_CRITICAL(probe_encode)(const probe_packet *packet, uint8_t fra
     probe_put16(raw + 2, packet->command);
     probe_put32(raw + 4, packet->id);
     probe_put32(raw + 8, packet->size);
-    if (packet->size) {
-        memcpy(raw + 12, packet->payload, packet->size);
+    for (size_t i = 0; i < packet->size; ++i) {
+        ((volatile uint8_t *)raw)[12 + i] = packet->payload[i];
     }
     size_t body = 12 + packet->size;
     probe_put32(raw + body, probe_crc32(raw, body));
@@ -71,24 +71,32 @@ size_t PROBE_TIME_CRITICAL(probe_encode)(const probe_packet *packet, uint8_t fra
 }
 
 static size_t PROBE_TIME_CRITICAL(decode)(probe_rx *rx, size_t length) {
-    size_t offset = 0, used = 0;
-    while (offset < length) {
-        uint8_t code = rx->bytes[offset++];
-        size_t count = (size_t)code - 1;
-        if (!code || count > length - offset || count > sizeof(rx->raw) - used) {
+    size_t used = 0;
+    uint8_t remaining = 0;
+    bool insert_zero = false;
+    for (size_t offset = 0; offset < length; ++offset) {
+        uint8_t byte = rx->bytes[offset];
+        if (!byte) {
             return 0;
         }
-        memcpy(rx->raw + used, rx->bytes + offset, count);
-        offset += count;
-        used += count;
-        if (code != 255 && offset < length) {
+        if (!remaining) {
+            if (insert_zero) {
+                if (used == sizeof(rx->raw)) {
+                    return 0;
+                }
+                rx->raw[used++] = 0;
+            }
+            remaining = (uint8_t)(byte - 1u);
+            insert_zero = (byte != 255u);
+        } else {
             if (used == sizeof(rx->raw)) {
                 return 0;
             }
-            rx->raw[used++] = 0;
+            rx->raw[used++] = byte;
+            --remaining;
         }
     }
-    return used;
+    return remaining ? 0 : used;
 }
 
 probe_rx_result PROBE_TIME_CRITICAL(probe_receive)(probe_rx *rx, uint8_t byte, probe_packet *packet) {

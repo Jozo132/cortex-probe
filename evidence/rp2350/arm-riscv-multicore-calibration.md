@@ -58,7 +58,7 @@ Recorded in `evidence/rp2350/firmware-wcet-rta-calibration.json` and enforced of
 - **Simultaneous Dual-Core 150 MHz Stress Verification (Core 0 Protocol + Core 1 HIL & Shared-SRAM Contention)**:
   - **Core 0 + Core 1 `motor`** (`1,000` Core 0 iters, `19,297` Core 1 iters, `1,000` handshakes): Core 0 max `receive = 6370`, `dispatch = 7645`, `encode = 2707`, `crc32 = 3927`, `full_cycle = 23410` cyc (`156.1 µs` vs `865.7 µs` RTA bound); Core 1 `motor` max = `595` cyc (`3.97 µs` vs `8.60 µs` WCET).
   - **Core 0 + Core 1 `mirror`** (`1,000` Core 0 iters, `1,458` Core 1 iters, `1,000` handshakes): Core 1 `mirror` max = `12709` cyc (`84.7 µs`, `+10.7%` peak over solo `11481` cyc, matching the silicon-calibrated `+10.6%` dual-core SRAM contention envelope; vs `698.0 µs` WCET).
-  - **Zero WCET/RTA underestimations** across all `22,755` combined dual-core iterations; supports tightened **`1.2 ms` (`833 Hz`) Core 0** and **`100 µs` (`10 kHz`) Core 1** fast-module periods.
+  - **Live 2 kHz (`500 µs`) Periodic Zero-Jitter Dual-Core Stress** (`1,000` strict `500 µs` Core 0 ticks + `5,769` concurrent Core 1 `mirror` iters + `1,000` atomic handshakes after flattening COBS `decode()` to O(N) single-pass in `firmware/protocol/wire.c`): **`0 / 1,000` deadline misses**, max release jitter **`10` cyc (`66.7 ns`)**, max Core 0 full-cycle response **`22,246` cyc (`148.31 µs`)** vs **`294.71 µs` (`58.94%` of `500 µs`)** analytical WCET/RTA bound (`receive=5816`, `dispatch=7778`, `encode=2569`, `crc32=3903`, Core 1 `mirror=12753` cyc; zero underestimations).
 
 ## WCET & RTA Calibration
 

@@ -102,5 +102,22 @@
         "fullIterWithSramContention": 13127
       }
     }
+  },
+  "periodic2kHzStress150MHz": {
+    "ticks": 1000,
+    "periodUs": 500,
+    "deadlineMisses": 0,
+    "releaseJitterMaxCycles": 10,
+    "releaseJitterMaxNs": 66.7,
+    "execMaxCycles": 22237,
+    "respMaxCycles": 22246,
+    "respMaxUs": 148.31,
+    "receiveMaxCycles": 5816,
+    "dispatchMaxCycles": 7778,
+    "encodeMaxCycles": 2569,
+    "crc32MaxCycles": 3903,
+    "core1Iters": 5769,
+    "core1MirrorStepMaxCycles": 12753,
+    "core1Handshakes": 1000
   }
 }

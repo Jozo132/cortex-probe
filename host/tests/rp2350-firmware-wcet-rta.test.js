@@ -160,14 +160,17 @@ test("RP2350A WCET/RTA calibration: default cortex-probe firmware (no modules) a
         const elfRange = { start: 0x20000000, end: elfStub + 4 };
 
         const coreSpec = [
-            { name: "probe_receive", silKey: "wire_receive_64b", stressKey: "receive", priority: 1, periodUs: 1200, loopCap: 80 },
-            { name: "probe_dispatch", silKey: "dispatch_cmd_capabilities", stressKey: "dispatch", priority: 2, periodUs: 1200, loopCap: 18 },
-            { name: "probe_encode", silKey: "wire_encode_64b", stressKey: "encode", priority: 3, periodUs: 1200, loopCap: 80 },
-            { name: "probe_crc32", silKey: "wire_crc32_256b", stressKey: "crc32", priority: 4, periodUs: 1200, loopCap: 256 },
+            { name: "probe_receive", silKey: "wire_receive_64b", stressKey: "receive", p2kKey: "receiveMaxCycles", priority: 1, periodUs: 500, loopCap: 128 },
+            { name: "probe_dispatch", silKey: "dispatch_cmd_capabilities", stressKey: "dispatch", p2kKey: "dispatchMaxCycles", priority: 2, periodUs: 500, loopCap: 18 },
+            { name: "probe_encode", silKey: "wire_encode_64b", stressKey: "encode", p2kKey: "encodeMaxCycles", priority: 3, periodUs: 500, loopCap: 80 },
+            { name: "probe_crc32", silKey: "wire_crc32_256b", stressKey: "crc32", p2kKey: "crc32MaxCycles", priority: 4, periodUs: 500, loopCap: 256 },
         ];
 
         const defaultTasks = [];
         const stress = calibration.dualCoreStress150MHz;
+        const p2k = calibration.periodic2kHzStress150MHz;
+        assert.equal(p2k.deadlineMisses, 0, "Live 2 kHz stress test must have zero deadline misses");
+        assert.ok(p2k.releaseJitterMaxNs < 100, "Live 2 kHz release jitter must be < 100 ns");
         for (const item of coreSpec) {
             const sym = parsed.symbols.find((s) => s.name === item.name);
             assert.ok(sym, `Missing symbol ${item.name}`);
@@ -178,6 +181,7 @@ test("RP2350A WCET/RTA calibration: default cortex-probe firmware (no modules) a
             const stressMax = Math.max(
                 stress.motor.core0MaxCycles[item.stressKey],
                 stress.mirror.core0MaxCycles[item.stressKey],
+                p2k[item.p2kKey],
             );
             assert.ok(
                 Number.isFinite(solved.wcetCycles),
@@ -201,13 +205,13 @@ test("RP2350A WCET/RTA calibration: default cortex-probe firmware (no modules) a
         const defaultUtilPct = defaultRta.at(-1).utilizationPct;
         assert.ok(defaultRta.length === defaultTasks.length);
         for (const task of defaultRta) {
-            assert.equal(task.schedulable, true, `Default task ${task.id} missed tightened 1.2 ms deadline (${task.responseCycles} > ${task.deadlineCycles})`);
+            assert.equal(task.schedulable, true, `Default task ${task.id} missed 2 kHz (500 us) deadline (${task.responseCycles} > ${task.deadlineCycles})`);
             assert.equal(task.rtaStatus, "verified", `Default task ${task.id} RTA not verified`);
             assert.ok(task.responseCycles <= task.deadlineCycles);
         }
-        const core0MaxStressFull = Math.max(stress.motor.core0MaxCycles.fullCycle, stress.mirror.core0MaxCycles.fullCycle);
-        assert.ok(defaultRta.at(-1).responseCycles >= core0MaxStressFull, "Core 0 RTA must bound live dual-core full cycle");
-        assert.ok(defaultUtilPct < 80, `Tightened Core 0 utilization >= 80%: ${defaultUtilPct}%`);
+        const core0MaxStressFull = Math.max(stress.motor.core0MaxCycles.fullCycle, stress.mirror.core0MaxCycles.fullCycle, p2k.respMaxCycles);
+        assert.ok(defaultRta.at(-1).responseCycles >= core0MaxStressFull, "Core 0 RTA must bound live dual-core 2 kHz response");
+        assert.ok(defaultUtilPct < 80, `2 kHz Core 0 utilization >= 80%: ${defaultUtilPct}%`);
 
         // 2. All 16 HIL modules: build, replay in cortex-emu WASM, verify silicon-calibrated WCET, and run RTA
         const exampleNames = fs.readdirSync(EXAMPLES_DIR)
