@@ -1,75 +1,56 @@
 # Cortex-probe
 
-Cortex-probe is an open-source hardware-in-the-loop instrument for testing embedded firmware. It uses an RP2350A to apply signals to a target MCU and observe how the firmware responds. Those measurements can be replayed in [Cortex-emu](https://github.com/Jozo132/cortex-emu), so developers can test firmware changes against known hardware behavior before flashing a board.
+Cortex-probe is an open-source hardware-in-the-loop (HIL) instrument, multi-architecture flasher/debugger, and digital logic analyzer built on an **RP2350A**. It applies signals to a target MCU, captures hardware-timestamped responses via PIO and DMA, and replays silicon measurements in [Cortex-emu](https://github.com/Jozo132/cortex-emu) so firmware changes can be validated offline before flashing hardware.
 
-See [Programmable HIL Modules](docs/modules.md) for the experimental ABI 4 SDK, runtime and hardware evidence.
-
-The current reference bench, **Profile A**, connects an RP2350A Black Pill to an STM32F103C8T6 Blue Pill over 16 digital lines and a debug interface. This repository contains the probe firmware, host SDK and CLI, target-side experiments, and recorded silicon fixtures. Cortex-emu supplies the CPU and peripheral models for offline testing.
-
-The **N76E003AT20** fixture supports native 8051 ICP programming, OCD halt and single-step, register access, and RAM read/write through the RP2350. Its silicon timing sweep covers 255 opcode encodings, all 18 interrupt vectors, and selected peripherals. The original 72 Timer 0/1 cases still match Cortex-emu. The peripheral record includes measured timer, pin interrupt, ADC, SPI, I²C, UART, watchdog, and brown-out cases. [Fixture timing evidence](evidence/n76e003/timing-calibration.md) · [Peripheral comparison](tools/cortex-emu/coverage/n76e003-peripheral-evidence.md) · [Expanded calibration and ISR response](evidence/n76e003/peripheral-calibration.md)
+A single `blackpill-connected` RP2350A firmware ships **Arm SWD/JTAG**, **WCH SWIO**, and **Nuvoton ICP/OCD** transports together and switches targets, pinouts, and electrical policies at runtime via persisted fixture policies (`cortex-probe fixture POLICY.json`) without rebuilding or reflashing the probe.
 
 ## What you can do with it
 
-- **Test a firmware patch.** Run baseline and candidate ELFs in fresh emulator instances with the same inputs. Compare application-visible results and identify the first unexpected difference.
-- **Characterize a peripheral.** Run seeded experiments on the physical MCU, capture digital signals with RP2350 PIO and DMA, and compare the results with the emulator. Target-side experiments can run in batches from SRAM.
-- **Use the probe as a development tool.** Program and debug over SWD, capture digital waveforms, or discover a JTAG chain. The host SDK supports Node.js and browser access through Web Serial.
+- **Flash and debug multiple MCU families natively.** Program flash, inspect registers/RAM, and launch a native GDB/RSP server (`--native`) for Arm Cortex-M (SWD), WCH RISC-V (SWIO), and Nuvoton 8051 (ICP/OCD) from one RP2350 probe.
+- **Characterize peripherals and capture waveforms.** Run seeded target experiments, capture digital waveforms via PIO/DMA, drive bounded hardware stimulus, and compare silicon traces against Cortex-emu.
+- **Catch firmware regressions offline.** Run baseline and candidate ELFs in fresh emulator instances against recorded silicon fixtures (for example, predicting an STM32F103 256-byte DMA deadline miss of **1,635** vs **419** cycles before touching hardware — [details](docs/profile-a-downstream-prediction-20261205.md)).
 
-For example, two small STM32 programs copied 256 bytes against a 1,000-cycle deadline. Before running either image on silicon, the emulator predicted that byte-wide DMA transfers would miss the deadline and word-wide transfers would meet it. The physical board took **1,635 cycles** and **419 cycles**, respectively. [Firmware example and timing conditions](docs/profile-a-downstream-prediction-20261205.md)
+## Native flashers, debuggers, and transports
 
-## Try it without hardware
+| Transport | Qualified targets | Features | Current limitations |
+| --- | --- | --- | --- |
+| **Arm SWD / JTAG** | STM32F103C8, STM32C011F6, MM32F0010A1T | Native Master SWD flasher & GDB/RSP server, CMSIS-DAP v2, JTAG TAP chain discovery, hardware-verified receiver-policy driven stimulus, PIO/DMA capture & streaming | Physical JTAG core debugging and boundary-cell pin mapping remain open. [STM32 bench](docs/profile-a-bench-20261205.md) · [MM32 sweep](docs/mm32-sweep.md) |
+| **WCH SWIO** | CH32V003F4P6 | Native Master SWIO flasher & GDB/RSP server, Ardulink / `minichlink` compatibility, passive PIO/DMA capture | Outputs stay passive (`outputs: 0`); SWIO/NRST share pads with select timer remaps. [WCH bench](evidence/ch32v003/native-debug.md) |
+| **Nuvoton ICP / OCD** | N76E003AT20 | Native Master ICP flasher (APROM, LDROM, CONFIG, chip erase), native OCD GDB/RSP server (halt, step, resume, 15 registers, DATA/IDATA/XDATA), scoped open-harness driven stimulus, passive capture | Digital 3.3 V stimulus only (no DAC or variable VDD for analog/BOD ramps); debug pins (`P0.2`/`P1.6`) are shared with UART1 and remapped I²C during active debug. [ICP](docs/n76e003-icp.md) · [OCD](docs/n76e003-ocd.md) · [Calibration](evidence/n76e003/response-calibration.md) |
+| **USB Tunnel / HIL Modules** | Generic / RP2350 | Standalone UART0 Tunnel on GP16/GP17, software loopback, experimental ABI 4 programmable HIL modules | See [Programmable HIL Modules](docs/modules.md) and [Universal I/O routing](docs/io-routing.md). |
 
-Replay an STM32F103 ADC measurement using Node.js 20+ and LLVM with Clang and `wasm-ld`. From the repository root:
+## Quick start
+
+### Try it without hardware
+
+Replay a recorded STM32F103 silicon ADC fixture in Node.js 22+ with LLVM (`clang` + `wasm-ld`):
 
 ```sh
 git submodule update --init tools/cortex-emu
 npm --prefix tools/cortex-emu run build
-
 node host/cli/replay-characterization.js \
   evidence/stm32f103/adc-vrefint-verified-20261204.json \
-  tools/cortex-emu/wasm/dist/cortex_emu.wasm \
-  --verify-all
+  tools/cortex-emu/wasm/dist/cortex_emu.wasm --verify-all
 ```
 
-Look for `"outcome": "match"`. The fixture covers 41 ordered observations, including ADC status before conversion (`0x00`), at completion (`0x12`), and after reading the data register (`0x10`). The replay supplies the recorded ADC code as input, so this example tests register behavior.
+### Use a connected RP2350 probe
 
-To run **firmware** in the emulator, follow the [baseline-versus-candidate walkthrough](docs/characterization.md#offline-baseline-versus-candidate-elf). It includes two buildable ELFs, a scenario with defined inputs and expected outputs, and a CLI suitable for CI.
+```sh
+npm --prefix host ci
+node host/cli/cortex-probe.js list
+node host/cli/cortex-probe.js --serial YOUR_SERIAL fixture host/targets/n76e003-at20-gpio.json
+node host/cli/cortex-probe.js --serial YOUR_SERIAL debug-info
+node host/cli/cortex-probe.js --serial YOUR_SERIAL program firmware.bin --native
+node host/cli/cortex-probe.js --serial YOUR_SERIAL debug --native
+```
 
-## Local Git checks
-
-Install Node 22, CMake, Ninja, a native C compiler, Clang/LLD, Arm GNU with
-newlib, and Pico SDK 2.2.0 with TinyUSB initialized. Put `arm-none-eabi-gcc`
-and `arm-none-eabi-objdump` on the Git client's `PATH`. From a fresh clone,
-initialize `tools/cortex-emu`, set `PICO_SDK_PATH` to your local SDK checkout,
-and run `node scripts/git-checks.cjs install` at the repository root. For an
-offline firmware build, set `PICOTOOL_FETCH_FROM_GIT_PATH` to the directory
-containing a preinstalled `picotool` package before setup. Set these local
-paths to values that also work outside the repository. Setup preserves and
-chains existing `commit-msg` and `pre-push` hooks. Rerun it after relocating the
-clone or changing its Node or SDK installation.
-
-Install the emulator's hooks separately, including in the submodule if you
-push from there. Its README lists its formatter prerequisite and setup command.
-
-An ordinary Git push lists outgoing commits, checks their messages and added
-text for workstation paths, then runs `node scripts/ci.cjs` in a temporary
-checkout of each outgoing tip. The snapshot checks out the recorded emulator
-revision, using the local submodule object store when possible. This does not
-publish that revision: push the emulator commit first so hosted CI can fetch it.
-The local gates are native CTest and emulator WASM tests, the host SDK and
-browser build and tests, and the RP2350A firmware build. Use
-`node scripts/ci.cjs native`, `host`, or `firmware` to reproduce one hosted job.
-
-The local push hook does not replace the hosted Windows build, clean hosted
-toolchain setup, submodule fetch, or artifact uploads. Set the GitHub ruleset
-to require the CI checks `native-and-wasm (ubuntu-latest)`,
-`native-and-wasm (windows-latest)`, `host`, and `rp2350a` on protected branches.
-Require pull requests as well if direct pushes must not bypass hosted CI.
+Switch fixtures at runtime by applying any policy in [host/targets/](host/targets/) (e.g., `stm32f103-profile-a2-runtime.json`, `ch32v003-blackpill.json`, `n76e003-at20-gpio.json`). See the [hardware testing runbook](docs/hardware-testing-runbook.md) before driving target lines.
 
 ## Hardware coverage
 
 <!-- hardware-coverage:start -->
 
-**19 device profiles across 4 architectures** · [Coverage specification](docs/hardware-coverage.md) · [Unified inventory](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/unified-support-matrix.json) · [Native debug protocol coverage](docs/probe-coverage-report.md#native-debug-protocols)
+**19 device profiles across 4 architectures** · [Coverage specification](docs/hardware-coverage.md) · [Unified inventory](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/unified-support-matrix.json) · [Native debug protocol coverage](docs/probe-coverage-report.md#native-debug-protocols)
 
 Fractions count applicable inventory entries marked `implemented` or `verified`. Peripheral gaps count partial or unimplemented entries, including virtual interfaces with limited coverage. RISC-V CPU features count configured extensions. Xtensa CPU features count applicable instruction groups.
 
@@ -77,25 +58,25 @@ Fractions count applicable inventory entries marked `implemented` or `verified`.
 
 | Target | Architecture | Core | CPU features | Peripherals | AF routes | Peripheral gaps | Native C | WASM | Silicon agreement | Model timing |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- | --- |
-| [STM32C011F6](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M0+ | 7/7 | 20/24 | 9/19 | 4 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32c011-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32c011-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
-| [STM32F103C8](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M3 | 6/7 | 18/30 | 18/24 | 12 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32f103c8-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32f103c8-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/docs/stm32f103-timing.md) | partial-silicon-calibration |
-| [STM32F401RC](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M4 | 4/7 | 5/37 | 1/14 | 32 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32f401rc-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32f401rc-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/docs/stm32f401-timing.md) | partial-silicon-calibration |
-| [MM32F0010](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M0 | 4/5 | 12/17 | 24/27 | 5 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#mm32f0010-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#mm32f0010-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
-| [RP2350A](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M33 | 1/7 | 14/27 | 4/12 | 13 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#rp2350a-native-c) | — | — | datasheet-estimated |
-| [STM32H743VIT6](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M7 | 4/7 | 8/34 | 0/12 | 26 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32h743vit6-native-c) | — | — | datasheet-estimated |
-| [STM32H723VGT6](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M7 | 4/7 | 8/31 | 0/10 | 23 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32h723vgt6-native-c) | — | — | datasheet-estimated |
-| [STM32G431CB](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M4 | 4/6 | 7/35 | 0/12 | 28 | [Profile checks](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32g431cb-native-c) | — | — | datasheet-estimated |
-| [STM32WB55CG](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M4 | 4/7 | 8/29 | 0/10 | 21 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32wb55cg-native-c) | — | — | datasheet-estimated |
-| [Air105 (MH1903S)](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M4 | 5/7 | 4/31 | 0/22 | 27 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#air105-native-c) | — | — | datasheet-estimated |
-| [STM32N657X0](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M55 | 4/8 | 8/28 | 0/10 | 20 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#stm32n657x0-native-c) | — | — | datasheet-estimated |
-| [Renesas RA8M1 (R7FA8M1AF)](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/mcu-matrix.json) | cortex-m | M85 | 4/9 | 4/29 | 0/11 | 25 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#ra8m1-native-c) | — | — | datasheet-estimated |
-| [N76E003AT20](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/n76e003-matrix.json) | mcs51 | 8051 (1T) | [255 opcode encodings](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/n76e003-matrix.json) | 9/18 · 9 partial | 51/57 | 9 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#n76e003-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#n76e003-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/n76e003-peripheral-evidence.md) | partial-silicon-calibration |
-| [RP2350 (Hazard3)](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/riscv-instructions.json) | riscv32 | Hazard3 | [18 configured extensions](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/riscv-instructions.json) | — | — | — | [Core cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#rp2350-rv-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#rp2350-rv-wasm) | — | datasheet-estimated |
-| [WCH CH32V003](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A | [5 configured extensions](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/riscv-instructions.json) | 21/21 | 44/97 | 0 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#ch32v003-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#ch32v003-wasm) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | partial-silicon-calibration |
-| [WCH CH32V307VCT6](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F | [9 configured extensions](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/riscv-instructions.json) | 15/25 | — | 10 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#ch32v307vct6-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#ch32v307vct6-wasm) | — | datasheet-estimated |
-| [Espressif ESP32-C3](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/esp32c3-matrix.json) | riscv32 | RV32IMC | [7 configured extensions](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/riscv-instructions.json) | 20/29 | — | 9 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#esp32c3-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#esp32c3-wasm) | — | datasheet-estimated |
-| [Espressif ESP8266EX](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/esp8266-matrix.json) | xtensa | LX106 | [5/8 instruction groups](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/xtensa-instructions.json) | 4/10 | — | 6 | [Core cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#esp8266-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#esp8266-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/docs/esp8266-iq-estimator.md#silicon-evidence) | datasheet-estimated |
-| [Espressif ESP32 (Original)](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/esp32-matrix.json) | xtensa | LX6 | [13/13 instruction groups](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/xtensa-instructions.json) | 9/11 | — | 2 | [Core cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#esp32-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/f3bbc9c722cf0fcd8cf65644412a898d00cfeb4f/coverage/offline-test-report.md#esp32-wasm) | — | datasheet-estimated |
+| [STM32C011F6](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M0+ | 7/7 | 20/24 | 9/19 | 4 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32c011-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32c011-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
+| [STM32F103C8](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M3 | 6/7 | 18/30 | 18/24 | 12 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32f103c8-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32f103c8-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/docs/stm32f103-timing.md) | partial-silicon-calibration |
+| [STM32F401RC](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M4 | 4/7 | 5/37 | 1/14 | 32 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32f401rc-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32f401rc-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/docs/stm32f401-timing.md) | partial-silicon-calibration |
+| [MM32F0010](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M0 | 4/5 | 12/17 | 24/27 | 5 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#mm32f0010-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#mm32f0010-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
+| [RP2350A](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M33 | 1/7 | 14/27 | 4/12 | 13 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#rp2350a-native-c) | — | — | datasheet-estimated |
+| [STM32H743VIT6](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M7 | 4/7 | 8/34 | 0/12 | 26 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32h743vit6-native-c) | — | — | datasheet-estimated |
+| [STM32H723VGT6](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M7 | 4/7 | 8/31 | 0/10 | 23 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32h723vgt6-native-c) | — | — | datasheet-estimated |
+| [STM32G431CB](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M4 | 4/6 | 7/35 | 0/12 | 28 | [Profile checks](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32g431cb-native-c) | — | — | datasheet-estimated |
+| [STM32WB55CG](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M4 | 4/7 | 8/29 | 0/10 | 21 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32wb55cg-native-c) | — | — | datasheet-estimated |
+| [Air105 (MH1903S)](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M4 | 5/7 | 4/31 | 0/22 | 27 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#air105-native-c) | — | — | datasheet-estimated |
+| [STM32N657X0](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M55 | 4/8 | 8/28 | 0/10 | 20 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#stm32n657x0-native-c) | — | — | datasheet-estimated |
+| [Renesas RA8M1 (R7FA8M1AF)](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/mcu-matrix.json) | cortex-m | M85 | 4/9 | 4/29 | 0/11 | 25 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#ra8m1-native-c) | — | — | datasheet-estimated |
+| [N76E003AT20](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/n76e003-matrix.json) | mcs51 | 8051 (1T) | [255 opcode encodings](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/n76e003-matrix.json) | 10/18 · 8 partial | 52/57 | 8 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#n76e003-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#n76e003-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/n76e003-peripheral-evidence.md) | partial-silicon-calibration |
+| [RP2350 (Hazard3)](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/riscv-instructions.json) | riscv32 | Hazard3 | [18 configured extensions](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/riscv-instructions.json) | — | — | — | [Core cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#rp2350-rv-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#rp2350-rv-wasm) | — | datasheet-estimated |
+| [WCH CH32V003](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A | [5 configured extensions](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/riscv-instructions.json) | 21/21 | 44/97 | 0 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#ch32v003-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#ch32v003-wasm) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | partial-silicon-calibration |
+| [WCH CH32V307VCT6](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F | [9 configured extensions](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/riscv-instructions.json) | 15/25 | — | 10 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#ch32v307vct6-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#ch32v307vct6-wasm) | — | datasheet-estimated |
+| [Espressif ESP32-C3](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/esp32c3-matrix.json) | riscv32 | RV32IMC | [7 configured extensions](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/riscv-instructions.json) | 20/29 | — | 9 | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#esp32c3-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#esp32c3-wasm) | — | datasheet-estimated |
+| [Espressif ESP8266EX](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/esp8266-matrix.json) | xtensa | LX106 | [5/8 instruction groups](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/xtensa-instructions.json) | 4/10 | — | 6 | [Core cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#esp8266-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#esp8266-wasm) | [Recorded cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/docs/esp8266-iq-estimator.md#silicon-evidence) | datasheet-estimated |
+| [Espressif ESP32 (Original)](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/esp32-matrix.json) | xtensa | LX6 | [13/13 instruction groups](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/xtensa-instructions.json) | 9/11 | — | 2 | [Core cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#esp32-native-c) | [Device cases](https://github.com/Jozo132/cortex-emu/blob/bc36280b78301e6f5792fc28a0ff5149d377e33c/coverage/offline-test-report.md#esp32-wasm) | — | datasheet-estimated |
 
 <details>
 <summary>Verified Cortex-M peripheral groups</summary>
@@ -155,52 +136,15 @@ Refresh with `node scripts/coverage.cjs --write` or run `node scripts/coverage.c
 
 <!-- hardware-coverage:end -->
 
-### Profile A bench details
+## Documentation and developer resources
 
-**37 of the 43 routes in the Profile A matrix have matched silicon observations in emulator replay.** The GPIO and alternate-function campaign covers 36 routes, and the separate ADC campaign adds one. Two I²C routes are inconclusive and four entries are blocked by wiring or debug access. These counts describe the connected bench; they are not a percentage of the entire STM32F103. [Route matrix](host/targets/profile-a-gpio-af-matrix.json) · [Coverage by route](docs/profile-a-gpio-af-20261205.md)
-
-| Area | Verified on Profile A | Current limits |
-| --- | --- | --- |
-| GPIO and interrupts | Digital input/output behavior, configuration locking, EXTI routing, and software-triggered interrupts | A released open-drain pin without an external pull-up has an indeterminate logic level. |
-| Timers | PWM/output-compare timing on 16 routes, input capture on 14 routes, TIM2 external clock, and TIM1 break input | Timing results apply to the measured routes and settings. Some TIM2 remaps use debug pins. |
-| Serial interfaces | USART1 default and remapped RX, selected USART2 clock and flow-control signals, and SPI1 master and slave transfers | Both I²C1 routes need external pull-ups for transaction qualification. The SPI1 remap and CAN1 are blocked on this fixture. |
-| ADC and DMA | Software-triggered conversion, timer-triggered ADC scans into DMA, memory copies, and DMA channel reuse | Memory-to-memory timing is calibrated for a measured 8 MHz SRAM workload. Peripheral DMA service time, analog accuracy, and the internal reference voltage remain open. |
-| Debug and capture | SWD programming and debugging, physical JTAG chain discovery, and RP2350 digital capture | JTAG verification covers TAP identification and return to SWD. Physical boundary-cell pin mapping and Arm core debugging over JTAG remain open. |
-
-## Using the physical probe
-
-The probe exposes three USB functions:
-
-| Interface | Purpose |
+| Topic | Start here |
 | --- | --- |
-| Master CDC | Control the probe, query capabilities, run experiments, and retrieve captures through the CLI or SDK. |
-| Tunnel CDC | Exercise a separate serial data path using the implemented software loopback. |
-| CMSIS-DAP v2 | Connect standard SWD tools such as OpenOCD and GDB. |
-| WCH SWIO | First-party CH32V003 flashing and GDB over Master CDC. Ardulink and minichlink remain available. [WCH fixture and commands](docs/hardware-testing-runbook.md#ch32v003f4p6-quick-start) |
-
-With the probe firmware already installed, you can inspect a connected probe from Linux:
-
-```sh
-npm --prefix host ci
-node host/cli/cortex-probe.js list
-node host/cli/cortex-probe.js --serial YOUR_PROBE_SERIAL info
-node host/cli/cortex-probe.js --serial YOUR_PROBE_SERIAL capabilities
-```
-
-Use the default `blackpill-connected` firmware to switch fixtures at runtime. Apply the wiring and debugger policy with `cortex-probe --serial YOUR_PROBE_SERIAL fixture POLICY.json`. Changes persist across reboots. The legacy `blackpill-bluepill-profile-a` profile remains available for the fixed Blue Pill harness. Check the [pinout and electrical limits](docs/architecture.md) before configuring a physical experiment.
-
-## Developer resources
-
-| Task | Start here |
-| --- | --- |
-| Integrate the probe into a tool | [Host SDK](host/src/index.js) · [Master protocol](docs/protocol.md) |
-| Plan logical Module I/O and review current routing limits | [Universal I/O routing status](docs/io-routing.md) · [Module SDK and rebind limits](docs/modules.md) |
-| Build and replace a passive SRAM module | [Native Macro Programs](docs/macro-programs.md) |
-| Write a firmware regression | [ELF comparison walkthrough](docs/characterization.md#offline-baseline-versus-candidate-elf) · [Timer and DMA examples](docs/characterization.md#timer-and-dma-firmware-cases) |
-| Add a target or experiment | [Target profiles](host/targets/) · [Target firmware](targets/) · [Shared ADC experiment](docs/characterization.md#shared-adc1-experiment) |
-| Resolve package pins and compatible remaps offline | [Optional pinout tools](docs/pinout.md) |
-| Run a seeded hardware campaign or reproduce one case | [GPIO and alternate-function campaign](docs/profile-a-gpio-af-20261205.md#copyable-commands) |
-| Discover or replay a JTAG chain | [JTAG discovery guide](docs/jtag-auto-discovery.md) |
-| Set up the connected bench | [Architecture and wiring](docs/architecture.md) · [Installation and bench checklist](docs/roadmap.md) |
+| Bench procedures, fixtures & calibration | [Hardware testing runbook](docs/hardware-testing-runbook.md) · [Native debug coverage report](docs/probe-coverage-report.md) |
+| Probe architecture, wiring & wire protocol | [Architecture and electrical limits](docs/architecture.md) · [Master wire protocol](docs/protocol.md) · [Host SDK](host/src/index.js) |
+| Programmable HIL modules & I/O routing | [Programmable HIL Modules](docs/modules.md) · [Universal I/O routing](docs/io-routing.md) · [Native Macro Programs](docs/macro-programs.md) |
+| Offline ELF regression & characterization | [Baseline vs. candidate ELF walkthrough](docs/characterization.md#offline-baseline-versus-candidate-elf) · [JTAG discovery](docs/jtag-auto-discovery.md) |
+| Local CI, Git hooks & firmware builds | Run `node scripts/ci.cjs native`, `host`, or `firmware` (requires Pico SDK 2.2.0); install hooks with `node scripts/git-checks.cjs install` |
+| Target profiles & evidence archives | [Target policies](host/targets/) · [Bench evidence](evidence/) · [Pinout tools](docs/pinout.md) |
 
 [MIT license](LICENSE)
