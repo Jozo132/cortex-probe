@@ -3,5 +3,9 @@
   "interfaces": ["master"],
   "dataPin": 16,
   "clockPin": 17,
+  "pinout": {
+    "name": "ch32v208-eth",
+    "pads": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 12, 13, 14, 15]
+  },
   "outputs": 0
 }
