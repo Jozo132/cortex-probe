@@ -63,7 +63,7 @@ test('one hardware device table spans the pinned unified inventory', () => {
     for (const device of unified.devices) {
         assert.ok(output.includes(`[${device.name}](https://github.com/Jozo132/cortex-emu/blob/${revision}/${device.inventory})`));
     }
-    assert.match(output, /STM32F103C8.*6\/7 \| 18\/30 \| 18\/24 \| 12/);
+    assert.match(output, /STM32F103C8.*6\/7 \| 25\/30 \| 20\/24 \| 5/);
     assert.match(output, /STM32F103C8.*silicon-calibrated-recorded/);
     assert.match(output, /STM32F401RC.*partial-silicon-calibration/);
     assert.match(output, /ESP8266.*4\/10 \| — \| 6/);

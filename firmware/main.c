@@ -97,6 +97,7 @@ static probe_state state = {.gpio_status = board_gpio_status,
                             .set_receiver_policy = probe_swd_master_receiver_policy,
                             .pinout_swdio = 16,
                             .pinout_swclk = 17,
+                            .auto_swap_pins = true,
                             .save_fixture = probe_fixture_flash_save,
                             .debug_interfaces = PROBE_DEBUG_MASTER | PROBE_DEBUG_DAP | PROBE_DEBUG_JTAG
 #endif

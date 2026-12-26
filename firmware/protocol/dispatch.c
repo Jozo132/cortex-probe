@@ -173,6 +173,7 @@ static bool configure_fixture_routes(probe_state *state, const uint8_t *data, si
     bool arm = data[1] == PROBE_DEBUG_ARM;
     bool icp = data[1] == PROBE_DEBUG_NUVOTON_ICP;
     bool rvswd = data[1] == PROBE_DEBUG_WCH_RVSWD;
+    bool wch = data[1] == PROBE_DEBUG_WCH;
     const uint8_t *pinout = data + 12;
     size_t policy_size = size - PROBE_FIXTURE_HEADER_BYTES;
     if (policy_size || state->set_receiver_policy) {
@@ -180,8 +181,10 @@ static bool configure_fixture_routes(probe_state *state, const uint8_t *data, si
             !state->set_receiver_policy(data + PROBE_FIXTURE_HEADER_BYTES, policy_size,
                                         pinout + PINOUT_NAME_BYTES)) return false;
     }
-    return state->pinout_routes(arm || icp || rvswd ? data[3] : 16, arm || icp || rvswd ? data[4] : 17,
-        probe_get32(data + 8), icp ? NULL : pinout + PINOUT_NAME_BYTES);
+    uint8_t dio = (arm || icp || rvswd || wch) ? data[3] : 16;
+    uint8_t clk = (arm || icp || rvswd) ? data[4] : (dio == 17 ? 16 : 17);
+    return state->pinout_routes(dio, clk, probe_get32(data + 8),
+        arm ? (pinout + PINOUT_NAME_BYTES) : NULL);
 }
 
 static uint16_t PROBE_TIME_CRITICAL(apply_fixture)(probe_state *state, const uint8_t *data, size_t size, bool persist) {
@@ -225,17 +228,17 @@ static uint16_t PROBE_TIME_CRITICAL(apply_fixture)(probe_state *state, const uin
     } else if (protocol == PROBE_DEBUG_WCH) {
         if (!(interfaces & (PROBE_DEBUG_MASTER | PROBE_DEBUG_ARDULINK)) ||
             (interfaces & ~(PROBE_DEBUG_MASTER | PROBE_DEBUG_ARDULINK)) || !state->swio_command ||
-            dio > 17 || ((1u << dio) & mask) || clock != PROBE_NO_PIN || outputs || policy_size)
+            dio > 17 || ((1u << dio) & mask) || clock != PROBE_NO_PIN || policy_size)
             return STATUS_INVALID;
     } else if (protocol == PROBE_DEBUG_WCH_RVSWD) {
         if (!state->rvswd_command || interfaces != PROBE_DEBUG_MASTER || dio > 17 || clock > 17 ||
-            dio == clock || (((1u << dio) | (1u << clock)) & mask) || outputs || policy_size)
+            dio == clock || (((1u << dio) | (1u << clock)) & mask) || policy_size)
             return STATUS_INVALID;
     } else if (protocol == PROBE_DEBUG_NUVOTON_ICP) {
         if (!state->icp_command || interfaces != PROBE_DEBUG_MASTER || dio > 17 || clock > 17 || reset > 17 || dio == clock ||
             dio == reset || clock == reset || policy_size)
             return STATUS_INVALID;
-    } else if (protocol != PROBE_DEBUG_NONE || interfaces || dio != PROBE_NO_PIN || clock != PROBE_NO_PIN || outputs || policy_size)
+    } else if (protocol != PROBE_DEBUG_NONE || interfaces || dio != PROBE_NO_PIN || clock != PROBE_NO_PIN || policy_size)
         return STATUS_INVALID;
 
     uint32_t debug_pins = dio == PROBE_NO_PIN ? 0 : 1u << dio;
@@ -887,6 +890,21 @@ void PROBE_TIME_CRITICAL(probe_dispatch)(probe_state *state, const probe_packet 
                         status = STATUS_DENIED;
                     } else {
                         status = state->rvswd_command(session, state->pinout_swdio, state->pinout_swclk, request, reply->data, &reply->packet.size);
+                        if ((status == STATUS_SWIO_NO_RESPONSE || status == STATUS_SWIO_TIMEOUT) &&
+                            state->auto_swap_pins && state->pinout_swdio != state->pinout_swclk) {
+                            uint8_t old_dio = state->pinout_swdio, old_clk = state->pinout_swclk;
+                            state->pinout_swdio = old_clk;
+                            state->pinout_swclk = old_dio;
+                            reply->packet.size = 0;
+                            status = state->rvswd_command(session, state->pinout_swdio, state->pinout_swclk, request, reply->data, &reply->packet.size);
+                            if (!status) {
+                                state->auto_swap_active = !state->auto_swap_active;
+                                ++state->pinout_revision;
+                            } else {
+                                state->pinout_swdio = old_dio;
+                                state->pinout_swclk = old_clk;
+                            }
+                        }
                         if (status) probe_release_state(state);
                     }
                 } else if (request->command == CMD_RVSWD_TRANSFER &&

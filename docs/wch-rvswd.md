@@ -6,7 +6,6 @@
 
 - **Protocol**: WCH 2-wire RVSWD 52-bit short-packet framing (MSB-first, even parity) implemented in `firmware/swio/rvswd.pio` and `firmware/swio/rvswd.c`.
 - **Default pins**: `GP16 = SWDIO`, `GP17 = SWCLK` (no external `nRST` required; reset is performed over `DMCONTROL.ndmreset`).
-- **Bus exclusivity**: Disconnect any external WCH-LinkE Mini from SWDIO/SWCLK when using native RVSWD to avoid line crosstalk.
 - **Fixture policies**:
   - `host/targets/ch32v307-blackpill.json`
   - `host/targets/ch32v208-blackpill.json`
