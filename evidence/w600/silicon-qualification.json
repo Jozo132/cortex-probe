@@ -85,5 +85,27 @@
     },
     "uart1Tx115200": { "pin": "PB12/GP2", "decodedBytes": 43, "pattern": "W600PICO\n" },
     "lspi250kHz": { "pins": ["PB16/GP13", "PB15/GP12", "PB18/GP9"], "clockRises": 192, "firstWord": "0x34125aa5" }
+  },
+  "wifiRadio": {
+    "passed": 8,
+    "total": 8,
+    "passMask": "0x000000ff",
+    "failMask": "0x00000000",
+    "rfSpiId0": "0x0502",
+    "channels": {
+      "ch1_2412MHz": { "rf1": "0xa203", "rf2": "0x3333" },
+      "ch6_2437MHz": { "rf1": "0xa209", "rf2": "0xdddd" },
+      "ch11_2462MHz": { "rf1": "0xa600", "rf2": "0x8888" },
+      "ch14_2484MHz": { "rf1": "0xa606", "rf2": "0x6666" }
+    },
+    "timing40MHz": {
+      "rfWrite": { "silicon": 523, "emu": 533 },
+      "rfRead": { "silicon": 519, "emu": 540 },
+      "tsf100us": { "silicon": 3986, "emu": 3990 },
+      "txDma1Mbps": { "silicon": 51, "emu": 25 },
+      "txDma54Mbps": { "silicon": 30, "emu": 24 }
+    },
+    "txBd0After": "0x0000f000",
+    "pmuWlanStts": "0x000003e4"
   }
 }

@@ -256,7 +256,7 @@
           "results": {
             "attach": ["observed", "Arm SWD on GP8/GP7, CPUID 0x412fc231 (Cortex-M3 r2p1), FP_CTRL 0x260, DWT_CTRL 0x4f000000 (NOCYCCNT=1), QSPI JEDEC 0x146085 (Puya P25Q80H 1 MiB)"],
             "transfer": ["observed", "SWD memory reads/writes across 288 KiB SRAM (0x20000000-0x20047FFF), 1 MiB QSPI Flash (0x08000000) and AHB/APB peripherals"],
-            "runControl": ["observed", "DHCSR halt, resume, single-step, FPB hardware breakpoint hit at 0x080ff002, and WFI completion across 16/16 CPU/peripheral and 4/4 PIO capture suites"],
+            "runControl": ["observed", "DHCSR halt, resume, single-step, FPB hardware breakpoint hit at 0x080ff002, and WFI completion across 16/16 CPU/peripheral, 8/8 2.4 GHz Wi-Fi Radio, and 4/4 PIO capture suites"],
             "registers": ["observed", "DCRSR/DCRDR core R0, SP, PC and xPSR read/write verified"],
             "memory": ["observed", "Full 288 KiB SRAM upload/readback, bit-banding (0x22000000/0x42000000), and 40/80 MHz SysTick->VAL WCET/RTA calibration"],
             "flash": ["observed", "Native QSPI controller 4 KiB sector erase, 256 B page program and full readback verification at 0x080ff000 (757 ms)"],

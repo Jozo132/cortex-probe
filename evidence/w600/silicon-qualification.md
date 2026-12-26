@@ -43,6 +43,22 @@ cycle-accurate WCET/RTA measurements use the 24-bit CPU-clock `SysTick->VAL`
 | `TIMER0` 100 µs (40 MHz CPU) | 40 MHz | 4,029 | 4,019 | -0.25% |
 | `TIMER0` 100 µs (80 MHz CPU) | 80 MHz | 8,051 | 8,029 | -0.27% |
 
+## 2.4 GHz 802.11 b/g/n Wi-Fi MAC / BBP / RF Radio (8/8 PASS)
+
+The same `suite_wifi_radio.bin` image passed 8/8 suites on both live W600-PICO
+silicon and `cortex-emu` (`CORTEX_EMU_DEVICE_W600`):
+
+- **2.4 GHz RF Transceiver SPI (`0x40011400`)**: `RF[0] = 0x0502`, 22 hardware RF registers (`RF[0..21]`) read back; live PLL synthesizer tuning verified on **Ch 1** (2412 MHz, `0xa203/0x3333`), **Ch 6** (2437 MHz, `0xa209/0xdddd`), **Ch 11** (2462 MHz, `0xa600/0x8888`), and **Ch 14** (2484 MHz, `0xa606/0x6666`).
+- **BBP & Wi-Fi Memory Manager**: `0x40000A00 = 0x58505000`, `0x40000B00 = 0x00040200`, `0x40000800..0x40000814` TX/RX buffer base & counts.
+- **802.11 MAC & Security Engine (`0x40001400..0x40001EF0`)**: MAC address (`0x40001414/18`), Security Key RAM (`0x40001800`), MAC INT mask (`0x40001494`), RX control (`0x40001468`/`0x40001EC8`/`0x40001EF0`), 802.11 TX DMA descriptor completion (`0x80000000` -> `0x0000f000`), RX descriptor ring, virtual-air RX injection (`SEC_RX_IRQn` #6), and `PMU_WLAN_STTS = 0x000003e4`.
+
+| Wi-Fi Radio operation | Live silicon (cyc @ 40 MHz) | `cortex-emu` (cyc) | Error |
+| --- | ---: | ---: | ---: |
+| 2.4 GHz RF SPI write (`0x40011400`) | 523 | 533 | +1.91% |
+| 2.4 GHz RF SPI read (`0x40011400`) | 519 | 540 | +4.05% |
+| 802.11 MAC 64-bit TSF 100 µs (`0x40001498`) | 3,986 | 3,990 | +0.10% |
+| 802.11 TX DMA completion (1 Mbps / 54 Mbps) | 51 / 30 | 25 / 24 | status `0x0000f000` exact |
+
 ## Peripheral, crypto, and physical PIO capture results
 
 - **Same-image differential replay (16/16 PASS)**: Core ARMv7-M (`CPUID`, `SDIV`/`UDIV`/`SMULL`/`RBIT`/`CLZ`/`REV`, `LDREX`/`STREX`, SRAM bit-banding `0x22000000`, `SVC`/`SysTick`/`NVIC_STIR`), `CLK_RST` 40 MHz -> 80 MHz switch, `GPIOA`/`GPIOB` + peripheral bit-banding `0x42000000`, `TIMER0` periodic NVIC IRQ #26, `WDG` countdown + IRQ #32, `PMU`/`RTC` calendar readback, `DMA` Ch0 256 B mem-to-mem + IRQ #13 (`840` cyc), `CRYPTO` CRC-32 IEEE (`0xcbf43926`, `102` cyc), `CRYPTO` SHA-1 (`a9993e36 4706816a ba3e2571 7850c26c 9cd0d89d`, `302` cyc) + MD5 (`98500190 b04fd23c 7d3f96d6 727fe128`), `CRYPTO` NIST FIPS-197 AES-128 ECB encrypt + decrypt (`3925841d 02dc09fb dc118597 196a0b32`, `117` cyc), `CRYPTO` 32-bit RNG, `UART0/1/2`, `LSPI` master (`TRANSFER_DONE`), `I2C`, `PWM`, `SD_ADC` (`8192`), and `QSPI_FLASH` JEDEC `0x146085` + XIP readback `0x57363030`.
