@@ -227,6 +227,24 @@
             "reset": ["observed", "OTP.ARCHSEL (0x40120158) + WATCHDOG PROC_COLD ARM<->RISC-V dual-core switch and restoration"],
             "release": ["observed", "Restored ARM dual-core mode, verified passive probe pins (outputs: 0) and released SWD lease"]
           }
+        },
+        {
+          "id": "blackpill-nrf52840",
+          "target": "nrf52840",
+          "fixture": "RP2350A Blackpill SWD + 8-pin GPIO/AF/HIL fixture (GP0=nRST, GP1-GP8=P0.31/29/02/P1.15/13/11/P0.10/09)",
+          "build": "blackpill-connected",
+          "date": "2026-12-26",
+          "report": "evidence/nrf52840/silicon-qualification.md",
+          "results": {
+            "attach": ["observed", "SWD DPIDR 0x2ba01477, AP#0 IDR 0x24770011, CPUID 0x410fc241, FICR PART 0x52840 (QIAA Rev 2)"],
+            "transfer": ["observed", "SWD memory reads/writes across 256 KiB SRAM, 1 MiB Flash, FICR/UICR and Nordic peripheral registers"],
+            "runControl": ["observed", "DHCSR halt/resume, NVIC quiesce, and BKPT #0 completion across CPU/peripheral, AF and HIL suites"],
+            "registers": ["observed", "DCRSR/DCRDR core SP, PC and xPSR setup for SRAM execution"],
+            "memory": ["observed", "SRAM upload/readback, Code RAM (0x00800000) execution and 64 MHz DWT->CYCCNT timing calibration (<=2.15% error)"],
+            "flash": ["observed", "NVMC 4 KiB page erase, word write and readback (0x52840ace) at 0x00080000 plus ICACHECNF=0/1 execution"],
+            "release": ["observed", "Restored passive nrf52840-supermini policy (outputs: 0) with all probe pins passive after active HIL runs"],
+            "wireTiming": ["observed", "1 MHz PIO capture (6/6 PASS): 8-pin walk-1 (2020.5 us), 4-ch PWM0 1 kHz (999.86 us, 24.99/49.99/75.01/9.99%), GPIOTE+PPI 2 kHz (500.00 us / 50.00%), UARTE0/1 TX 115200 (27/27 B each), SPIM0 250 kHz; active HIL (5/6 PASS; QDEC open)"]
+          }
         }
       ]
     },
