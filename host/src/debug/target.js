@@ -1,5 +1,5 @@
 import { Ch32v003Debug } from "./ch32v003.js";
-import { Ch32v307Debug } from "./ch32v307.js";
+import { Ch32v307Debug } from "./wch-rvswd.js";
 import { Stm32f103Debug } from "./stm32f103.js";
 import { N76e003Debug, N76e003Icp } from "./n76e003.js";
 import { ProbeError } from "../probe.js";
