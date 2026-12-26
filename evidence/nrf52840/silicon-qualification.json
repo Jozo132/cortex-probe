@@ -1,0 +1,129 @@
+{
+  "date": "2026-12-26",
+  "probe": {
+    "serial": "CF6088FCDF03D1A3",
+    "board": "rp2350a-blackpill",
+    "profile": "blackpill-connected",
+    "fixture": "host/targets/nrf52840-blackpill.json"
+  },
+  "target": {
+    "part": "nRF52840-QIAA",
+    "cpuid": "0x410fc241",
+    "dpidr": "0x2ba01477",
+    "ap0Idr": "0x24770011",
+    "ficrPart": "0x52840",
+    "ficrVariant": "0x41414430",
+    "ficrPackage": "0x2004",
+    "ramKiB": 256,
+    "flashKiB": 1024,
+    "nominalClockHz": 64000000,
+    "vddNominalV": 3.3
+  },
+  "wiring": {
+    "GP0": "nRST (P0.18)",
+    "GP1": "P0.31 (AIN7)",
+    "GP2": "P0.29 (AIN5)",
+    "GP3": "P0.02 (AIN0)",
+    "GP4": "P1.15",
+    "GP5": "P1.13",
+    "GP6": "P1.11",
+    "GP7": "P0.10",
+    "GP8": "P0.09",
+    "GP16": "SWDIO",
+    "GP17": "SWCLK"
+  },
+  "timing64MHzDwt": {
+    "silicon": {
+      "empty": 1,
+      "add128": 258,
+      "mul128": 257,
+      "sdiv16": 93,
+      "vmul128": 257,
+      "vsqrt16": 229,
+      "branch128": 766,
+      "ldr_sram128": 1024,
+      "ldr_flash128": 1024
+    },
+    "cortexEmu": {
+      "empty": 1,
+      "add128": 258,
+      "mul128": 258,
+      "sdiv16": 91,
+      "vmul128": 256,
+      "vsqrt16": 226,
+      "branch128": 766,
+      "ldr_sram128": 1023,
+      "ldr_flash128": 1021
+    },
+    "busRegionsSilicon": {
+      "sram_add16_128": 130,
+      "sram_add32_128": 257,
+      "sram_branch128": 765,
+      "coderam_add16_128": 130,
+      "coderam_add32_128": 131,
+      "coderam_branch128": 385,
+      "flash_nocache_add16_128": 130,
+      "flash_nocache_add32_128": 195,
+      "flash_nocache_branch128": 385,
+      "flash_icache_add16_128": 131,
+      "flash_icache_add32_128": 131,
+      "flash_icache_branch128": 385,
+      "vdiv16": 228,
+      "sdiv_max16": 147,
+      "sdiv_mid16": 47,
+      "sdiv_min16": 82,
+      "sdiv_zero16": 34
+    },
+    "busRegionsCortexEmu": {
+      "sram_add16_128": 129,
+      "sram_add32_128": 257,
+      "sram_branch128": 765,
+      "coderam_add16_128": 129,
+      "coderam_add32_128": 129,
+      "coderam_branch128": 384,
+      "flash_nocache_add16_128": 129,
+      "flash_nocache_add32_128": 193,
+      "flash_nocache_branch128": 384,
+      "flash_icache_add16_128": 129,
+      "flash_icache_add32_128": 129,
+      "flash_icache_branch128": 384,
+      "vdiv16": 225,
+      "sdiv_max16": 150,
+      "sdiv_mid16": 47,
+      "sdiv_min16": 81,
+      "sdiv_zero16": 33
+    }
+  },
+  "physicalCaptures1MHz": {
+    "gpioWalkAll8": { "periodUs": 2020.5, "dutyPct": "12.40-12.50", "pinsVerified": 8 },
+    "pwm0FourChannel1kHz": {
+      "P0_31": { "periodUs": 999.86, "dutyPct": 24.99 },
+      "P0_29": { "periodUs": 999.86, "dutyPct": 49.99 },
+      "P0_02": { "periodUs": 999.86, "dutyPct": 75.01 },
+      "P1_15": { "periodUs": 999.86, "dutyPct": 9.99 }
+    },
+    "gpiotePpiZeroCpu2kHz": {
+      "P1_13": { "periodUs": 500.0, "dutyPct": 50.0 },
+      "P0_10": { "periodUs": 500.0, "dutyPct": 50.0 }
+    },
+    "uarte0TxP0_31": { "baud": 115200, "decoded": "NRF52840\\n (27/27 bytes)" },
+    "uarte1TxP1_11": { "baud": 115200, "decoded": "PORT1TX!\\n (27/27 bytes)" },
+    "spim0P1_15_13_11": { "hz": 250000, "sckEdges": 256, "mosiEdges": 96, "csnEdges": 8 }
+  },
+  "activeHilInputs": {
+    "receiverPolicyVerified": true,
+    "gpioAll8Inputs": { "seenHigh": "0xff", "seenLow": "0xff" },
+    "gpiotePpiTimer1Pulses": { "driven": 19, "counted": 19 },
+    "uarte0Rx115200": { "bytesDriven": 11, "bytesMatched": 11 },
+    "saadcExternalAin": { "AIN7": [0, 3311], "AIN5": [0, 3441], "AIN0": [0, 3352] },
+    "compAin0": { "upCrossings": 4, "downCrossings": 5 },
+    "qdec": "open"
+  },
+  "differentialReplay": {
+    "siliconSuitesPassed": 16,
+    "cortexEmuSuitesPassed": 16,
+    "totalSuites": 16,
+    "ecbAes128NistMatch": true,
+    "nvmcFlashEraseWriteReadback": "0x52840ace"
+  }
+}

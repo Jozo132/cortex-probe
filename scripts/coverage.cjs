@@ -25,7 +25,7 @@ const groups = {
     GPIO: /^(GPIO|PORT|IO_BANK|SIO$)/,
     Timer: /^(TIM|GPT|AGT|PWM)/,
     Serial: /^(U(S)?ART|LPUART|SCI|SPI|I2C|IIC)/,
-    Analog: /^(ADC|DAC)/,
+    Analog: /^((SA)?ADC|DAC|COMP)/,
     DMA: /^(DMA|HPDMA|GPDMA)/,
     CRC: /^CRC/
 };
