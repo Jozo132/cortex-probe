@@ -160,3 +160,76 @@ halted core and fixture outputs zero after session release. Exact RF
 restoration is inconclusive. RF[7] read 0x8962 after writing its original
 0x0162. RF[9,11,15,16] varied across reads. Reinitialize the radio before
 using this fixture for further calibrated measurements.
+
+## DMA and USB serial burst receiver
+
+The same probe and fixture were used with a second USB connection
+(CH340, 1a86:7523, UART0). Opening the serial port can reset the running
+application. Halted via SWD and reinitialized the volatile receive path
+with the SDK RF table and WLAN clocks enabled. Used SRAM
+`0x20040000..0x200421FF`, including a temporary capture program at
+`0x20042000`. No flash programming. SHA-256 of the receiver image
+`7e83997fc8102cd4a72bbdf8f4c349a398f5409dca21a7d7e7dd8f0233f3fd51`.
+
+### Capture depth and DMA0
+
+- The largest verified contiguous window was 1024 complex samples
+  (4096 bytes). The next 4096 bytes in an 8192-byte DMA copy contained
+  one repeated value. Spot checks through offset 0x3C00 also read constant
+  blocks. Varying the field at bit 13 of 0x40000B08 from 255 through
+  4095 did not shorten the changing region. Other modes remain untested.
+- DMA0 with incrementing word addresses from 0x4001C000 to 0x20040000
+  matched direct SWD reads for 1024, 2048 and 4096 bytes. Three more
+  copies without rearming were identical. Rearming changed the result.
+- With capture stopped, the first 16 RAM-driven copies of one burst had
+  identical word sums. The next 16 individually rearmed and stopped
+  bursts had distinct sums. With stop omitted, all 32 sums were identical,
+  including the 16 rearmed cases. No continuous I/Q source was demonstrated.
+- SysTick VAL reads around DMA start through completion polling gave
+  26698 ticks for control 0x10004A and 12874 for 0x1000CA, each 16/16
+  after stop. LOAD 159999, modulo 160000, nominal CPU 80 MHz
+  (CLK_DIV_CTL 0x20212). Assuming CPU clock and no missed wrap these
+  are 333.7 and 160.9 µs including overhead, versus ~25.6 µs per burst.
+  Resolution one tick. MAC TSF did not advance here. No independent
+  timebase, calibrated uncertainty or overflow detection. These are
+  observations, not timing bounds. Stopped-copy timing image SHA-256
+  `0eef64f489677fee04ba2be2b39e5918e74c889fea67b329f3032d9037073c9c`.
+
+### Transfer and response
+
+UART0 at 2 Mbaud passed 3/8 initial frame checks. At 1 Mbaud the
+20-frame smoke test and 204/204 coarse and 336/336 fine sweep frames
+passed length, sequence and additive checksum checks. Frames have 1024
+little-endian packed words, word sum, zero-based sequence and WIQ6 footer.
+Browser sessions used 12-frame batches with host gaps. On channel 6 at
+standard gain and channel 7 at reduced gain, the dashboard showed 22.0
+and 21.9 bursts/s respectively with no observed modulo-12 gaps. Both
+exports were 8192 bytes of mean-removed complex float32. Entire missing
+batches would be invisible to this counter. The capture duty factor is
+approximately 0.056% at 22 bursts/s.
+
+RF[11] codes 0x6600 and 0x7E00 alternated four times at channel 6.
+The latter reduced the observed 2440 MHz line by 3.3, 2.3, 4.3 and
+3.4 dB (rounded group levels). No absolute gain or AGC law established.
+For each setting, take the median Hann spectrum over 12 bursts, then sum
+five power bins around the expected peak. With 0x6600 and nominal
+fractional tuning, measured levels relative to the +6 MHz group were:
+
+| Absolute offset (MHz) | Positive side (dB) | Negative side (dB) |
+| ---: | ---: | ---: |
+| 6 | 0.0 | −0.4 |
+| 7 | −1.4 | −0.6 |
+| 8 | −1.3 | −1.2 |
+| 9 | −2.4 | −1.9 |
+| 10 | −6.3 | −5.8 |
+| 11 | −11.5 | −12.1 |
+| 12 | −17.0 | −17.7 |
+| 13 | −22.4 | −22.4 |
+| 14 | −25.5 | −25.4 |
+
+This suggests roughly 18–20 MHz between the −3 dB crossings. The line
+could be internal, its stability is unknown, and mean removal suppresses
+DC. External calibrated bandwidth and sensitivity remain unqualified.
+Stop restored checked scratch, CPU registers and UART baud and left the
+target halted with fixture outputs zero. Exact analog state remains
+unverified. Reset before returning the board to application use.
