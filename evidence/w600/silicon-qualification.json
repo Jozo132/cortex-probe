@@ -1,0 +1,89 @@
+{
+  "date": "2026-12-26",
+  "target": "WinnerMicro W600 (W600-PICO)",
+  "probe": {
+    "board": "rp2350a-blackpill",
+    "profile": "blackpill-connected",
+    "serial": "CF6088FCDF03D1A3",
+    "fixturePolicy": "host/targets/w600-pico.json"
+  },
+  "identity": {
+    "cpuid": "0x412fc231",
+    "core": "Cortex-M3 r2p1",
+    "fpCtrl": "0x00000260",
+    "dwtCtrl": "0x4f000000",
+    "nocycCnt": true,
+    "qspiJedecId": "0x146085",
+    "flashPart": "Puya P25Q80H",
+    "flashBytes": 1048576,
+    "sramBytes": 294912,
+    "irqCount": 42
+  },
+  "nativeDebugger": {
+    "attach": true,
+    "halt": true,
+    "registerRw": true,
+    "sram288kRw": true,
+    "singleStep": true,
+    "qspiFlashProgramVerify4KiB": true,
+    "qspiFlashProgramMs": 757,
+    "fpbBreakpointHit": true,
+    "releaseClean": true
+  },
+  "differentialSuites": {
+    "passed": 16,
+    "total": 16,
+    "passMask": "0x0000ffff",
+    "failMask": "0x00000000",
+    "hwCrypto": {
+      "crc32": "0xcbf43926",
+      "crcCycles": 102,
+      "sha1": ["0xa9993e36", "0x4706816a", "0xba3e2571", "0x7850c26c", "0x9cd0d89d"],
+      "sha1Cycles": 302,
+      "md5": ["0x98500190", "0xb04fd23c", "0x7d3f96d6", "0x727fe128"],
+      "aes128Ecb": ["0x1d842539", "0xfb09dc02", "0x978511dc", "0x320b6a19"],
+      "aesCycles": 117,
+      "dma256Cycles": 840
+    }
+  },
+  "wcetRtaTiming": {
+    "counter": "SysTick->VAL (24-bit CPU clock, CLKSOURCE=1)",
+    "kernels": [
+      { "name": "empty", "mhz": 40, "silicon": 1, "emu": 1 },
+      { "name": "adds16_128", "mhz": 40, "silicon": 195, "emu": 195 },
+      { "name": "addw32_128", "mhz": 40, "silicon": 387, "emu": 387 },
+      { "name": "mulw_128", "mhz": 40, "silicon": 390, "emu": 388 },
+      { "name": "sdiv_0_7_16", "mhz": 40, "silicon": 51, "emu": 50 },
+      { "name": "sdiv_7_7_16", "mhz": 40, "silicon": 83, "emu": 82 },
+      { "name": "sdiv_123m_7_16", "mhz": 40, "silicon": 92, "emu": 98 },
+      { "name": "sdiv_max_3_16", "mhz": 40, "silicon": 150, "emu": 149 },
+      { "name": "udiv_hi_3_16", "mhz": 40, "silicon": 147, "emu": 150 },
+      { "name": "smull_64", "mhz": 40, "silicon": 198, "emu": 196 },
+      { "name": "branch_128", "mhz": 40, "silicon": 1147, "emu": 1147 },
+      { "name": "ldr_sram_128", "mhz": 40, "silicon": 197, "emu": 194 },
+      { "name": "str_sram_128", "mhz": 40, "silicon": 307, "emu": 324 },
+      { "name": "ldr_rom_128", "mhz": 40, "silicon": 195, "emu": 193 },
+      { "name": "ldr_flash_128", "mhz": 40, "silicon": 9863, "emu": 9857 },
+      { "name": "ldr_apb_64", "mhz": 40, "silicon": 452, "emu": 449 },
+      { "name": "ldr_apb_64", "mhz": 80, "silicon": 646, "emu": 641 },
+      { "name": "ldmia4_64", "mhz": 40, "silicon": 452, "emu": 452 },
+      { "name": "irq_entry", "mhz": 40, "silicon": 28, "emu": 28 },
+      { "name": "irq_roundtrip", "mhz": 40, "silicon": 50, "emu": 50 },
+      { "name": "timer0_100us", "mhz": 40, "silicon": 4029, "emu": 4019 },
+      { "name": "timer0_100us", "mhz": 80, "silicon": 8051, "emu": 8029 }
+    ]
+  },
+  "pioCaptures": {
+    "passed": 4,
+    "total": 4,
+    "walk1Pins": 13,
+    "pwm1kHz": {
+      "ch0_pb18_gp9": { "periodUs": 997.67, "dutyPct": 24.37 },
+      "ch1_pb17_gp14": { "periodUs": 997.33, "dutyPct": 48.74 },
+      "ch2_pb16_gp13": { "periodUs": 997.67, "dutyPct": 75.63 },
+      "ch3_pb15_gp12": { "periodUs": 997.67, "dutyPct": 9.72 }
+    },
+    "uart1Tx115200": { "pin": "PB12/GP2", "decodedBytes": 43, "pattern": "W600PICO\n" },
+    "lspi250kHz": { "pins": ["PB16/GP13", "PB15/GP12", "PB18/GP9"], "clockRises": 192, "firstWord": "0x34125aa5" }
+  }
+}

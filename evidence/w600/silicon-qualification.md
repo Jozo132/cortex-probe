@@ -1,0 +1,53 @@
+# WinnerMicro W600 (W600-PICO) silicon qualification and WCET/RTA timing record
+
+2026-12-26, RP2350A Blackpill serial `CF6088FCDF03D1A3`, profile
+`blackpill-connected`, saved policy [w600-pico.json](../../host/targets/w600-pico.json)
+(`outputs: 0` passive baseline, Arm SWD on `GP8` = PB6/SWDIO and `GP7` = PB7/SWCLK).
+Machine-readable archive: [silicon-qualification.json](silicon-qualification.json).
+
+## Target identity and wiring
+
+- **SWD**: `CPUID = 0x412fc231` (Arm Cortex-M3 r2p1), `FP_CTRL = 0x00000260` (6 code breakpoints, 2 literal comparators), `DWT_CTRL = 0x4f000000` (`NOCYCCNT = 1`), `ICTR = 0x00000001` (42 external IRQs).
+- **Memory**: 256 KiB Boot ROM (`0x00000000..0x0003FFFF`), 1 MiB internal Puya `P25Q80H` QSPI Flash (`0x08000000..0x080FFFFF`, JEDEC `0x146085`), 288 KiB SRAM (`0x20000000..0x20047FFF`).
+- **Native debugger & QSPI flasher**: Attach, halt, register R/W, full 288 KiB SRAM R/W, single-step, 4 KiB QSPI sector erase + 256 B page program + readback verify at `0x080ff000` (`757 ms`), FPB hardware breakpoint hit at `0x080ff002`, and clean session release all verified on live silicon.
+- **Fixture map**: `GP0 = RESET`, `GP1 = WAKEUP`, `GP2 = PB12`, `GP3 = PB11`, `GP4 = PB10`, `GP5 = PB9`, `GP6 = PB8`, `GP7 = PB7 (SWCLK)`, `GP8 = PB6 (SWDIO)`, `GP9 = PB18`, `GP10 = PB13`, `GP11 = PB14`, `GP12 = PB15`, `GP13 = PB16`, `GP14 = PB17`, `GP16 = PA1`, `GP17 = PA0`.
+
+## Calibrated WCET/RTA timing benchmarks (`SysTick->VAL` @ 40 MHz & 80 MHz)
+
+Because W600's Cortex-M3 r2p1 omits `DWT->CYCCNT` (`NOCYCCNT = 1`), all
+cycle-accurate WCET/RTA measurements use the 24-bit CPU-clock `SysTick->VAL`
+(`CLKSOURCE = 1`) down-counter.
+
+| Kernel | Clock | Live W600 silicon (cyc) | `cortex-emu` (`CORTEX_EMU_DEVICE_W600`) | Error |
+| --- | ---: | ---: | ---: | ---: |
+| Empty `SysTick->VAL` read | 40 / 80 MHz | 1 | 1 | 0.00% |
+| `ADDS` (16-bit Thumb) ×128 | 40 / 80 MHz | 195 | 195 | 0.00% |
+| `ADD.W` (32-bit Thumb-2) ×128 | 40 / 80 MHz | 387 | 387 | 0.00% |
+| `MUL.W` ×128 | 40 / 80 MHz | 390 | 388 | -0.51% |
+| `SDIV` ×16 (`0 / 7`) | 40 / 80 MHz | 51 | 50 | -1.96% |
+| `SDIV` ×16 (`7 / 7`) | 40 / 80 MHz | 83 | 82 | -1.20% |
+| `SDIV` ×16 (`123456789 / 7` iter) | 40 / 80 MHz | 92 | 98 | +6.52% |
+| `SDIV` ×16 (`0x7fffffff / 3` iter) | 40 / 80 MHz | 150 | 149 | -0.67% |
+| `UDIV` ×16 (`0x80000001 / 3` iter) | 40 / 80 MHz | 147 | 150 | +2.04% |
+| `SMULL` ×64 | 40 / 80 MHz | 198 | 196 | -1.01% |
+| Branch loop (`SUBS; BNE`) ×128 | 40 / 80 MHz | 1,147 | 1,147 | 0.00% |
+| `LDR` SRAM ×128 | 40 / 80 MHz | 197 | 194 | -1.52% |
+| `STR` SRAM ×128 | 40 / 80 MHz | 307 | 324 | +5.54% |
+| `LDR` Boot ROM (`0x00000000`) ×128 | 40 / 80 MHz | 195 | 193 | -1.03% |
+| `LDR` QSPI Flash (`0x080ff000`) ×128 | 40 / 80 MHz | 9,863 | 9,857 | -0.06% |
+| `LDR` APB (`GPIOA_DATA`) ×64 | 40 MHz | 452 | 449 | -0.66% |
+| `LDR` APB (`GPIOA_DATA`) ×64 | 80 MHz | 646 | 641 | -0.77% |
+| `LDMIA` 4-reg burst ×64 | 40 / 80 MHz | 452 | 452 | 0.00% |
+| `NVIC_STIR` ISR entry latency | 40 / 80 MHz | 28 | 28 | 0.00% |
+| `NVIC_STIR` ISR round-trip | 40 / 80 MHz | 50 | 50 | 0.00% |
+| `TIMER0` 100 µs (40 MHz CPU) | 40 MHz | 4,029 | 4,019 | -0.25% |
+| `TIMER0` 100 µs (80 MHz CPU) | 80 MHz | 8,051 | 8,029 | -0.27% |
+
+## Peripheral, crypto, and physical PIO capture results
+
+- **Same-image differential replay (16/16 PASS)**: Core ARMv7-M (`CPUID`, `SDIV`/`UDIV`/`SMULL`/`RBIT`/`CLZ`/`REV`, `LDREX`/`STREX`, SRAM bit-banding `0x22000000`, `SVC`/`SysTick`/`NVIC_STIR`), `CLK_RST` 40 MHz -> 80 MHz switch, `GPIOA`/`GPIOB` + peripheral bit-banding `0x42000000`, `TIMER0` periodic NVIC IRQ #26, `WDG` countdown + IRQ #32, `PMU`/`RTC` calendar readback, `DMA` Ch0 256 B mem-to-mem + IRQ #13 (`840` cyc), `CRYPTO` CRC-32 IEEE (`0xcbf43926`, `102` cyc), `CRYPTO` SHA-1 (`a9993e36 4706816a ba3e2571 7850c26c 9cd0d89d`, `302` cyc) + MD5 (`98500190 b04fd23c 7d3f96d6 727fe128`), `CRYPTO` NIST FIPS-197 AES-128 ECB encrypt + decrypt (`3925841d 02dc09fb dc118597 196a0b32`, `117` cyc), `CRYPTO` 32-bit RNG, `UART0/1/2`, `LSPI` master (`TRANSFER_DONE`), `I2C`, `PWM`, `SD_ADC` (`8192`), and `QSPI_FLASH` JEDEC `0x146085` + XIP readback `0x57363030`.
+- **Physical 0.5–2 MHz PIO captures (4/4 PASS)**:
+  - **13-pin GPIO Walk-1** (500 kHz, 2048 × 32-bit wideGpio samples = 4.096 ms): all 13 wired GPIOs (`PB12/GP2`, `PB11/GP3`, `PB10/GP4`, `PB9/GP5`, `PB8/GP6`, `PB18/GP9`, `PB13/GP10`, `PB14/GP11`, `PB15/GP12`, `PB16/GP13`, `PB17/GP14`, `PA1/GP16`, `PA0/GP17`) verified with 200 µs high pulses.
+  - **4-channel Hardware PWM @ 1 kHz** (1 MHz, 4096 samples): `CH0 (PB18/GP9)` `997.67 µs` / `24.37%`, `CH1 (PB17/GP14)` `997.33 µs` / `48.74%`, `CH2 (PB16/GP13)` `997.67 µs` / `75.63%`, `CH3 (PB15/GP12)` `997.67 µs` / `9.72%`.
+  - **UART1 TX @ 115200 8N1** on `PB12/GP2` (1 MHz, 4096 samples): 43 bytes decoded (`"W600PICO\n"` repeated).
+  - **LSPI Master TX @ 250 kHz** on `PB16/GP13 (CK)`, `PB15/GP12 (CS)`, `PB18/GP9 (MOSI)` (2 MHz, 4096 samples): 192 clock rises, `0x34125aa5` exact byte order of `0xA55A1234`.

@@ -1,0 +1,11 @@
+{
+  "protocol": "arm",
+  "interfaces": ["master", "cmsis-dap"],
+  "dataPin": 8,
+  "clockPin": 7,
+  "pinout": {
+    "name": "w600-pico",
+    "pads": [1, 2, 3, 4, 5, 6, 7, 0, 0, 9, 10, 11, 12, 13, 14, 0, 16, 17]
+  },
+  "outputs": 0
+}

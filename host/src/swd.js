@@ -313,12 +313,14 @@ export class SwdMemory {
         await this.transfer(false, true, 12);
     }
 
-    /** @param {number} address @param {Buffer} data @param {{verify?:boolean}} [options] */
-    async write32Block(address, data, { verify = true } = {}) {
-        const sramEnd = this.adiv6 ? 0x20082000 : 0x20005000;
-        if (!Buffer.isBuffer(data) || !Number.isInteger(address) || address < 0x20000000 ||
-            address % 4 || data.length < 4 || data.length % 4 ||
-            address + data.length > sramEnd) {
+    /** @param {number} address @param {Buffer} data @param {{verify?:boolean,sramEnd?:number,allowMmio?:boolean}} [options] */
+    async write32Block(address, data, { verify = true, sramEnd, allowMmio = false } = {}) {
+        const limit = sramEnd ?? (this.adiv6 ? 0x20082000 : 0x20005000);
+        const validRange = allowMmio
+            ? (address >= 0x40000000 && address + data.length <= 0x60000000)
+            : (address >= 0x20000000 && address + data.length <= limit);
+        if (!Buffer.isBuffer(data) || !Number.isInteger(address) || !validRange ||
+            address % 4 || data.length < 4 || data.length % 4) {
             throw new RangeError("Expected an aligned bounded SRAM block write");
         }
         const words = data.length / 4;

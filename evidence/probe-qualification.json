@@ -245,6 +245,24 @@
             "release": ["observed", "Restored passive nrf52840-supermini policy (outputs: 0) with all probe pins passive after active HIL runs"],
             "wireTiming": ["observed", "1 MHz PIO capture (6/6 PASS): 8-pin walk-1 (2020.5 us), 4-ch PWM0 1 kHz (999.86 us, 24.99/49.99/75.01/9.99%), GPIOTE+PPI 2 kHz (500.00 us / 50.00%), UARTE0/1 TX 115200 (27/27 B each), SPIM0 250 kHz; active HIL (5/6 PASS; QDEC open)"]
           }
+        },
+        {
+          "id": "blackpill-w600",
+          "target": "w600",
+          "fixture": "RP2350A Blackpill SWD (GP8=PB6/SWDIO, GP7=PB7/SWCLK) + 13-pin GPIO/AF fixture (GP0=RST, GP1=WKUP, GP2-6=PB12-PB8, GP9-14=PB18/PB13-PB17, GP16-17=PA1/PA0)",
+          "build": "blackpill-connected",
+          "date": "2026-12-26",
+          "report": "evidence/w600/silicon-qualification.md",
+          "results": {
+            "attach": ["observed", "Arm SWD on GP8/GP7, CPUID 0x412fc231 (Cortex-M3 r2p1), FP_CTRL 0x260, DWT_CTRL 0x4f000000 (NOCYCCNT=1), QSPI JEDEC 0x146085 (Puya P25Q80H 1 MiB)"],
+            "transfer": ["observed", "SWD memory reads/writes across 288 KiB SRAM (0x20000000-0x20047FFF), 1 MiB QSPI Flash (0x08000000) and AHB/APB peripherals"],
+            "runControl": ["observed", "DHCSR halt, resume, single-step, FPB hardware breakpoint hit at 0x080ff002, and WFI completion across 16/16 CPU/peripheral and 4/4 PIO capture suites"],
+            "registers": ["observed", "DCRSR/DCRDR core R0, SP, PC and xPSR read/write verified"],
+            "memory": ["observed", "Full 288 KiB SRAM upload/readback, bit-banding (0x22000000/0x42000000), and 40/80 MHz SysTick->VAL WCET/RTA calibration"],
+            "flash": ["observed", "Native QSPI controller 4 KiB sector erase, 256 B page program and full readback verification at 0x080ff000 (757 ms)"],
+            "release": ["observed", "Saved passive w600-pico policy (outputs: 0) with clean SWD session release"],
+            "wireTiming": ["observed", "0.5-2 MHz PIO captures (4/4 PASS): 13-pin GPIO walk-1 across PB8-PB18/PA0-PA1, 4-ch 1 kHz PWM (997.67 us, 24.37/48.74/75.63/9.72%), UART1 TX 115200 ('W600PICO\\n' 43 B), LSPI 250 kHz (192 clocks, 0x34125aa5)"]
+          }
         }
       ]
     },
