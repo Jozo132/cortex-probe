@@ -91,3 +91,72 @@ Exploratory two-word products varied across runs and a three-word identity
 product disagreed. These widths remain unsupported. Other widths, interrupt
 delivery to a running handler, complete RSA signatures and cycle timing
 remain unqualified.
+
+## Factory receive ADC exploration
+
+The RP2350 fixture above (0.1.0 local, Node 22.22.3) attached over SWD
+to the halted W600, JEDEC `0x146085`. No application image, flash write,
+packet TX, tone generator or factory calibration procedure was used.
+This is a silicon observation only. The emulator's packet injection
+does not exercise the ADC.
+
+The [W60x SDK WLAN archive](https://github.com/w600/sdk/blob/a3aa672e8fb87c1cda7420ab59e7cdf1b8271c3e/lib/libwlan.a)
+contains `tls_rx_data_from_adc` in `tls_wl_rf.o` and `data_acquire_once`
+and `read_IQ_data` in `tx_lo_cal.o`. The RX routine extracts two ten-bit
+fields per word and caps its print loop at 1024 words. The calibration
+routine's signed conversion does not establish the RX encoding.
+
+| Address | Observation in this fixture |
+| --- | --- |
+| 0x40000A1C | RX routine clears bits 28 and 27 |
+| 0x400014CC | RF idle setup 0x190, receive selection 0x19C |
+| 0x40000B00 | Set bit 22 relative to baseline 0x40200 |
+| 0x40000B08 | Baseline 0x05FFE000. Sweep used 0x21FFE000, 0x31FFE000, then 0x35FFE000 for arm, acquire and stop |
+| 0x4001C000 | 1024 readable packed words after acquisition. Maximum depth unknown |
+| 0x20008000 | SDK alternative address. No observed update in first 4 KiB. Do not assume this SRAM is free |
+
+With RF setup omitted, three initial SRAM reads matched preexisting data.
+The peripheral window gave constant pairs (0,0), then (115,115) with
+0x19C selected. With the SDK 20 MHz RF table applied over RF SPI
+(registers 3–21 except 13, register 6 toggle and table entries 22–29),
+three acquisitions gave 999, 993 and 1004 distinct pairs. A separate
+6/1/11/6 pass yielded 24/24 stable full-window rereads. In four checks
+the first 64 words were already stable during acquisition. This does
+not demonstrate live streaming or determine the trigger edge.
+
+### Receive tuning sweep
+
+Tune RF registers 1 and 2 per SDK `rf_chan24g_20m`, verify readback,
+then select RX and allow 5 ms settling. Channels 1 through 11 followed
+by 6 again, four bursts each with requested host waits of 1, 2, 5 and
+20 ms before stop. SWD adds latency. All 48 bursts were distinct,
+48/48 first-64-byte rereads matched, no timeout occurred and all 49152
+words had bits 31–20 clear. Raw sweep SHA-256
+`3ee1f6ba0de62438fad7bd45fa522114117f94716b20a53885a60f9df8739611`.
+
+Use bits 9–0 plus j times bits 19–10 as unsigned codes, subtract each
+burst mean, apply a Hann window and compute a 1024-point complex FFT.
+Normalize power by each burst's total and take the per-bin median over
+four bursts. All bursts included, including a clipped channel 6 burst
+with 89.6% of pairs at a rail on at least one component.
+
+| Channel | Nominal center (MHz) | Median peak bin | Individual peaks matching |
+| --- | ---: | ---: | ---: |
+| 5 | 2432 | +205 | 4/4 |
+| 6 | 2437 | +77 | 2/4 |
+| 7 | 2442 | −51 | 4/4 |
+| 8 | 2447 | −179 | 4/4 |
+| 6 repeat | 2437 | +77 | 4/4 |
+
+The slope implies 5 MHz × 1024 / 128 ≈ 40 MS/s complex, or 25.6 µs
+per burst. Bin spacing would be 39.06 kHz. This is an inference from
+nominal tuning, without an independent timebase or uncertainty bound.
+The line near 2440 MHz could be a clock harmonic. No calibrated external
+source established antenna sensitivity, bandwidth, absolute polarity,
+image rejection, continuous operation or overflow behavior.
+
+Cleanup verified channel 6, the four control baselines, checked SRAM,
+halted core and fixture outputs zero after session release. Exact RF
+restoration is inconclusive. RF[7] read 0x8962 after writing its original
+0x0162. RF[9,11,15,16] varied across reads. Reinitialize the radio before
+using this fixture for further calibrated measurements.
