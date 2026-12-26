@@ -625,6 +625,15 @@ export class Ch32v307Debug {
             signal?.throwIfAborted();
             if ((await this.readMemory(address, FLASH_PAGE)).equals(data)) continue;
             if (!stubLoaded) {
+                // Reset-and-halt the MCU so active firmware peripherals (BLE/ETH DMA, PFIC IRQs,
+                // PLL/sleep clocks) are back at clean HSI reset state before running the SRAM stub.
+                await this.writeDmi(DMCONTROL, 0x80000003);
+                await waitFor(() => this.readDmi(DMSTATUS), status => Boolean(status & 0xc0000), "CH32V307 reset-halt");
+                await this.writeDmi(DMCONTROL, 0x80000001);
+                await this.writeDmi(DMCONTROL, 0x90000001);
+                await this.writeDmi(DMCONTROL, 0x80000001);
+                await waitFor(() => this.isHalted(), Boolean, "CH32V307 halted after reset");
+                await this.writeDmi(DMCONTROL, 0x00000001);
                 await this.writeMemory(stubAddr, stub);
                 stubLoaded = true;
             }
