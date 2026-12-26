@@ -617,8 +617,8 @@ export class Ch32v307Debug {
         ];
         const stub = Buffer.alloc(stubWords.length * 4);
         stubWords.forEach((w, i) => stub.writeUInt32LE(w >>> 0, i * 4));
-        const stubAddr = RAM_BASE;
-        const bufAddr = RAM_BASE + 0x200;
+        const stubAddr = RAM_BASE + 0x6000;
+        const bufAddr = RAM_BASE + 0x6200;
         let stubLoaded = false;
 
         for (const [address, data] of pages) {
