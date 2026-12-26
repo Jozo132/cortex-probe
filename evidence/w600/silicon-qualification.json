@@ -7,6 +7,20 @@
     "serial": "CF6088FCDF03D1A3",
     "fixturePolicy": "host/targets/w600-pico.json"
   },
+  "rsaMontgomery": {
+    "transport": "halted SWD MMIO, no target image",
+    "probeFirmware": "0.1.0 local",
+    "host": "Node 22.22.3",
+    "wordCounts": [4, 8, 16, 32, 64],
+    "commandsPerWidth": ["0x24", "0x20", "0x2c", "0x28", "0x24", "0x2c"],
+    "controlReadback": [5, 1, 13, 9, 5, 13],
+    "irq": 38,
+    "fullResultMatches": 30,
+    "attempts": 30,
+    "timeouts": 0,
+    "timing": "unmeasured",
+    "excluded": "Exploratory 2- and 3-word results disagreed with Montgomery arithmetic."
+  },
   "identity": {
     "cpuid": "0x412fc231",
     "core": "Cortex-M3 r2p1",

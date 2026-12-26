@@ -67,3 +67,27 @@ silicon and `cortex-emu` (`CORTEX_EMU_DEVICE_W600`):
   - **4-channel Hardware PWM @ 1 kHz** (1 MHz, 4096 samples): `CH0 (PB18/GP9)` `997.67 µs` / `24.37%`, `CH1 (PB17/GP14)` `997.33 µs` / `48.74%`, `CH2 (PB16/GP13)` `997.67 µs` / `75.63%`, `CH3 (PB15/GP12)` `997.67 µs` / `9.72%`.
   - **UART1 TX @ 115200 8N1** on `PB12/GP2` (1 MHz, 4096 samples): 43 bytes decoded (`"W600PICO\n"` repeated).
   - **LSPI Master TX @ 250 kHz** on `PB16/GP13 (CK)`, `PB15/GP12 (CS)`, `PB18/GP9 (MOSI)` (2 MHz, 4096 samples): 192 clock rises, `0x34125aa5` exact byte order of `0xA55A1234`.
+
+## RSA accelerator follow-up
+
+With the same fixture and halted W600, the host issued aligned SWD
+transactions directly to the shared QSPI/A window at `0x40002200` and
+the B, M, D and control windows at successive 256-byte offsets. No target
+image or flash writes were needed. The command sequence follows the
+[W60x driver](https://github.com/w600/sdk/blob/master/platform/common/crypto/wm_crypto_hard.c).
+
+For each of 4, 8, 16, 32 and 64 words, let R be 2 raised to the operand
+width in bits. With M = R − 1, MC = 1, A = 3 and B = 5, commands
+24, 20, 2c and 28 (hex) produced D = 15, A = 225, D = 50625 and
+A = 253125. With M = R − 59, MC = 2693454067 and B = 59, command
+24 preserved A = R − 62 in D. Squaring A = R − 118 with command 2c
+returned D = 59. All 30 full results, control readbacks and IRQ 38
+pending bits matched the emulator regression in `tests/w600.test.cjs`.
+The host acknowledged each command with zero and cleared the pending bit.
+Saved buffer and configuration words read back correctly after restoration.
+The core remained halted and the fixture output mask remained zero.
+
+Exploratory two-word products varied across runs and a three-word identity
+product disagreed. These widths remain unsupported. Other widths, interrupt
+delivery to a running handler, complete RSA signatures and cycle timing
+remain unqualified.
