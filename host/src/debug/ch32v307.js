@@ -92,7 +92,27 @@ export class Ch32v307Debug {
                 throw new Error(`Unsupported WCH RVSWD part 0x${part.toString(16).padStart(8, "0")}`);
             }
             const target = new Ch32v307Debug(probe, part);
-            if (family === 0x307) {
+            if (family === 0x208) {
+                target.id = "ch32v208";
+                const wasHalted = await target.isHalted();
+                try {
+                    if (!wasHalted) await target.halt();
+                    else {
+                        await target.writeDmi(ABSTRACTAUTO, 0);
+                        await target.writeDmi(ABSTRACTCS, 0x700);
+                    }
+                    const flacap = (await target.readMemory(0x1ffff7e0, 2)).readUInt16LE(0);
+                    // CH32V208WBU6 has 128 KiB zero-wait main flash (ESIG_FLACAP reports 160 KiB).
+                    const flashBytes = (flacap >= 32 && flacap <= 128) ? flacap * 1024 : 128 * 1024;
+                    target.flash.length = flashBytes;
+                    target.ram.length = 64 * 1024;
+                    target.memoryMap[0].length = flashBytes;
+                    target.memoryMap[1].length = flashBytes;
+                    target.memoryMap[2].length = 64 * 1024;
+                } finally {
+                    if (!wasHalted) await target.resume();
+                }
+            } else if (family === 0x307) {
                 const wasHalted = await target.isHalted();
                 try {
                     if (!wasHalted) await target.halt();
