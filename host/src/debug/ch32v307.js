@@ -583,50 +583,44 @@ export class Ch32v307Debug {
         signal?.throwIfAborted();
         if (!await this.isHalted()) throw new Error("Halt the CH32V307 before programming flash");
 
-        const read32 = async addr => (await this.readMemory(addr, 4)).readUInt32LE(0);
-        const write32 = (addr, val) => this.#writeMemory(addr, val, 4);
-        const ready = () => waitFor(() => read32(FLASH_STATR), s => !(s & 1), "CH32V307 flash controller");
-        const complete = async () => {
-            const status = await ready();
-            if ((status & FLASH_ERRORS) || !(status & 0x20)) {
-                throw new Error(`CH32V307 flash operation failed (STATR=0x${status.toString(16)})`);
-            }
-            await write32(FLASH_STATR, 0x20);
-        };
+        // Resident RV32I 256-byte fast-page flash stub (PAGE_ER + PAGE_PG + PG_STRT + relock + ebreak).
+        const stubWords = [
+            0x400222b7, 0x00c2a303, 0x00137313, 0xfe031ce3, 0x0102a303, 0x08037393, 0x00038e63, 0x456703b7,
+            0x12338393, 0x0072a223, 0xcdef93b7, 0x9ab38393, 0x0072a223, 0x0102a303, 0x000083b7, 0x007373b3,
+            0x00038e63, 0x456703b7, 0x12338393, 0x0272a223, 0xcdef93b7, 0x9ab38393, 0x0272a223, 0x03400313,
+            0x0062a623, 0x00c50e33, 0x09c57263, 0x00020337, 0x0062a823, 0x00a2aa23, 0x00020337, 0x04030313,
+            0x0062a823, 0x00c2a303, 0x00137393, 0xfe039ce3, 0x0002a823, 0x00010337, 0x0062a823, 0x04000e93,
+            0x00050f13, 0x0005af83, 0x01f52023, 0x00c2a303, 0x00237393, 0xfe039ce3, 0x00450513, 0x00458593,
+            0xfffe8e93, 0xfe0e90e3, 0x00210337, 0x0062a823, 0x00c2a303, 0x00137393, 0xfe039ce3, 0x0002a823,
+            0x01437393, 0x00039863, 0xf81ff06f, 0x00000513, 0x0080006f, 0x00030513, 0x00008337, 0x08030313,
+            0x0062a823, 0x00100073
+        ];
+        const stub = Buffer.alloc(stubWords.length * 4);
+        stubWords.forEach((w, i) => stub.writeUInt32LE(w >>> 0, i * 4));
+        const stubAddr = RAM_BASE;
+        const bufAddr = RAM_BASE + 0x200;
+        let stubLoaded = false;
 
-        await ready();
-        try {
-            if ((await read32(FLASH_CTLR)) & FLASH_LOCK) {
-                await write32(FLASH_KEYR, 0x45670123);
-                await write32(FLASH_KEYR, 0xcdef89ab);
-                if ((await read32(FLASH_CTLR)) & FLASH_LOCK) throw new Error("CH32V307 flash controller stayed locked");
+        for (const [address, data] of pages) {
+            signal?.throwIfAborted();
+            if ((await this.readMemory(address, FLASH_PAGE)).equals(data)) continue;
+            if (!stubLoaded) {
+                await this.writeMemory(stubAddr, stub);
+                stubLoaded = true;
             }
-            await write32(FLASH_STATR, FLASH_ERRORS | 0x20);
-            for (const [address, data] of pages) {
-                signal?.throwIfAborted();
-                if ((await this.readMemory(address, FLASH_PAGE)).equals(data)) continue;
-                // 4 KiB standard sector erase (PER = 0x2, STRT = 0x40)
-                await write32(FLASH_CTLR, 0x2);
-                await write32(FLASH_ADDR, address);
-                await write32(FLASH_CTLR, 0x42);
-                await complete();
-                // Standard halfword program (PG = 0x1); CH32V307 erased flash reads 0xe339.
-                await write32(FLASH_CTLR, 0x1);
-                for (let offset = 0; offset < data.length; offset += 2) {
-                    signal?.throwIfAborted();
-                    const value = data.readUInt16LE(offset);
-                    if (value === 0xe339) continue;
-                    await this.#writeMemory(address + offset, value, 2);
-                    await complete();
-                }
-                await write32(FLASH_CTLR, 0);
-                if (!(await this.readMemory(address, FLASH_PAGE)).equals(data)) {
-                    throw new Error(`CH32V307 flash verification failed at 0x${address.toString(16)}`);
-                }
+            await this.writeMemory(bufAddr, data);
+            await this.writeRegister(10, address);    // a0 = flash page
+            await this.writeRegister(11, bufAddr);    // a1 = SRAM buffer
+            await this.writeRegister(12, FLASH_PAGE); // a2 = 4096
+            await this.resume(stubAddr);
+            await waitFor(() => this.isHalted(), Boolean, "CH32V307 flash stub", 5000);
+            const rc = await this.readRegister(10);
+            if (rc !== 0) {
+                throw new Error(`CH32V307 flash stub failed at 0x${address.toString(16)} (STATR=0x${rc.toString(16)})`);
             }
-        } finally {
-            await write32(FLASH_CTLR, FLASH_LOCK);
-            if (!((await read32(FLASH_CTLR)) & FLASH_LOCK)) throw new Error("CH32V307 flash controller failed to relock");
+            if (!(await this.readMemory(address, FLASH_PAGE)).equals(data)) {
+                throw new Error(`CH32V307 flash verification failed at 0x${address.toString(16)}`);
+            }
         }
     }
 }
