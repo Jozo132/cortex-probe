@@ -246,7 +246,7 @@ static uint16_t PROBE_TIME_CRITICAL(apply_fixture)(probe_state *state, const uin
     if (protocol == PROBE_DEBUG_NUVOTON_ICP) debug_pins |= 1u << reset;
     if (interfaces & PROBE_DEBUG_JTAG) debug_pins |= UINT32_C(0xf0000);
     if ((debug_pins & mask) || (uart_enabled &&
-        (!board_uart_pair(uart_tx, uart_rx) || (interfaces & PROBE_DEBUG_ARDULINK) ||
+        (!board_tunnel_pair(uart_tx, uart_rx) || (interfaces & PROBE_DEBUG_ARDULINK) ||
          (((1u << uart_tx) | (1u << uart_rx)) & (debug_pins | mask))))) return STATUS_INVALID;
 
     static uint8_t previous[PROBE_FIXTURE_MAX_BYTES];
@@ -493,10 +493,13 @@ void PROBE_TIME_CRITICAL(probe_dispatch)(probe_state *state, const probe_packet 
                     (request->size == 2 && request->payload[1] > 1)) {
                     status = STATUS_INVALID;
                 } else {
-                    if (request->size >= 1) state->auto_swap_pins = request->payload[0] != 0;
                     if (request->size == 2 && request->payload[1] == 1) {
-                        if (!state->uart_enabled || !board_uart_pair(state->uart_rx, state->uart_tx)) {
+                        if (!state->uart_enabled || !board_tunnel_pair(state->uart_rx, state->uart_tx)) {
                             status = STATUS_INVALID;
+                            break;
+                        }
+                        if (!fixture_idle(state)) {
+                            status = STATUS_CONFLICT;
                             break;
                         }
                         uint8_t tmp = state->uart_tx;
@@ -505,6 +508,7 @@ void PROBE_TIME_CRITICAL(probe_dispatch)(probe_state *state, const probe_packet 
                         state->auto_swap_active = !state->auto_swap_active;
                         ++state->pinout_revision;
                     }
+                    if (request->size >= 1) state->auto_swap_pins = request->payload[0] != 0;
                     reply->data[0] = state->auto_swap_pins ? 1u : 0u;
                     reply->data[1] = state->auto_swap_active ? 1u : 0u;
                     reply->packet.size = 2;

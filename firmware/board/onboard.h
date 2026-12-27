@@ -17,6 +17,9 @@ static inline unsigned board_uart_unit(unsigned pin) { return pin >= 4 && pin < 
 static inline bool board_uart_pair(unsigned tx, unsigned rx) {
     return tx < 18 && rx < 18 && !(tx & 1u) && (rx & 1u) && board_uart_unit(tx) == board_uart_unit(rx);
 }
+static inline bool board_tunnel_pair(unsigned tx, unsigned rx) {
+    return board_uart_pair(tx, rx) || board_uart_pair(rx, tx);
+}
 void board_init(void);
 void board_self_test(uint64_t now);
 void board_activity_pulse(uint64_t now);

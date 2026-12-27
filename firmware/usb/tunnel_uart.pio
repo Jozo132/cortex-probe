@@ -1,0 +1,23 @@
+.program tunnel_uart
+; Two state machines share this program. Each bit occupies eight clocks.
+; Y holds the bit count minus one for the respective direction.
+public tx_start:
+    pull block
+    mov x, y
+tx_bit:
+    out pins, 1
+    jmp x-- tx_bit [6]
+public tx_end:
+
+public rx_start:
+    wait 0 pin 0
+    mov x, y [10]
+rx_bit:
+    in pins, 1
+    jmp x-- rx_bit [6]
+    jmp pin good_stop
+    wait 1 pin 0
+    jmp rx_start
+good_stop:
+    push block
+public rx_end:
