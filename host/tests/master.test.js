@@ -949,6 +949,22 @@ test("tick stimulus reports exact timing and rejects unrepresentable dwells befo
     assert.equal(await started, 17);
 });
 
+test("low hold selects one pin and enforces a finite duration", async () => {
+    const channel = link();
+    const probe = await CortexProbe.connect({ transport: channel.transport });
+    for (const [pin, ms] of [[16, 5000], [-1, 100], [1, 9], [1, 6001], [1, 10.1]]) {
+        await assert.rejects(probe.stimulus.holdLow(pin, ms), RangeError);
+    }
+    assert.equal(channel.requests.length, 0);
+    const started = probe.stimulus.holdLow(5, 5500);
+    await Promise.resolve();
+    const request = channel.requests[0];
+    assert.equal(request.command, 0x0615);
+    assert.deepEqual(request.payload, Buffer.from([32, 0, 0x7c, 0x15]));
+    channel.send({ ...request, flags: 1, payload: Buffer.from([1, 0, 0, 0]) });
+    assert.equal(await started, 1);
+});
+
 test("bounded stimulus uses timed events, job IDs and independent completion notifications", async () => {
     const channel = link();
     const probe = await CortexProbe.connect({ transport: channel.transport });

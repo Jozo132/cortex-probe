@@ -705,6 +705,7 @@ void PROBE_TIME_CRITICAL(probe_dispatch)(probe_state *state, const probe_packet 
                     status = state->gpio_drive_batch(&state->gpio_lease, request);
                 }
                 break;
+            case CMD_STIMULUS_HOLD_LOW:
             case CMD_STIMULUS_START:
             case CMD_STIMULUS_STATUS:
             case CMD_STIMULUS_CANCEL:

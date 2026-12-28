@@ -603,6 +603,18 @@ export class CortexProbe extends EventEmitter {
     };
 
     stimulus = {
+        /** @param {number} pin @param {number} durationMs */
+        holdLow: async (pin, durationMs) => {
+            if (!Number.isInteger(pin) || pin < 0 || pin > 15 ||
+                !Number.isInteger(durationMs) || durationMs < 10 || durationMs > 6000)
+                throw new RangeError("Invalid low hold pin or duration");
+            const data = Buffer.alloc(4);
+            data.writeUInt16LE(1 << pin);
+            data.writeUInt16LE(durationMs, 2);
+            const reply = await this.request(0x0615, data);
+            if (reply.length !== 4 || !reply.readUInt32LE()) throw new Error("Invalid hold reply");
+            return reply.readUInt32LE();
+        },
         /** @param {{legs: {high: number, low: number}[], periodTicks: number, frames: number[][], deadTicks: number,
          * limits: Awaited<ReturnType<CortexProbe["stimulus"]["limits"]>>}} config */
         startCenter: async ({ legs, periodTicks, frames, deadTicks, limits }) => {

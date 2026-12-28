@@ -25,7 +25,7 @@ static struct {
     uint64_t deadline;
     uint16_t result;
     uint32_t id;
-    bool report, completion;
+    bool report, completion, hold;
 } job;
 
 bool probe_stimulus_active(void) {
@@ -50,7 +50,7 @@ void probe_stimulus_service(uint64_t now) {
     if (!pio_sm_is_rx_fifo_empty(pio, job.engine.sms[0])) {
         bool done = !(pio->fdebug & job.tx_stall) && !dma_channel_is_busy(job.engine.channels[0]);
         finish(done ? 0 : STATUS_CONFLICT);
-    } else if (now >= job.deadline) {
+    } else if (now >= job.deadline || (job.hold && !probe_watchdog_progress_drive())) {
         finish(STATUS_CONFLICT);
     }
 }
@@ -112,7 +112,8 @@ static uint16_t start(probe_gpio_lease *lease, uint32_t mask, uint32_t count, ui
             pio_gpio_init(pio, pin);
         }
         job.mask = mask;
-        job.deadline = time_us_64() + duration + 250u;
+        job.hold = duration > MAX_DRIVE_US;
+        job.deadline = time_us_64() + duration + (job.hold ? 1500u : 250u);
         job.report = report;
         if (report && !++job.id) ++job.id;
         pio_sm_set_enabled(pio, sm, true);
@@ -169,11 +170,31 @@ static uint16_t submit_ticks(probe_gpio_lease *lease, const probe_packet *reques
     return start(lease, mask, count, (uint32_t)duration, true, TICK_CLOCK_CYCLES * 256u);
 }
 
+// A single low pattern at 10 kHz. Preload low before enabling output.
+// PIO drops direction independently of USB and the servicing core.
+static uint16_t hold_low(probe_gpio_lease *lease, const probe_packet *request) {
+    if (probe_stimulus_active() || job.completion) return STATUS_CONFLICT;
+    if (request->size != 4) return STATUS_INVALID;
+    uint32_t mask = probe_get16(request->payload), ms = probe_get16(request->payload + 2);
+    if (!mask || (mask & (mask - 1)) || ms < 10 || ms > 6000) return STATUS_INVALID;
+    uint64_t now = time_us_64();
+    if (!probe_gpio_service(lease, now) || lease->mask != mask || lease->outputs ||
+        !(lease->io->read(lease->io->context) & mask) ||
+        lease->session->deadline_us < now + ms * 1000u + 2000u) return STATUS_DENIED;
+    uint32_t clock = clock_get_hz(clk_sys);
+    if (!clock || clock % 10000u || clock / 10000u > 65535u) return STATUS_UNSUPPORTED;
+    // Seven ticks from direction enable to release in addition to the X countdown.
+    job.patterns[0] = (ms * 10u - 7u) << 16;
+    return start(lease, mask, 1, ms * 1000u, true, (clock / 10000u) * 256u);
+}
+
 uint16_t probe_stimulus_command(probe_gpio_lease *lease, const probe_packet *request, uint8_t *data, uint32_t *size) {
     switch (request->command) {
+        case CMD_STIMULUS_HOLD_LOW:
         case CMD_STIMULUS_START:
         case CMD_STIMULUS_TICKS: {
-            uint16_t status = request->command == CMD_STIMULUS_TICKS ? submit_ticks(lease, request) :
+            uint16_t status = request->command == CMD_STIMULUS_HOLD_LOW ? hold_low(lease, request) :
+                request->command == CMD_STIMULUS_TICKS ? submit_ticks(lease, request) :
                 submit(lease, request, true);
             if (status) return status;
             probe_put32(data, job.id);
