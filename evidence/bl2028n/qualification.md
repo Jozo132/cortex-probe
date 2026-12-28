@@ -20,4 +20,12 @@ Master scans used TMS GP8, TCK GP3, TDI GP0 and TDO GP6. At requested 50, 250 an
 
 OpenOCD 0.12.0 used CMSIS-DAP v2, JTAG at 250 kHz, a four-bit IR and its arm966e driver. It detected EmbeddedICE v6 and two breakpoint/watchpoint units. A hardware breakpoint at 0x48344 stopped the ARM core. After removing the breakpoint, a single step advanced PC to 0x48348 and set R0 to 0x58. The CPU resumed. The mapped vectors at 0x10000 and four words copied to 0x3ff000 agreed with the backup. The target driver rejected the generic MRC command. A subsequent connection resumed the core.
 
-A 5.12 s capture at a nominal 200 kHz after debug recorded 4000 consecutive blocks, zero overruns, 42 GP10 transitions, 2696 GP12 transitions and no GP9 transitions. This confirms activity after resume. Bus contention and physical clock uncertainty remain unmeasured.
+A 5.12 s capture at a nominal 200 kHz after debug recorded 4000 consecutive blocks, zero overruns, 42 GP10 transitions, 2696 GP12 transitions and no GP9 transitions. This confirms activity after resume.
+
+## Instruction RAM timing
+
+The follow-up used the same fixture with the OEM image and Timer 0 at nominal 26 MHz. The target executed short read loops from 0x3fe000 with interrupts masked. The measured windows and held-out comparisons are in the [emulator timing record](../../tools/cortex-emu/coverage/bl2028n-timing.json). The 80 MHz core clock is inferred. No independent clock calibration or controlled competing DMA workload was available.
+
+The initial data-stack fetch failed. The debugger also stepped past a breakpoint at the original resume PC, invalidating a register comparison. An instruction RAM attempt returned an invalid CPU mode during restoration and required a CEN restart. Two later trials saved 128 words for a 136-word image. The eight trailing words retained register values. Those trials were excluded. A CEN restart restored the original fill before the corrected tests.
+
+The corrected routine restored its own registers and returned to the original PC before the hardware comparison. Seven sessions passed with all 17 registers, the timer selector and all 136–147 scratch words verified. A further fixed-load run repeated the check. A separate readback found all 147 words restored and the selector at zero. The free-running count continued and the read-only capture latch changed. One attempted session failed the timer or clock precondition before any write.
