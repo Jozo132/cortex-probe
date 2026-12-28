@@ -160,7 +160,10 @@ info:
         case 0x03: text = serial; break;
         case 0x04: text = "2.1.0"; break;
         case 0x09: text = "0.1.0"; break;
-        case 0xf0: packet[1] = 1; packet[2] = io ? 1 : 0; return 3;
+        case 0xf0:
+            packet[1] = 1;
+            packet[2] = io ? (io->connect ? 1 : 0) | (io->jtag_connect ? 2 : 0) : 0;
+            return 3;
         case 0xfe: packet[1] = 1; packet[2] = 1; return 3;
         case 0xff: packet[1] = 2; packet[2] = PROBE_DAP_SIZE; packet[3] = 0; return 4;
         default: break;

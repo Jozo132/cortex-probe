@@ -54,6 +54,8 @@ enum { MASTER, TUNNEL, EVENT_SHORT = 1, EVENT_STOP = 2, EVENT_EXPIRY = 3, EVENT_
 static void quiesce(probe_resources *resources);
 static size_t cpu_activity(uint8_t *data);
 #if PROBE_RUNTIME_PINOUT
+static bool uart_reset(uint8_t pin, const uint8_t *preamble, size_t count, uint16_t settle_us);
+static bool sample_inputs(uint32_t mask, uint32_t *levels);
 static bool passive_reset_line(uint8_t pin, bool require_high) {
     uint8_t status[2];
     return board_gpio_status(pin, status) && status[0] == GPIO_FUNC_SIO &&
@@ -94,7 +96,10 @@ static probe_state state = {.gpio_status = board_gpio_status,
                             ,
                             .runtime_pinout = true,
                             .open_drain_reset = open_drain_reset,
+                            .uart_reset = uart_reset,
+                            .sample_inputs = sample_inputs,
                             .pinout_routes = probe_swd_master_routes,
+                            .jtag_routes = probe_jtag_master_routes,
                             .set_receiver_policy = probe_swd_master_receiver_policy,
                             .pinout_swdio = 16,
                             .pinout_swclk = 17,
@@ -171,6 +176,41 @@ static struct {
 
 static bool tunnel_uart_active(void) {
     return tunnel_uart.uart || tunnel_uart.engine.pio;
+}
+
+static bool sample_inputs(uint32_t mask, uint32_t *levels) {
+    if (!board_data_inputs_valid(mask)) return false;
+    for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
+        if (mask & (1u << pin)) gpio_set_input_enabled(pin, false);
+    }
+    // Let weak external pulls settle without RP2350 input leakage (E9).
+    busy_wait_us_32(500);
+    for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
+        if (mask & (1u << pin)) gpio_set_input_enabled(pin, true);
+    }
+    busy_wait_us_32(2);
+    *levels = board_data_read() & mask;
+    return true;
+}
+
+static bool uart_reset(uint8_t pin, const uint8_t *preamble, size_t count, uint16_t settle_us) {
+    if (!tunnel_uart_active() || !passive_reset_line(pin, true) ||
+        !tud_cdc_n_connected(TUNNEL) || tud_cdc_n_available(TUNNEL)) return false;
+    uart_inst_t *uart = tunnel_uart.uart;
+    probe_pio_dma *engine = &tunnel_uart.engine;
+    if (uart ? (uart_get_hw(uart)->fr & UART_UARTFR_BUSY_BITS) :
+               !pio_sm_is_tx_fifo_empty(engine->pio, engine->sms[0])) return false;
+    gpio_put(pin, false);
+    gpio_set_dir(pin, GPIO_OUT);
+    busy_wait_us_32(8000);
+    gpio_set_dir(pin, GPIO_IN);
+    if (settle_us) busy_wait_us_32(settle_us);
+    // Both transmit FIFOs have space for the entire bounded preamble.
+    for (size_t i = 0; i < count; ++i) {
+        if (uart) uart_get_hw(uart)->dr = preamble[i];
+        else tunnel_pio_write(engine, &tunnel_uart.line, preamble[i]);
+    }
+    return true;
 }
 
 static void tunnel_uart_close(void) {
@@ -519,10 +559,10 @@ static void dap_service(void) {
         uint32_t size = tud_vendor_read(packet, sizeof(packet));
     #if PROBE_PROFILE_CONNECTED
         size_t reply;
-        if (!state.runtime_pinout || (state.debug_protocol == PROBE_DEBUG_ARM &&
+        if (!state.runtime_pinout || ((state.debug_protocol == PROBE_DEBUG_ARM || state.debug_protocol == PROBE_DEBUG_JTAG_ONLY) &&
                                      (state.debug_interfaces & PROBE_DEBUG_DAP))) {
             reply = probe_swd_dap_command(&state.session, packet, size, serial, time_us_64(),
-                !state.runtime_pinout || (state.debug_interfaces & PROBE_DEBUG_JTAG));
+                !state.runtime_pinout || (state.debug_interfaces & PROBE_DEBUG_JTAG), state.debug_protocol != PROBE_DEBUG_JTAG_ONLY);
         } else reply = probe_dap_reply(packet, size, serial, NULL);
     #else
         size_t reply = probe_dap_reply(packet, size, serial, NULL);

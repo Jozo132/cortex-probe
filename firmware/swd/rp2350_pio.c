@@ -24,9 +24,11 @@ static struct {
     probe_pio_dma engine;
     probe_resources *resources;
     bool failed;
+    uint8_t pins[4];
 } jtag;
 
-enum { JTAG_PIO_OWNER = 16, JTAG_TMS = 16, JTAG_TCK = 17, JTAG_TDI = 18, JTAG_TDO = 19 };
+enum { JTAG_PIO_OWNER = 16 };
+enum { JTAG_TMS, JTAG_TCK, JTAG_TDI, JTAG_TDO };
 
 uint8_t probe_swd_pio_pin_levels(uint8_t dio, uint8_t clock) {
     return (uint8_t)((gpio_get(clock) ? 1u : 0u) | (gpio_get(dio) ? 2u : 0u) |
@@ -191,7 +193,7 @@ bool probe_jtag_pio_set_clock(uint32_t hz) {
     return true;
 }
 
-bool probe_jtag_pio_begin(probe_session *session, uint32_t hz) {
+bool probe_jtag_pio_begin(probe_session *session, uint32_t hz, const uint8_t pins[4]) {
     uint32_t divider = clock_divider(hz);
     if (!session || !divider || jtag.engine.pio ||
         !probe_pio_dma_claim(&session->resources, &jtag.engine, JTAG_PIO_OWNER,
@@ -200,25 +202,25 @@ bool probe_jtag_pio_begin(probe_session *session, uint32_t hz) {
     jtag.failed = false;
     PIO pio = jtag.engine.pio;
     uint sm = jtag.engine.sms[0];
-    for (uint pin = JTAG_TMS; pin <= JTAG_TDO; ++pin) {
+    for (unsigned i = 0; i < 4; ++i) {
+        uint pin = jtag.pins[i] = pins[i];
         gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
         gpio_disable_pulls(pin);
         select_pio_pin(pio, pin);
     }
     pio_sm_config config = probe_jtag_bits_program_get_default_config(jtag.engine.offset);
-    sm_config_set_out_pins(&config, JTAG_TDI, 1);
-    sm_config_set_set_pins(&config, JTAG_TMS, 1);
-    sm_config_set_in_pins(&config, JTAG_TDO);
-    sm_config_set_sideset_pins(&config, JTAG_TCK);
+    sm_config_set_out_pins(&config, pins[JTAG_TDI], 1);
+    sm_config_set_set_pins(&config, pins[JTAG_TMS], 1);
+    sm_config_set_in_pins(&config, pins[JTAG_TDO]);
+    sm_config_set_sideset_pins(&config, pins[JTAG_TCK]);
     sm_config_set_out_shift(&config, true, false, 32);
     sm_config_set_in_shift(&config, true, false, 32);
     sm_config_set_clkdiv_int_frac8(&config, divider >> 8, (uint8_t)divider);
     pio_sm_init(pio, sm, jtag.engine.offset, &config);
-    pio_sm_set_pins_with_mask(pio, sm, 1u << JTAG_TMS,
-                              (1u << JTAG_TMS) | (1u << JTAG_TCK) | (1u << JTAG_TDI));
-    pio_sm_set_consecutive_pindirs(pio, sm, JTAG_TMS, 3, true);
-    pio_sm_set_consecutive_pindirs(pio, sm, JTAG_TDO, 1, false);
-    for (uint pin = JTAG_TMS; pin <= JTAG_TDI; ++pin) gpio_set_oeover(pin, GPIO_OVERRIDE_NORMAL);
+    uint32_t outputs = (1u << pins[JTAG_TMS]) | (1u << pins[JTAG_TCK]) | (1u << pins[JTAG_TDI]);
+    pio_sm_set_pins_with_mask(pio, sm, 1u << pins[JTAG_TMS], outputs);
+    for (unsigned i = 0; i < 4; ++i) pio_sm_set_consecutive_pindirs(pio, sm, pins[i], 1, i != JTAG_TDO);
+    for (unsigned i = 0; i < 3; ++i) gpio_set_oeover(pins[i], GPIO_OVERRIDE_NORMAL);
     return true;
 }
 
@@ -260,14 +262,15 @@ bool probe_jtag_pio_cycle(void *context, bool tms, bool tdi, bool *tdo) {
 void probe_jtag_pio_release(void *context) {
     (void)context;
     if (!jtag.engine.pio) return;
-    for (uint pin = JTAG_TMS; pin <= JTAG_TDO; ++pin) gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
+    for (unsigned i = 0; i < 4; ++i) gpio_set_oeover(jtag.pins[i], GPIO_OVERRIDE_LOW);
     pio_sm_set_enabled(jtag.engine.pio, jtag.engine.sms[0], false);
 }
 
 void probe_jtag_pio_end(void) {
     if (!jtag.engine.pio) return;
     probe_jtag_pio_release(NULL);
-    for (uint pin = JTAG_TMS; pin <= JTAG_TDO; ++pin) {
+    for (unsigned i = 0; i < 4; ++i) {
+        uint pin = jtag.pins[i];
         gpio_init(pin);
         gpio_set_oeover(pin, GPIO_OVERRIDE_LOW);
     }

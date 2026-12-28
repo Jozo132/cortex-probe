@@ -10,6 +10,8 @@ Requested clock rates and host latency belong in functional results. Electrical 
 
 | Path and target | Attach and identify | Protocol transfers or TAP scans | Halt, resume and step | Core registers | Target memory | Breakpoints and watchpoints | Program and verify | Target reset | Release and reconnect | Electrical timing |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [Beken BL2028N · Beken UART downloader via Master and Tunnel CDC](#beken-rom-cuco-z6-n) | Observed | Observed | N/E | N/E | Limited | N/E | Limited | Observed | Limited | Open |
+| [Beken BL2028N · JTAG via Master and CMSIS-DAP with OpenOCD](#routed-arm9-jtag-cuco-z6-n) | Observed | Observed | Observed | Limited | Limited | Limited | N/E | Open | Observed | Inconclusive |
 | [N76E003AT20 · Nuvoton ICP via Master CDC](#master-nuvoton-icp-n76e003at20) | Observed | Observed | N/E | N/E | Limited | N/E | Observed | Inconclusive | Observed | Open |
 | [N76E003AT20 · Nuvoton ICP via Master CDC](#master-nuvoton-icp-n76e003at20-expanded) | Observed | Observed | N/E | N/E | Open | N/E | Limited | Observed | Observed | Open |
 | [N76E003AT20 · Nuvoton ICP via Master CDC](#master-nuvoton-icp-n76e003at20-calibration) | Observed | Open | N/E | N/E | Open | N/E | Observed | Observed | Observed | Open |
@@ -31,6 +33,40 @@ Requested clock rates and host latency belong in functional results. Electrical 
 | [WCH CH32V003 · WCH SWIO (SDI) via Master CDC with first-party flash and GDB](#first-party-gdb-swio-gp16-ch32v003) | Observed | Observed | Observed | Limited | Limited | N/E | Observed | Observed | Observed | Open |
 | [STM32F103C8 · Arm SWD via Master CDC with first-party flash and GDB](#first-party-gdb-swd-profile-a2-f103) | Observed | Observed | Observed | Limited | Observed | N/E | Limited | Observed | Observed | Open |
 | [WCH CH32V003 · WCH SWIO (SDI) via Ardulink CDC with minichlink and GDB](#ardulink-swio-gp16-ch32v003) | Observed | Observed | Limited | Limited | Limited | Open | Limited | Limited | Observed | Open |
+
+### Beken UART downloader via Master and Tunnel CDC
+
+Packet framing, CRC and address rejection, passive input sampling and interrupted sweep cleanup [host/tests/beken.test.js](../host/tests/beken.test.js) · [tests/test_core.c](../tests/test_core.c)
+
+<a id="beken-rom-cuco-z6-n"></a>
+#### Beken BL2028N · CUCO-Z6-N V1.0, GP9 TX, GP10 RX, GP7 CEN, isolated 3.3 V
+
+2026-12-28 · Build `uart-sample` · [Bench record](../evidence/bl2028n/qualification.md#uart-downloader)
+
+- **Attach and identify** · Observed. Chip ID 0x7231c and JEDEC c84016
+- **Protocol transfers or TAP scans** · Observed. 17 GPIO pull sequences and mode restoration
+- **Target memory** · Limited. Configuration registers and three flash pages with device CRC and independent byte comparison
+- **Program and verify** · Limited. Read only. No erase, write or restore test
+- **Target reset** · Observed. CEN reset into downloader and restart into the OEM application
+- **Release and reconnect** · Limited. Restored input-only fixture following the read and sweep
+
+### JTAG via Master and CMSIS-DAP with OpenOCD
+
+Routed fixture validation, JTAG sequence ownership and fixture encoding [tests/test_core.c](../tests/test_core.c) · [tests/test_swd_gpio.c](../tests/test_swd_gpio.c) · [host/tests/beken.test.js](../host/tests/beken.test.js)
+
+<a id="routed-arm9-jtag-cuco-z6-n"></a>
+#### Beken BL2028N · CUCO-Z6-N V1.0, GP8 TMS, GP3 TCK, GP0 TDI, GP6 TDO
+
+2026-12-28 · Build `jtag-route` · [Bench record](../evidence/bl2028n/qualification.md#jtag)
+
+- **Attach and identify** · Observed. TAP 0x15968001 and EmbeddedICE v6
+- **Protocol transfers or TAP scans** · Observed. Reset DR, IR capture and one-bit BYPASS delay at three nominal clocks
+- **Halt, resume and step** · Observed. Halt, step and resume through OpenOCD arm966e
+- **Core registers** · Limited. PC, CPSR, R0, SP and LR. Generic MRC unsupported
+- **Target memory** · Limited. Mapped flash, instruction RAM and selected MMIO reads
+- **Breakpoints and watchpoints** · Limited. One hardware instruction breakpoint hit and removed
+- **Release and reconnect** · Observed. Four passive pins after Master release. OEM activity after OpenOCD resume
+- **Electrical timing** · Inconclusive. Nominal clock requests only
 
 ### Nuvoton ICP via Master CDC
 
@@ -340,7 +376,7 @@ Offline suite links may cover only profile selection or selected behavior. A ben
 
 | Target | Native C | WASM | Native probe bench evidence |
 | --- | --- | --- | --- |
-| [Beken BL2028N](https://github.com/Jozo132/cortex-emu/blob/3445b6b246ccad104447503ec92117abded65398/coverage/bl2028n.json) | [ARM and Thumb interworking, banked registers, GPIO, UART, timers and bus delays](https://github.com/Jozo132/cortex-emu/blob/3445b6b246ccad104447503ec92117abded65398/coverage/offline-test-report.md#bl2028n-native-c) | [GPIO input, conditional UART write, bus delays and bounded routine timing](https://github.com/Jozo132/cortex-emu/blob/3445b6b246ccad104447503ec92117abded65398/coverage/offline-test-report.md#bl2028n-wasm) | Unrecorded |
+| [Beken BL2028N](https://github.com/Jozo132/cortex-emu/blob/3445b6b246ccad104447503ec92117abded65398/coverage/bl2028n.json) | [ARM and Thumb interworking, banked registers, GPIO, UART, timers and bus delays](https://github.com/Jozo132/cortex-emu/blob/3445b6b246ccad104447503ec92117abded65398/coverage/offline-test-report.md#bl2028n-native-c) | [GPIO input, conditional UART write, bus delays and bounded routine timing](https://github.com/Jozo132/cortex-emu/blob/3445b6b246ccad104447503ec92117abded65398/coverage/offline-test-report.md#bl2028n-wasm) | [Master and Tunnel CDC](#beken-rom-cuco-z6-n) · [Master and CMSIS-DAP with OpenOCD](#routed-arm9-jtag-cuco-z6-n) |
 
 ### cortex-m
 

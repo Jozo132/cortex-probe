@@ -18,6 +18,7 @@ import { characterize } from "./characterize.js";
 const usage = `Usage: cortex-probe [--serial ID | --port PATH] [--vid HEX --pid HEX] <command>
 Commands: list, info, capabilities, swio-info, self-test, diagnostics, gpio D0..D17,
           fixture [POLICY.json], reboot, debug-info [--auto-swap],
+          bk-info --cen GP, bk-read FILE --cen GP, bk-pins --cen GP,
           icp-config CONFIG.bin --yes [--auto-swap], icp-erase --yes [--auto-swap],
           program IMAGE.bin [--native [--region aprom|ldrom] [--auto-swap] | --minichlink PATH],
           debug [--native [--gdb-port PORT] [--allow-flash] [--auto-swap] | --minichlink PATH],
@@ -60,7 +61,7 @@ async function main() {
         human: { type: "boolean" }, yes: { type: "boolean" }, vcd: { type: "string" },
         suite: { type: "string" }, seed: { type: "string" }, repeat: { type: "string" }, evidence: { type: "string" },
         native: { type: "boolean" }, "gdb-port": { type: "string" }, "allow-flash": { type: "boolean" },
-        "auto-swap": { type: "boolean" },
+        "auto-swap": { type: "boolean" }, cen: { type: "string" },
         direction: { type: "string" }, minichlink: { type: "string" }, mask: { type: "string" }, region: { type: "string" }
     } });
     const [command, argument, ...extra] = positionals;
@@ -68,7 +69,13 @@ async function main() {
     if (command === "modules") return (await import("./modules.js")).moduleCommand(argument, extra, values);
     if (command === "hil" && argument) return (await import("./modules.js")).hilCommand(argument, extra, values);
     if (command === "io") return (await import("./io.js")).ioCommand(argument, extra, values);
-    if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence", "pinout-walk", "program", "fixture", "icp-config"].includes(command))) throw new Error(usage);
+    if (extra.length || (argument && !["gpio", "tunnel", "capture", "pinout-evidence", "pinout-walk", "program", "fixture", "icp-config", "bk-read"].includes(command))) throw new Error(usage);
+    if (["bk-info", "bk-read", "bk-pins"].includes(command)) {
+        if (!values.serial || values.port || values["tunnel-port"] || !/^(?:[0-9]|1[0-5])$/.test(values.cen ?? "") ||
+            (command === "bk-read" && !argument)) throw new Error(usage);
+        return (await import("./beken.js")).bekenCommand(values, argument, command === "bk-pins");
+    }
+    if (values.cen !== undefined) throw new Error(usage);
     if (values.port && values.serial) throw new Error("Choose either --serial or --port");
     if (values.minichlink !== undefined && !["program", "debug"].includes(command)) throw new Error(usage);
     if (values.native !== undefined && (!["program", "debug"].includes(command) || values.minichlink !== undefined)) throw new Error(usage);

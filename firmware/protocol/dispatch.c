@@ -89,8 +89,9 @@ static bool wch_master_enabled(const probe_state *state) {
 
 static uint32_t write_capabilities(const probe_state *state, uint8_t *data) {
     const char *swd = json_bool(arm_master_enabled(state));
-    const char *jtag = json_bool(arm_master_enabled(state) && (!state->runtime_pinout ||
-                     (state->debug_interfaces & PROBE_DEBUG_JTAG)));
+    bool routed_jtag = state->debug_protocol == PROBE_DEBUG_JTAG_ONLY;
+    const char *jtag = json_bool(arm_master_enabled(state) ? (!state->runtime_pinout ||
+                     (state->debug_interfaces & PROBE_DEBUG_JTAG)) : routed_jtag && (state->debug_interfaces & PROBE_DEBUG_MASTER));
     bool ardulink = state->debug_protocol == PROBE_DEBUG_WCH && (state->debug_interfaces & PROBE_DEBUG_ARDULINK);
     bool motion_diagnostics = state->motion_command != NULL;
     bool dap = PROBE_PROFILE_CONNECTED && (!state->runtime_pinout ||
@@ -119,6 +120,7 @@ static uint32_t write_capabilities(const probe_state *state, uint8_t *data) {
                   {state->icp_command && state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP ? ",\"nuvotonIcp\":true,\"nuvotonOcd\":true" : "", ""},
                   {",\"fixturePolicy\":", json_bool(state->save_fixture != NULL)},
                   {",\"cmsisDapSwd\":", json_bool(dap)},
+                  {routed_jtag && (state->debug_interfaces & PROBE_DEBUG_DAP) ? ",\"cmsisDapJtag\":true" : "", ""},
                   {",\"wideGpio\":", json_bool(state->runtime_pinout)},
                   {",\"uartTunnel\":", json_bool(state->uart_enabled)},
                   {motion_diagnostics ? ",\"stepDirQuadratureDiagnostics\":true,\"stepDirQuadratureMacroGrant\":true" : "", ""},
@@ -162,6 +164,7 @@ static size_t PROBE_TIME_CRITICAL(fixture_snapshot)(const probe_state *state, ui
     data[4] = state->pinout_swclk;
     data[5] = state->uart_enabled ? state->uart_tx : PROBE_NO_PIN;
     data[6] = state->uart_enabled ? state->uart_rx : PROBE_NO_PIN;
+    if (state->debug_protocol == PROBE_DEBUG_JTAG_ONLY) memcpy(data + 3, state->jtag_pins, 4);
     data[7] = state->debug_protocol == PROBE_DEBUG_NUVOTON_ICP ? state->pinout_reset : 0;
     probe_put32(data + 8, state->pinout_outputs);
     memcpy(data + 12, state->pinout, PINOUT_BYTES);
@@ -193,7 +196,8 @@ static uint16_t PROBE_TIME_CRITICAL(apply_fixture)(probe_state *state, const uin
     static uint8_t upgraded[PROBE_FIXTURE_MAX_BYTES];
     if (data[0] == 1) {
         size_t policy_size = size - PROBE_FIXTURE_V1_HEADER_BYTES;
-        if (data[1] == PROBE_DEBUG_NUVOTON_ICP || data[5] || policy_size > PROBE_RECEIVER_POLICY_BYTES) return STATUS_INVALID;
+        if (data[1] == PROBE_DEBUG_NUVOTON_ICP || data[1] == PROBE_DEBUG_JTAG_ONLY ||
+            data[5] || policy_size > PROBE_RECEIVER_POLICY_BYTES) return STATUS_INVALID;
         memcpy(upgraded, data, 5);
         upgraded[0] = 2;
         upgraded[5] = upgraded[6] = PROBE_NO_PIN;
@@ -215,7 +219,8 @@ static uint16_t PROBE_TIME_CRITICAL(apply_fixture)(probe_state *state, const uin
     uint8_t protocol = data[1], interfaces = data[2], dio = data[3], clock = data[4];
     uint8_t reset = data[7];
     uint8_t uart_tx = data[5], uart_rx = data[6];
-    bool uart_enabled = uart_tx != PROBE_NO_PIN || uart_rx != PROBE_NO_PIN;
+    bool jtag_only = protocol == PROBE_DEBUG_JTAG_ONLY;
+    bool uart_enabled = !jtag_only && (uart_tx != PROBE_NO_PIN || uart_rx != PROBE_NO_PIN);
     size_t policy_size = size - PROBE_FIXTURE_HEADER_BYTES;
     if ((!mask && memcmp(data + 12, empty_pinout, PINOUT_BYTES)) || (outputs & ~mask) ||
         (policy_size && !mask)) return STATUS_INVALID;
@@ -238,13 +243,23 @@ static uint16_t PROBE_TIME_CRITICAL(apply_fixture)(probe_state *state, const uin
         if (!state->icp_command || interfaces != PROBE_DEBUG_MASTER || dio > 17 || clock > 17 || reset > 17 || dio == clock ||
             dio == reset || clock == reset || policy_size)
             return STATUS_INVALID;
+    } else if (jtag_only) {
+        if (!state->jtag_routes || !(interfaces & PROBE_DEBUG_JTAG) ||
+            !(interfaces & (PROBE_DEBUG_MASTER | PROBE_DEBUG_DAP)) ||
+            (interfaces & ~(PROBE_DEBUG_MASTER | PROBE_DEBUG_DAP | PROBE_DEBUG_JTAG)) || outputs || policy_size)
+            return STATUS_INVALID;
+        uint32_t used = mask;
+        for (unsigned i = 3; i <= 6; ++i) {
+            if (data[i] >= PROBE_BOARD_DATA_GPIO_COUNT || (used & (1u << data[i]))) return STATUS_INVALID;
+            used |= 1u << data[i];
+        }
     } else if (protocol != PROBE_DEBUG_NONE || interfaces || dio != PROBE_NO_PIN || clock != PROBE_NO_PIN || policy_size)
         return STATUS_INVALID;
 
     uint32_t debug_pins = dio == PROBE_NO_PIN ? 0 : 1u << dio;
     if (clock != PROBE_NO_PIN) debug_pins |= 1u << clock;
     if (protocol == PROBE_DEBUG_NUVOTON_ICP) debug_pins |= 1u << reset;
-    if (interfaces & PROBE_DEBUG_JTAG) debug_pins |= UINT32_C(0xf0000);
+    if (!jtag_only && (interfaces & PROBE_DEBUG_JTAG)) debug_pins |= UINT32_C(0xf0000);
     if ((debug_pins & mask) || (uart_enabled &&
         (!board_tunnel_pair(uart_tx, uart_rx) || (interfaces & PROBE_DEBUG_ARDULINK) ||
          (((1u << uart_tx) | (1u << uart_rx)) & (debug_pins | mask))))) return STATUS_INVALID;
@@ -261,17 +276,19 @@ static uint16_t PROBE_TIME_CRITICAL(apply_fixture)(probe_state *state, const uin
         return STATUS_FIXTURE_STORAGE;
     }
     if (!changed) return 0;
+    if (state->jtag_routes) state->jtag_routes(jtag_only ? data + 3 : NULL);
+    if (jtag_only) memcpy(state->jtag_pins, data + 3, 4);
 
     state->debug_protocol = protocol;
     state->debug_interfaces = interfaces;
-    state->pinout_swdio = dio;
-    state->pinout_swclk = clock;
+    state->pinout_swdio = jtag_only ? PROBE_NO_PIN : dio;
+    state->pinout_swclk = jtag_only ? PROBE_NO_PIN : clock;
     state->pinout_reset = reset;
     state->pinout_mask = mask;
     state->pinout_outputs = outputs;
     state->uart_enabled = uart_enabled;
-    state->uart_tx = uart_tx;
-    state->uart_rx = uart_rx;
+    state->uart_tx = jtag_only ? PROBE_NO_PIN : uart_tx;
+    state->uart_rx = jtag_only ? PROBE_NO_PIN : uart_rx;
     memcpy(state->pinout, data + 12, PINOUT_BYTES);
     memcpy(state->receiver_policy, data + PROBE_FIXTURE_HEADER_BYTES, policy_size);
     state->receiver_policy_size = (uint16_t)policy_size;
@@ -716,6 +733,65 @@ void PROBE_TIME_CRITICAL(probe_dispatch)(probe_state *state, const probe_packet 
                 }
                 break;
             }
+            case CMD_SAMPLE_INPUTS: {
+                enum { SAMPLE_OWNER = 21 };
+                uint32_t mask = request->size == 4 ? probe_get32(request->payload) : 0;
+                if (!mask || (mask & ~PROBE_BOARD_DATA_GPIO_MASK)) {
+                    status = STATUS_INVALID;
+                } else if (!state->sample_inputs) {
+                    status = STATUS_UNSUPPORTED;
+                } else if (!state->runtime_pinout || (mask & ~state->pinout_mask) ||
+                           (mask & (state->pinout_outputs | fixture_debug_pins(state))) ||
+                           session->mode != PROBE_OBSERVE || session->dap_owned || session->stopped ||
+                           probe_deadline_reached(session, now)) {
+                    status = STATUS_DENIED;
+                } else {
+                    probe_claim claims[PROBE_BOARD_DATA_GPIO_COUNT];
+                    size_t count = 0;
+                    for (unsigned pin = 0; pin < PROBE_BOARD_DATA_GPIO_COUNT; ++pin) {
+                        if (mask & (1u << pin)) claims[count++] = (probe_claim){RES_GPIO, pin, true};
+                    }
+                    if (!probe_claim_resources(&session->resources, SAMPLE_OWNER, claims, count)) {
+                        status = STATUS_CONFLICT;
+                        break;
+                    }
+                    uint32_t levels;
+                    if (state->sample_inputs(mask, &levels)) {
+                        probe_put32(reply->data, levels & mask);
+                        reply->packet.size = 4;
+                    } else status = STATUS_DENIED;
+                    probe_release_resources(&session->resources, SAMPLE_OWNER);
+                }
+                break;
+            }
+            case CMD_UART_RESET: {
+                enum { RESET_OWNER = 21 };
+                if (!state->uart_reset) {
+                    status = STATUS_UNSUPPORTED;
+                    break;
+                }
+                if (request->size < 3 || request->size > 11 || request->payload[0] >= PROBE_BOARD_DATA_GPIO_COUNT ||
+                    probe_get16(request->payload + 1) > 10000) {
+                    status = STATUS_INVALID;
+                    break;
+                }
+                uint8_t pin = request->payload[0];
+                if (!state->uart_enabled || state->debug_protocol != PROBE_DEBUG_NONE ||
+                    !session->tunnel_owned || session->mode != PROBE_OBSERVE || session->dap_owned ||
+                    state->pinout_outputs != (1u << pin) || probe_deadline_reached(session, now)) {
+                    status = STATUS_DENIED;
+                    break;
+                }
+                const probe_claim reset = {RES_GPIO, pin, true};
+                if (!probe_claim_resources(&session->resources, RESET_OWNER, &reset, 1)) {
+                    status = STATUS_CONFLICT;
+                    break;
+                }
+                if (!state->uart_reset(pin, request->payload + 3, request->size - 3,
+                                       probe_get16(request->payload + 1))) status = STATUS_DENIED;
+                probe_release_resources(&session->resources, RESET_OWNER);
+                break;
+            }
             case CMD_OPEN_DRAIN_RESET: {
                 enum { RESET_OWNER = 21, RESET_PIN = 15, ENABLE_PIN = 14, BOOT_PIN = 13 };
                 bool loader = request->size == 2 && request->payload[1] == 1;
@@ -928,13 +1004,15 @@ void PROBE_TIME_CRITICAL(probe_dispatch)(probe_state *state, const probe_packet 
             case CMD_SWD_BEGIN:
             case CMD_JTAG_BEGIN:
                 if (request->command == CMD_JTAG_BEGIN && state->runtime_pinout &&
-                    !(state->debug_interfaces & PROBE_DEBUG_JTAG)) status = STATUS_UNSUPPORTED;
+                    (!(state->debug_interfaces & PROBE_DEBUG_JTAG) ||
+                     !(state->debug_interfaces & PROBE_DEBUG_MASTER))) status = STATUS_UNSUPPORTED;
                 else if ((request->size != 4 && request->size != 8 && request->size != 12) ||
                     (request->size == 8 && (probe_get32(request->payload + 4) < 1 || probe_get32(request->payload + 4) > 50)) ||
                     (request->size == 12 && (probe_get32(request->payload + 4) != 0 ||
                      probe_get32(request->payload + 8) < 1000 || probe_get32(request->payload + 8) > 5000000))) {
                     status = STATUS_INVALID;
-                } else if (!arm_master_enabled(state) || !state->swd_command) {
+                } else if ((!arm_master_enabled(state) && !(request->command == CMD_JTAG_BEGIN &&
+                            state->debug_protocol == PROBE_DEBUG_JTAG_ONLY)) || !state->swd_command) {
                     status = STATUS_UNSUPPORTED;
                 } else if (!probe_authorize_swd(session, probe_get32(request->payload), now)) {
                     status = STATUS_DENIED;
@@ -945,7 +1023,9 @@ void PROBE_TIME_CRITICAL(probe_dispatch)(probe_state *state, const probe_packet 
                 break;
             case CMD_JTAG_SEQUENCE:
                 if (!request->size || request->size > 63) status = STATUS_INVALID;
-                else if (!arm_master_enabled(state) || !state->swd_command) status = STATUS_UNSUPPORTED;
+                else if ((!arm_master_enabled(state) && !(state->debug_protocol == PROBE_DEBUG_JTAG_ONLY &&
+                         (state->debug_interfaces & PROBE_DEBUG_MASTER))) ||
+                         !state->swd_command) status = STATUS_UNSUPPORTED;
                 else status = state->swd_command(session, request, reply->data, &reply->packet.size, now);
                 break;
             case CMD_SWD_SELECT:

@@ -15,6 +15,7 @@ static uint32_t transfer_counts[8];
 static probe_dap_config dap_config = {.wait_retries = 2};
 static uint32_t dap_clock_hz = 250000;
 static bool jtag_active;
+static uint8_t jtag_pins[4] = {16, 17, 18, 19};
 static uint8_t swdio_pin = 16, swclk_pin = 17;
 static uint32_t active_half_period_us = 2, active_pio_hz;
 static uint32_t routed_outputs;
@@ -43,6 +44,10 @@ bool probe_swd_master_receiver_policy(const uint8_t *data, size_t size, const ui
     receiver_policy_configured = true;
     routed_policy = false;
     return true;
+}
+
+void probe_jtag_master_routes(const uint8_t *pins) {
+    for (unsigned i = 0; i < 4; ++i) jtag_pins[i] = pins ? pins[i] : 16 + i;
 }
 
 bool probe_swd_master_routes(uint8_t dio, uint8_t clock, uint32_t outputs, const uint8_t *pads) {
@@ -91,8 +96,8 @@ static bool begin(probe_session *session, probe_swd_owner owner, uint64_t now, u
     backend = (probe_swd_backend){.release = idle_release};
     controller.backend = jtag ? &jtag_backend : &backend;
     if (jtag) {
-        if (!probe_jtag_lease_acquire(&lease, &controller, session, owner, now)) return false;
-        if (!probe_jtag_pio_begin(session, pio_hz ? pio_hz : 500000u / half_period_us)) {
+        if (!probe_jtag_lease_acquire(&lease, &controller, session, owner, now, jtag_pins)) return false;
+        if (!probe_jtag_pio_begin(session, pio_hz ? pio_hz : 500000u / half_period_us, jtag_pins)) {
             probe_swd_lease_reset(&lease);
             return false;
         }
@@ -210,13 +215,13 @@ static probe_swd_result dap_transfer(void *opaque, bool ap, bool read, uint8_t a
 
 static uint8_t dap_pins(void *opaque) {
     (void)opaque;
-    return probe_swd_pio_pin_levels(jtag_active ? 16 : swdio_pin, jtag_active ? 17 : swclk_pin);
+    return probe_swd_pio_pin_levels(jtag_active ? jtag_pins[0] : swdio_pin, jtag_active ? jtag_pins[1] : swclk_pin);
 }
 
 size_t probe_swd_dap_command(probe_session *session, uint8_t packet[PROBE_DAP_SIZE], size_t size,
-                             const char *serial, uint64_t now, bool allow_jtag) {
+                             const char *serial, uint64_t now, bool allow_jtag, bool allow_swd) {
     dap_context context = {session, now};
-    const probe_dap_io dap = {&context, dap_connect, dap_disconnect, dap_clock, dap_sequence,
+    const probe_dap_io dap = {&context, allow_swd ? dap_connect : NULL, dap_disconnect, dap_clock, dap_sequence,
                               dap_transfer, dap_pins, &dap_config, allow_jtag ? dap_jtag_connect : NULL, dap_jtag_sequence};
     return probe_dap_reply(packet, size, serial, &dap);
 }

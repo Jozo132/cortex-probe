@@ -57,7 +57,7 @@ probe_swd_result probe_swd_controller_read_ap_register(probe_swd_controller *con
 }
 
 static bool acquire_debug(probe_swd_lease *lease, probe_swd_controller *controller,
-                          probe_session *session, probe_swd_owner owner, uint64_t now, bool jtag, uint8_t dio, uint8_t clock) {
+                          probe_session *session, probe_swd_owner owner, uint64_t now, const uint8_t *jtag, uint8_t dio, uint8_t clock) {
     if (!lease || lease->controller || !controller || !controller->backend || !controller->backend->release ||
         controller->owner != PROBE_SWD_OWNER_NONE || !session || session->stopped ||
         (session->mode != PROBE_COOPERATIVE && session->mode != PROBE_ISOLATED) ||
@@ -68,7 +68,7 @@ static bool acquire_debug(probe_swd_lease *lease, probe_swd_controller *controll
     }
     if (dio == clock) return false;
     const probe_claim claims[] = {{RES_DEBUG, 0, true}, {RES_GPIO, dio, true}, {RES_GPIO, clock, true},
-                                 {RES_GPIO, 18, true}, {RES_GPIO, 19, false}};
+                                 {RES_GPIO, jtag ? jtag[2] : 18, true}, {RES_GPIO, jtag ? jtag[3] : 19, false}};
     if (!probe_claim_resources(&session->resources, SWD_RESOURCE_OWNER, claims, jtag ? 5 : 3)) return false;
     if (!probe_swd_claim(controller, owner)) {
         probe_release_resources(&session->resources, SWD_RESOURCE_OWNER);
@@ -87,12 +87,12 @@ bool probe_swd_lease_acquire(probe_swd_lease *lease, probe_swd_controller *contr
 
 bool probe_swd_lease_acquire_pins(probe_swd_lease *lease, probe_swd_controller *controller,
                                   probe_session *session, probe_swd_owner owner, uint64_t now, uint8_t dio, uint8_t clock) {
-    return acquire_debug(lease, controller, session, owner, now, false, dio, clock);
+    return acquire_debug(lease, controller, session, owner, now, NULL, dio, clock);
 }
 
 bool probe_jtag_lease_acquire(probe_swd_lease *lease, probe_swd_controller *controller,
-                              probe_session *session, probe_swd_owner owner, uint64_t now) {
-    return acquire_debug(lease, controller, session, owner, now, true, 16, 17);
+                              probe_session *session, probe_swd_owner owner, uint64_t now, const uint8_t pins[4]) {
+    return pins && acquire_debug(lease, controller, session, owner, now, pins, pins[0], pins[1]);
 }
 
 bool probe_swd_lease_release(probe_swd_lease *lease, probe_swd_owner owner) {

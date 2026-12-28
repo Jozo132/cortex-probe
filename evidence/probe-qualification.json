@@ -14,6 +14,56 @@
   },
   "paths": [
     {
+      "id": "beken-rom",
+      "transport": "Beken UART downloader",
+      "interface": "Master and Tunnel CDC",
+      "offline": ["host/tests/beken.test.js", "tests/test_core.c"],
+      "offlineScope": "Packet framing, CRC and address rejection, passive input sampling and interrupted sweep cleanup",
+      "notExposed": ["runControl", "registers", "breakpoints"],
+      "fixtures": [{
+        "id": "cuco-z6-n",
+        "target": "bl2028n",
+        "fixture": "CUCO-Z6-N V1.0, GP9 TX, GP10 RX, GP7 CEN, isolated 3.3 V",
+        "build": "uart-sample",
+        "date": "2026-12-28",
+        "report": "evidence/bl2028n/qualification.md#uart-downloader",
+        "results": {
+          "attach": ["observed", "Chip ID 0x7231c and JEDEC c84016"],
+          "transfer": ["observed", "17 GPIO pull sequences and mode restoration"],
+          "memory": ["limited", "Configuration registers and three flash pages with device CRC and independent byte comparison"],
+          "flash": ["limited", "Read only. No erase, write or restore test"],
+          "reset": ["observed", "CEN reset into downloader and restart into the OEM application"],
+          "release": ["limited", "Restored input-only fixture following the read and sweep"]
+        }
+      }]
+    },
+    {
+      "id": "routed-arm9-jtag",
+      "transport": "JTAG",
+      "interface": "Master and CMSIS-DAP with OpenOCD",
+      "offline": ["tests/test_core.c", "tests/test_swd_gpio.c", "host/tests/beken.test.js"],
+      "offlineScope": "Routed fixture validation, JTAG sequence ownership and fixture encoding",
+      "notExposed": ["flash"],
+      "fixtures": [{
+        "id": "cuco-z6-n",
+        "target": "bl2028n",
+        "fixture": "CUCO-Z6-N V1.0, GP8 TMS, GP3 TCK, GP0 TDI, GP6 TDO",
+        "build": "jtag-route",
+        "date": "2026-12-28",
+        "report": "evidence/bl2028n/qualification.md#jtag",
+        "results": {
+          "attach": ["observed", "TAP 0x15968001 and EmbeddedICE v6"],
+          "transfer": ["observed", "Reset DR, IR capture and one-bit BYPASS delay at three nominal clocks"],
+          "runControl": ["observed", "Halt, step and resume through OpenOCD arm966e"],
+          "registers": ["limited", "PC, CPSR, R0, SP and LR. Generic MRC unsupported"],
+          "memory": ["limited", "Mapped flash, instruction RAM and selected MMIO reads"],
+          "breakpoints": ["limited", "One hardware instruction breakpoint hit and removed"],
+          "release": ["observed", "Four passive pins after Master release. OEM activity after OpenOCD resume"],
+          "wireTiming": ["inconclusive", "Nominal clock requests only"]
+        }
+      }]
+    },
+    {
       "id": "master-nuvoton-icp",
       "transport": "Nuvoton ICP",
       "interface": "Master CDC",

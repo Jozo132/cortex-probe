@@ -34,6 +34,8 @@ enum {
     CMD_FIXTURE_GET,
     CMD_AUTO_SWAP,
     CMD_OPEN_HARNESS_GRANT,
+    CMD_UART_RESET,
+    CMD_SAMPLE_INPUTS,
     CMD_SWD_BEGIN = 0x0400,
     CMD_SWD_SELECT,
     CMD_SWD_TRANSFER,
@@ -162,7 +164,7 @@ enum {
 enum { PINOUT_NAME_BYTES = 32, PINOUT_LEGACY_CHANNELS = 16, PINOUT_CHANNELS = 18,
        PINOUT_LEGACY_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_LEGACY_CHANNELS,
        PINOUT_BYTES = PINOUT_NAME_BYTES + 2 * PINOUT_CHANNELS };
-enum { PROBE_DEBUG_ARM, PROBE_DEBUG_WCH, PROBE_DEBUG_NONE, PROBE_DEBUG_NUVOTON_ICP, PROBE_DEBUG_WCH_RVSWD };
+enum { PROBE_DEBUG_ARM, PROBE_DEBUG_WCH, PROBE_DEBUG_NONE, PROBE_DEBUG_NUVOTON_ICP, PROBE_DEBUG_WCH_RVSWD, PROBE_DEBUG_JTAG_ONLY };
 enum { PROBE_DEBUG_MASTER = 1, PROBE_DEBUG_DAP = 2, PROBE_DEBUG_ARDULINK = 4, PROBE_DEBUG_JTAG = 8 };
 enum { PROBE_NO_PIN = 255, PROBE_RECEIVER_POLICY_BYTES = 6 + 16 * 48,
        PROBE_FIXTURE_V1_HEADER_BYTES = 8 + PINOUT_LEGACY_BYTES,
@@ -188,6 +190,8 @@ typedef struct {
     uint8_t receiver_policy[PROBE_RECEIVER_POLICY_BYTES];
     uint16_t receiver_policy_size;
     bool (*pinout_routes)(uint8_t dio, uint8_t clock, uint32_t outputs, const uint8_t *pads);
+    void (*jtag_routes)(const uint8_t *pins);
+    uint8_t jtag_pins[4];
     bool (*set_receiver_policy)(const uint8_t *data, size_t size, const uint8_t *pads);
     bool (*save_fixture)(const uint8_t *data, size_t size);
     const probe_gpio_io *gpio_io;
@@ -204,6 +208,8 @@ typedef struct {
     void (*cnc_cancel)(void);
     uint32_t bad_frames, requests, stops, expiries, button_presses;
     bool (*open_drain_reset)(uint8_t pin, bool loader);
+    bool (*uart_reset)(uint8_t pin, const uint8_t *preamble, size_t count, uint16_t settle_us);
+    bool (*sample_inputs)(uint32_t mask, uint32_t *levels);
     bool (*gpio_status)(uint8_t pin, uint8_t *status);
     uint8_t (*internal_test)(probe_resources *resources, uint8_t test, uint32_t *detail);
     size_t (*platform_report)(uint8_t *data);

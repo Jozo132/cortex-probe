@@ -18,7 +18,8 @@ static inline bool board_uart_pair(unsigned tx, unsigned rx) {
     return tx < 18 && rx < 18 && !(tx & 1u) && (rx & 1u) && board_uart_unit(tx) == board_uart_unit(rx);
 }
 static inline bool board_tunnel_pair(unsigned tx, unsigned rx) {
-    return board_uart_pair(tx, rx) || board_uart_pair(rx, tx);
+    return board_uart_pair(tx, rx) || board_uart_pair(rx, tx) ||
+           (tx < 18 && rx < 18 && (tx ^ rx) & 1u && (tx + 1 == rx || rx + 1 == tx));
 }
 void board_init(void);
 void board_self_test(uint64_t now);

@@ -527,8 +527,49 @@ static bool mock_fixture_reset(uint8_t pin, bool loader) {
     return true;
 }
 
+static bool mock_uart_reset(uint8_t pin, const uint8_t *bytes, size_t count, uint16_t settle_us) {
+    assert(pin == 7 && settle_us == 1000 && count == 2 && bytes[0] == 0x55 && bytes[1] == 0xaa);
+    return true;
+}
+
+static bool mock_sample_inputs(uint32_t mask, uint32_t *levels) {
+    assert(mask == 3);
+    *levels = 1;
+    return true;
+}
+
+static void check_uart_reset(void) {
+    probe_state state = {.uart_enabled = true, .uart_reset = mock_uart_reset, .debug_protocol = PROBE_DEBUG_NONE,
+                         .pinout_outputs = 1u << 7};
+    const uint8_t request[] = {7, 0xe8, 3, 0x55, 0xaa};
+    assert(dispatch(&state, CMD_UART_RESET, request, sizeof request) == STATUS_DENIED);
+    assert(probe_authorize(&state.session, PROBE_OBSERVE, 1000, 0));
+    state.session.tunnel_owned = true;
+    state.pinout_outputs = 0;
+    assert(dispatch(&state, CMD_UART_RESET, request, sizeof request) == STATUS_DENIED);
+    state.pinout_outputs = 1u << 7;
+    assert(!dispatch(&state, CMD_UART_RESET, request, sizeof request));
+    assert(!state.session.resources.driver[7]);
+    const uint8_t too_long[12] = {7};
+    assert(dispatch(&state, CMD_UART_RESET, too_long, sizeof too_long) == STATUS_INVALID);
+    state.runtime_pinout = true;
+    state.sample_inputs = mock_sample_inputs;
+    state.pinout_mask = 0x83;
+    state.pinout_swdio = state.pinout_swclk = PROBE_NO_PIN;
+    const uint8_t inputs[] = {3, 0, 0, 0};
+    const uint8_t output[] = {0x80, 0, 0, 0};
+    assert(dispatch(&state, CMD_SAMPLE_INPUTS, output, sizeof output) == STATUS_DENIED);
+    assert(!dispatch(&state, CMD_SAMPLE_INPUTS, inputs, sizeof inputs));
+    assert(!state.session.resources.driver[0] && !state.session.resources.driver[1]);
+}
+
+static void mock_jtag_routes(const uint8_t *pins) {
+    if (pins) assert(pins[0] == 8 && pins[1] == 3 && pins[2] == 0 && pins[3] == 6);
+}
+
 static void check_fixture_dispatch(void) {
     probe_state state = {.runtime_pinout = true,
+                         .jtag_routes = mock_jtag_routes,
                          .pinout_routes = policy_routes,
                          .set_receiver_policy = policy_set,
                          .save_fixture = save_fixture,
@@ -586,6 +627,17 @@ static void check_fixture_dispatch(void) {
     assert(!dispatch(&state, CMD_FIXTURE_SET, wide, sizeof wide));
     assert(probe_fixture_restore(&state, saved_fixture, saved_fixture_size));
     assert(state.uart_tx == 9 && state.uart_rx == 10);
+    uint8_t tap[PROBE_FIXTURE_HEADER_BYTES] = {2, PROBE_DEBUG_JTAG_ONLY, PROBE_DEBUG_MASTER | PROBE_DEBUG_JTAG, 8, 3, 0, 6};
+    assert(!dispatch(&state, CMD_FIXTURE_SET, tap, sizeof tap));
+    assert(!state.uart_enabled && state.debug_protocol == PROBE_DEBUG_JTAG_ONLY);
+    assert(!memcmp(state.jtag_pins, tap + 3, 4));
+    assert(probe_fixture_restore(&state, saved_fixture, saved_fixture_size));
+    tap[6] = 3;
+    assert(dispatch(&state, CMD_FIXTURE_SET, tap, sizeof tap) == STATUS_INVALID);
+    tap[6] = 6;
+    memcpy(tap + 12, "tap", 3);
+    probe_put16(tap + 12 + PINOUT_NAME_BYTES, 1);
+    assert(dispatch(&state, CMD_FIXTURE_SET, tap, sizeof tap) == STATUS_INVALID);
     wide[6] = 14;
     assert(dispatch(&state, CMD_FIXTURE_SET, wide, sizeof wide) == STATUS_INVALID);
     wide[5] = 16;
@@ -1073,6 +1125,7 @@ static void check_auto_swap(void) {
 
 int main(void) {
     check_auto_swap();
+    check_uart_reset();
     check_passive_icp_capture();
     check_hil_dispatch();
     check_receiver_policy_dispatch();

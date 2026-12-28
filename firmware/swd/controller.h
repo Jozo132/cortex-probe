@@ -33,7 +33,7 @@ bool probe_swd_lease_acquire(probe_swd_lease *lease, probe_swd_controller *contr
 bool probe_swd_lease_acquire_pins(probe_swd_lease *lease, probe_swd_controller *controller,
                                   probe_session *session, probe_swd_owner owner, uint64_t now, uint8_t dio, uint8_t clock);
 bool probe_jtag_lease_acquire(probe_swd_lease *lease, probe_swd_controller *controller,
-                              probe_session *session, probe_swd_owner owner, uint64_t now);
+                              probe_session *session, probe_swd_owner owner, uint64_t now, const uint8_t pins[4]);
 bool probe_swd_lease_release(probe_swd_lease *lease, probe_swd_owner owner);
 void probe_swd_lease_reset(probe_swd_lease *lease);
 

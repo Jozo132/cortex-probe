@@ -104,10 +104,11 @@ function decodeReceiverPolicy(data) {
 }
 
 /** @typedef {{name: string, pads: number[]}} FixturePinout */
-/** @typedef {{protocol: "arm" | "wch-swio" | "disabled" | "nuvoton-icp" | "wch-rvswd", interfaces: ("master" | "cmsis-dap" | "ardulink" | "jtag")[],
+/** @typedef {{protocol: "arm" | "wch-swio" | "disabled" | "nuvoton-icp" | "wch-rvswd" | "jtag", interfaces: ("master" | "cmsis-dap" | "ardulink" | "jtag")[],
+ * jtag?: {tms: number, tck: number, tdi: number, tdo: number},
  * dataPin?: number | null, clockPin?: number | null, resetPin?: number | null, pinout?: FixturePinout | null,
  * outputs?: number, receiverPolicy?: ReceiverPolicy | null, uart?: {tx: number, rx: number} | null}} FixturePolicy */
-const fixtureProtocols = /** @type {const} */ (["arm", "wch-swio", "disabled", "nuvoton-icp", "wch-rvswd"]);
+const fixtureProtocols = /** @type {const} */ (["arm", "wch-swio", "disabled", "nuvoton-icp", "wch-rvswd", "jtag"]);
 const fixtureInterfaces = /** @type {const} */ (["master", "cmsis-dap", "ardulink", "jtag"]);
 
 /** @param {FixturePolicy} fixture */
@@ -116,7 +117,13 @@ function encodeFixture(fixture) {
         outputs = 0, receiverPolicy = null, uart = null } = fixture;
     const mode = fixtureProtocols.indexOf(protocol);
     const icp = protocol === "nuvoton-icp";
+    const jtag = fixture.jtag;
     const validPin = pin => Number.isInteger(pin) && pin >= 0 && pin <= 17;
+    if (protocol === "jtag" ? !jtag || uart || dataPin !== null || clockPin !== null ||
+        ![jtag.tms, jtag.tck, jtag.tdi, jtag.tdo].every(validPin) ||
+        new Set([jtag.tms, jtag.tck, jtag.tdi, jtag.tdo]).size !== 4 : jtag != null) {
+        throw new RangeError("Invalid JTAG fixture");
+    }
     if (mode < 0 || !Array.isArray(interfaces) || new Set(interfaces).size !== interfaces.length ||
         interfaces.some(name => !fixtureInterfaces.includes(name)) ||
         [dataPin, clockPin].some(pin => pin !== null && !validPin(pin)) ||
@@ -126,7 +133,7 @@ function encodeFixture(fixture) {
         !Number.isInteger(outputs) || outputs < 0 || outputs > 0x3ffff) throw new RangeError("Invalid fixture policy");
     const policy = encodeReceiverPolicy(receiverPolicy);
     const map = pinout ? encodePinout(pinout) : Buffer.alloc(64);
-    const wide = icp || protocol === "wch-rvswd" || uart !== null || map.length === 68 || outputs > 0xffff || policy[0] === 2;
+    const wide = icp || jtag || protocol === "wch-rvswd" || uart !== null || map.length === 68 || outputs > 0xffff || policy[0] === 2;
     const header = wide ? 80 : 72;
     const data = Buffer.alloc(header + policy.length);
     data[0] = wide ? 2 : 1;
@@ -137,6 +144,7 @@ function encodeFixture(fixture) {
     if (wide) {
         data[5] = uart?.tx ?? 255;
         data[6] = uart?.rx ?? 255;
+        if (jtag) data.set([jtag.tms, jtag.tck, jtag.tdi, jtag.tdo], 3);
         if (icp) data[7] = resetPin;
         data.writeUInt32LE(outputs, 8);
         map.copy(data, 12);
@@ -153,8 +161,10 @@ function decodeFixture(data) {
     const wide = data[0] === 2;
     const header = wide ? 80 : 72, map = wide ? 12 : 8;
     const icp = fixtureProtocols[data[1]] === "nuvoton-icp";
+    const jtag = fixtureProtocols[data[1]] === "jtag";
     if (data.length < header || (!wide && data[0] !== 1) ||
         data[1] >= fixtureProtocols.length || (data[2] & 0xf0) ||
+        (jtag && (!wide || data.subarray(3, 7).some(pin => pin > 17) || new Set(data.subarray(3, 7)).size !== 4)) ||
         (icp ? !wide || data[7] > 17 : data[wide ? 7 : 5])) {
         throw new Error("Invalid fixture policy reply");
     }
@@ -162,11 +172,12 @@ function decodeFixture(data) {
     if (pinout && wide && !pinout.pads[16] && !pinout.pads[17]) pinout.pads.length = 16;
     return { protocol: fixtureProtocols[data[1]],
         interfaces: fixtureInterfaces.filter((_, index) => data[2] & (1 << index)),
-        dataPin: data[3] === 255 ? null : data[3], clockPin: data[4] === 255 ? null : data[4],
+        dataPin: jtag || data[3] === 255 ? null : data[3], clockPin: jtag || data[4] === 255 ? null : data[4],
+        ...(jtag ? { jtag: { tms: data[3], tck: data[4], tdi: data[5], tdo: data[6] } } : {}),
         ...(icp ? { resetPin: data[7] } : {}),
         outputs: wide ? data.readUInt32LE(8) : data.readUInt16LE(6),
         pinout, receiverPolicy: decodeReceiverPolicy(data.subarray(header)),
-        ...(wide && data[5] !== 255 ? { uart: { tx: data[5], rx: data[6] } } : {}) };
+        ...(wide && !jtag && data[5] !== 255 ? { uart: { tx: data[5], rx: data[6] } } : {}) };
 }
 
 /** @param {FixturePinout} pinout */
@@ -658,6 +669,25 @@ export class CortexProbe extends EventEmitter {
     };
 
     gpio = {
+        /** Reenable passive input buffers after a short settling interval and sample together. */
+        sampleInputs: async (/** @type {number} */ mask) => {
+            if (!Number.isInteger(mask) || mask < 1 || mask > 0x3ffff) throw new RangeError("Invalid input mask");
+            const data = Buffer.alloc(4);
+            data.writeUInt32LE(mask);
+            const reply = await this.request(0x012c, data);
+            if (reply.length !== 4) throw new Error("Invalid input sample");
+            return reply.readUInt32LE();
+        },
+        /** Pulse the sole granted reset line with an active explicit UART Tunnel. */
+        resetUart: async (/** @type {number} */ pin, preamble = new Uint8Array(), settleUs = 0) => {
+            if (!Number.isInteger(pin) || pin < 0 || pin > 17 || !(preamble instanceof Uint8Array) || preamble.length > 8) {
+                throw new RangeError("Invalid UART reset or preamble");
+            }
+            if (!Number.isInteger(settleUs) || settleUs < 0 || settleUs > 10000) throw new RangeError("Invalid UART reset delay");
+            const data = Buffer.from([pin, 0, 0, ...preamble]);
+            data.writeUInt16LE(settleUs, 1);
+            await this.request(0x012b, data);
+        },
         /** Pulse the configured Nuvoton ICP RST line low under an Observe lease. */
         resetNuvoton: async () => {
             const fixture = await this.system.getFixture();
