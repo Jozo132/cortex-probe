@@ -34,7 +34,7 @@ typedef enum { BENCH_OK, BENCH_EMPTY, BENCH_INVALID, BENCH_IO, BENCH_FULL, BENCH
 typedef struct {
     const bench_store *store;
     uint32_t marker;
-    char serial[16];
+    char serial[17];
 } bench_ownership;
 
 bench_result bench_store_scan(const bench_store *store, bench_workspace *workspace);
