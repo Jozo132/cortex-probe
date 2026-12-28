@@ -24,13 +24,13 @@
         "id": "cuco-z6-n",
         "target": "bl2028n",
         "fixture": "CUCO-Z6-N V1.0, GP9 TX, GP10 RX, GP7 CEN, isolated 3.3 V",
-        "build": "uart-sample",
+        "build": "uart-sample and jtag-route",
         "date": "2026-12-28",
         "report": "evidence/bl2028n/qualification.md#uart-downloader",
         "results": {
           "attach": ["observed", "Chip ID 0x7231c and JEDEC c84016"],
           "transfer": ["observed", "17 GPIO pull sequences and mode restoration"],
-          "memory": ["limited", "Configuration registers and three flash pages with device CRC and independent byte comparison"],
+          "memory": ["limited", "174/174 downloader register comparisons after mux correction. All 1024 flash pages passed device CRC, three previously compared independently"],
           "flash": ["limited", "Read only. No erase, write or restore test"],
           "reset": ["observed", "CEN reset into downloader and restart into the OEM application"],
           "release": ["limited", "Restored input-only fixture following the read and sweep"]
