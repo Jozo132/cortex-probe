@@ -56,7 +56,7 @@
           "transfer": ["observed", "Reset DR, IR capture and one-bit BYPASS delay at three nominal clocks"],
           "runControl": ["observed", "Halt, step and resume through OpenOCD arm966e"],
           "registers": ["limited", "PC, CPSR, R0, SP and LR. Generic MRC unsupported"],
-          "memory": ["limited", "Mapped flash, instruction RAM and selected MMIO reads"],
+          "memory": ["limited", "Mapped flash, instruction RAM, selected MMIO and 18 halted-core DMA copies"],
           "breakpoints": ["limited", "One hardware instruction breakpoint hit and removed"],
           "release": ["observed", "Four passive pins after Master release. OEM activity after OpenOCD resume"],
           "wireTiming": ["inconclusive", "Nominal clock requests only"]

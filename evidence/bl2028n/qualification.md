@@ -66,3 +66,29 @@ The follow-up used the same fixture with the OEM image and Timer 0 at nominal 26
 The initial data-stack fetch failed. The debugger also stepped past a breakpoint at the original resume PC, invalidating a register comparison. An instruction RAM attempt returned an invalid CPU mode during restoration and required a CEN restart. Two later trials saved 128 words for a 136-word image. The eight trailing words retained register values. Those trials were excluded. A CEN restart restored the original fill before the corrected tests.
 
 The corrected routine restored its own registers and returned to the original PC before the hardware comparison. Seven sessions passed with all 17 registers, the timer selector and all 136–147 scratch words verified. A further fixed-load run repeated the check. A separate readback found all 147 words restored and the selector at zero. The free-running count continued and the read-only capture latch changed. One attempted session failed the timer or clock precondition before any write.
+
+## Application and DMA cross-check
+
+Backup SHA-256 `a5b518699d7400c0497e3184094a75913af2996687c7d917911411fe9a393938`. The JTAG fixture above used OpenOCD 0.12.0 at nominal 250 kHz. Eight words at 0x10000 and four at 0x18be0 agreed with the 32-byte payloads in 34-byte records. The copied instruction RAM words at 0x3ff000 agreed with emulation (`4b0eb5f8 4004681c f0000020 4e0cfc1b`). Live MAC words at 0xc0000000 were 6, 0x17dfb and 0xc2b1. BLE reads at 0x900004, 0x900804 and 0x900808 gave 0x0a000800, 0x0a000f00 and 0x8522da90. These are identity and startup checks only. An early UART2 snapshot included the FIFO with empty status 0x1a0000. No data was driven onto UART2.
+
+For each halted-core copy, save the 64 words at 0x401900 and eight channel words at 0x809000 + 32 × channel. Check disabled channel, zero mux and clear flags (0x8090e0 mask 0x3f3f). Clear gate bit 15 at 0x802008. Seed a 32-bit LCG with 0x7231c + 6 × width index + channel. Draw 16 words using multiplier 1664525 and increment 1013904223. Mask each payload to 31 bits. Transfer 1 + ((last payload >> 24) mod 16) beats from 0x401900 to 0x401980. Configuration is ((bytes − 1) << 16) | (width index × 0x50) | 0x301. Compare all 32 destination words, including untouched lanes, against low lanes at four-byte strides.
+
+| Width index | Bits | Bytes in channel order 2, 3, 4, 5, 1, 0 |
+| --- | --- | --- |
+| 0 | 8 | 4, 12, 3, 10, 13, 6 |
+| 1 | 16 | 32, 14, 30, 12, 18, 4 |
+| 2 | 32 | 48, 12, 44, 8, 20, 52 |
+
+All 18 corrected cases matched, cleared enable and remaining count, and left channel << 16 in status. Verified scratch, channel and gate restoration, clear flags, resumed CPU and released JTAG pins. Concurrent six-channel tests are emulator-only. No bus timing bound follows.
+
+Before the stride correction a 24-byte channel 0 trial mismatched and a 52-byte channel 1 byte transfer could have reached 0x401a4c beyond saved scratch. Status 0x10000 tripped restoration checks. After CEN restart the entire 0x401a00–0x401a4f range read as 0xee fill. Its pre-test contents were not saved, so preservation cannot be proved. A separate word trial confirmed the last-channel field. The corrected sweep finished with channel 0.
+
+Register definitions use the [Beken driver tree](https://github.com/divadiow/beken_freertos_sdk_release/tree/f4c2a11cc4b510ee331abd2a582f58691c80dc82/beken378/driver). No physical flash programming, fuse writes or RF traffic qualification was performed in this sweep.
+
+### XIP store and original application replay
+
+OpenOCD read 0xffff at logical 0x200000, issued a 16-bit memory write of 0xa55a and read back 0xffff with no reported error. The corresponding physical backup record at 0x220000 was erased. The processor resumed and all four JTAG pins returned to passive state. This tests an XIP bus store only. CPU halfword stores to the emulated read-only instruction window use this behavior. The application exercised a null halfword store at PC 0x201ba after an empty scan. Address zero was not written on silicon.
+
+Native replay used the private dump above, entry 0, nominal 80 MHz, default timing and host random input. No firmware patch, register override or PC skip was used. One billion events including idle reached 0x10000 once, with 3439 supervisor calls, 9930 IRQs, 1183 FIQs and four completed empty Wi-Fi scans. UART output included BLE_STACK_OK and the on-off-plug demo. Execution ended at the event budget in interrupt wait at 0x10b38. A separate 200 million event run included 9154267 idle events, 897 supervisor calls, 2501 IRQs, 419 FIQs and two scans. Inputs vary between runs. The backup digest remained unchanged.
+
+These runs cover boot and offline application activity. They do not establish radio packet exchange, valid fuse data, loaded BL0942 readings, physical flash programming, clock accuracy or worst-case bounds. The emulator reported unsuccessful fuse MAC retrieval. The timing measurements above remain specific to their original workload and image.
