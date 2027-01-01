@@ -1,6 +1,6 @@
 # Hardware calibration coverage
 
-The [README tables](../README.md#hardware-coverage) show implementation coverage across Cortex-M, RISC-V, and Xtensa. The [generated probe report](probe-coverage-report.md) lists offline scope and archived hardware evidence for each target, with an operation matrix for native debugging. Follow the [target qualification workflow](hardware-testing-runbook.md#qualify-a-new-target-or-architecture) when adding a target, architecture or transport.
+The [README tables](../README.md#hardware-coverage) show implementation coverage across ARMv5TE, Cortex-M, MCS-51, RISC-V and Xtensa. The [generated probe report](probe-coverage-report.md) lists offline scope and archived hardware evidence for each target, with an operation matrix for native debugging. Follow the [target qualification workflow](hardware-testing-runbook.md#qualify-a-new-target-or-architecture) when adding a target, architecture or transport.
 
 ## Updating the README today
 
@@ -25,6 +25,8 @@ Only the content between the two hardware-coverage comments is generated. Missin
 | [MM32 silicon signatures](../host/tests/mm32-silicon.json) and [campaign notes](mm32-sweep.md) | Check replay case names against the known campaign. Physical measurements and limits live in the campaign notes. |
 | [CH32V003 probe summary](../evidence/ch32v003/probe-coverage.json), [bench report](../evidence/ch32v003/probe-calibration.md) and pinned `tools/cortex-emu/coverage/unified-support-matrix.json` | Native WCH transport and passive capture observations, emulator replay agreement, and measured timing differences. Transport pairs and SPI frames retain their own denominators. |
 | [Native debug evidence](../evidence/probe-qualification.json) | Links each interface and protocol path to its offline tests and each bench outcome to its recorded target, fixture, and operation. |
+
+ARMv5TE counts CPU capability groups, peripheral blocks and individual package signal routes. A virtual UART route exercises the mux and endpoint in the emulator. Physical pin ownership follows the bench fixture policy. The silicon agreement column links to the measured cases and their limits.
 
 The expandable view groups peripheral identifiers by prefix. DMA includes multiplexers, GPIO includes IO banks and SIO, timer includes PWM, and serial includes synchronous and asynchronous instances. Missing inventory entries appear as dots. A verified timer instance can still lack tests for a particular channel, mode or clock.
 
