@@ -14,6 +14,21 @@ The passive fixture routes GP9 to RX1 and GP10 to TX1. `bk-info --cen 7` identif
 
 P8, P9, P14, P15, P16, P17 and P28 toggled at the MCU without a matching probe input. P10 and P11 carried the loader and were excluded from the sweep. The host restored the passive fixture after each operation.
 
+### Flash and timer checks
+
+The passive fixture was used for CRC-checked reads and bounded sector
+updates. A full-sector program failed. Smaller transfers
+restored the erased sector and passed byte comparison. All modified
+sectors were verified against the initial snapshot after testing.
+The original fixture policy and input ownership were restored.
+
+Timer checks compared the two banks using completed snapshots. The
+slow bank stopped while gated and resumed after clock enable. The
+[measurement record](../../tools/cortex-emu/coverage/bl2028n-timing.json)
+separates the initial comparison from the holdout. Clock drift and
+capture latency remain unbounded. Startup and output timing depend
+on initial device state.
+
 ### Full flash read and seeded register comparison
 
 The Blackpill CF6088FCDF03D1A3 reported firmware 0.1.0, build `jtag-route`,
